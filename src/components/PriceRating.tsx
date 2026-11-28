@@ -16,7 +16,7 @@ export const PriceRatingDisplay: React.FC<PriceRatingDisplayProps> = ({
 
   if (!rating || rating <= 0) {
     return (
-      <span className="inline-flex items-center gap-1 text-xs text-slate-400 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1 text-xs text-slate-400 dark:text-zinc-400 whitespace-nowrap">
         <BadgeTurkishLira className={`${iconSize} shrink-0`} />
         <span>Fiyat yok</span>
       </span>
@@ -25,12 +25,12 @@ export const PriceRatingDisplay: React.FC<PriceRatingDisplayProps> = ({
 
   return (
     <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      <BadgeTurkishLira className={`${iconSize} text-emerald-700 shrink-0`} />
-      <span className="font-mono text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
+      <BadgeTurkishLira className={`${iconSize} text-emerald-700 dark:text-emerald-400 shrink-0`} />
+      <span className="font-mono text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
         {rating.toFixed(1)}
       </span>
       {typeof count === 'number' && count > 0 && (
-        <span className="text-xs text-slate-500 tabular-nums">({count})</span>
+        <span className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">({count})</span>
       )}
     </div>
   );
@@ -68,18 +68,20 @@ export const PriceRatingInput: React.FC<PriceRatingInputProps> = ({ value, onCha
               onClick={() => onChange(score)}
               onMouseEnter={() => setHovered(score)}
               onMouseLeave={() => setHovered(null)}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-emerald-50 active:scale-95 transition-transform"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-500/15 active:scale-95 transition-transform"
             >
               <Banknote
                 className={`w-7 h-7 transition-colors ${
-                  filled ? 'fill-emerald-200 text-emerald-700' : 'text-slate-300'
+                  filled
+                    ? 'fill-emerald-200 text-emerald-700 dark:fill-emerald-500/25 dark:text-emerald-400'
+                    : 'text-slate-300 dark:text-zinc-600'
                 }`}
               />
             </button>
           );
         })}
       </div>
-      <span className="text-sm font-medium text-slate-700 tabular-nums">
+      <span className="text-sm font-medium text-slate-700 dark:text-zinc-200 tabular-nums">
         {value ? `${value}/5 · ${PRICE_RATING_LABELS[value]}` : 'Seçilmedi (1-5)'}
       </span>
     </div>

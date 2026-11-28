@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant theme-gray (&:where(.theme-gray, .theme-gray *));
+@custom-variant theme-black (&:where(.theme-black, .theme-black *));
 
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
@@ -6,9 +9,43 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --app-bg: #f8fafc;
+  --app-surface: #ffffff;
+  --app-surface-translucent: rgba(255, 255, 255, 0.94);
+  --app-surface-subtle: #f1f5f9;
+  --app-surface-soft: #f8fafc;
+  --app-border: #e2e8f0;
+  --app-border-strong: #cbd5e1;
+  color-scheme: light;
+}
+
+html.dark {
+  --app-bg: #09090b;
+  --app-surface: #141418;
+  --app-surface-translucent: rgba(18, 18, 22, 0.94);
+  --app-surface-subtle: #1e1e24;
+  --app-surface-soft: #101014;
+  --app-border: #27272a;
+  --app-border-strong: #3f3f46;
+  color-scheme: dark;
+}
+
+html.dark.theme-gray {
+  --app-bg: #262930;
+  --app-surface: #31353e;
+  --app-surface-translucent: rgba(45, 49, 57, 0.94);
+  --app-surface-subtle: #3b404b;
+  --app-surface-soft: #2b2f37;
+  --app-border: #474d5a;
+  --app-border-strong: #5a6272;
+  color-scheme: dark;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
+    background-color: var(--app-bg);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
   }

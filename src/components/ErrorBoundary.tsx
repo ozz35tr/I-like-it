@@ -55,13 +55,13 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center shadow-sm">
-            <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-4">
+        <div className="min-h-screen bg-[var(--app-bg)] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-[var(--app-surface)] border border-[var(--app-border)] rounded-2xl p-6 text-center shadow-sm">
+            <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto mb-4">
               <AlertTriangle className="w-6 h-6" />
             </div>
-            <h2 className="text-lg font-semibold text-slate-900">Bir sorun oluştu</h2>
-            <p className="mt-2 text-sm text-slate-600 leading-relaxed">{this.state.errorMessage}</p>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-zinc-100">Bir sorun oluştu</h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-zinc-300 leading-relaxed">{this.state.errorMessage}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}

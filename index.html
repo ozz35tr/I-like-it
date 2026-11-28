@@ -11,7 +11,7 @@
     <meta name="twitter:card" content="summary_large_image" />
 
     <!-- PWA & Mobile Safari Meta Tags -->
-    <meta name="theme-color" content="#047857" />
+    <meta name="theme-color" content="#09090b" />
     <meta name="format-detection" content="telephone=no" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -19,6 +19,31 @@
     <meta name="apple-mobile-web-app-title" content="Gourmand" />
     <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%icon.svg" />
+
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem('gourmand_theme_v1');
+          var theme = saved === 'light' || saved === 'gray' || saved === 'black' ? saved : 'black';
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          if (theme === 'black' || theme === 'gray') {
+            root.classList.add('dark');
+          } else {
+            root.classList.remove('dark');
+          }
+          root.classList.toggle('theme-black', theme === 'black');
+          root.classList.toggle('theme-gray', theme === 'gray');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute(
+              'content',
+              theme === 'black' ? '#09090b' : theme === 'gray' ? '#262930' : '#047857'
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Typography: Fraunces (Display), Plus Jakarta Sans (Body/UI), JetBrains Mono (Numerals) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -28,7 +53,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-emerald-100 selection:text-emerald-900">
+  <body class="bg-[var(--app-bg)] text-slate-900 dark:text-zinc-100 antialiased selection:bg-emerald-100 selection:text-emerald-900 dark:selection:bg-emerald-500/30 dark:selection:text-emerald-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

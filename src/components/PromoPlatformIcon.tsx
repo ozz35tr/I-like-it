@@ -99,6 +99,6 @@ export const PromoPlatformIcon: React.FC<PromoPlatformIconProps> = ({
 
     case 'web':
     default:
-      return <Globe className={`${className} text-slate-600 shrink-0`} aria-hidden="true" />;
+      return <Globe className={`${className} text-slate-600 dark:text-zinc-300 shrink-0`} aria-hidden="true" />;
   }
 };

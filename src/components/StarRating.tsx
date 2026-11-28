@@ -18,11 +18,11 @@ export const StarRatingDisplay: React.FC<StarRatingDisplayProps> = ({
   return (
     <div className="inline-flex items-center gap-1.5">
       <Star className={`${iconSize} fill-amber-500 text-amber-500 shrink-0`} />
-      <span className="font-mono text-xs sm:text-sm font-semibold text-slate-900 tabular-nums">
+      <span className="font-mono text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
         {formatted}
       </span>
       {typeof reviewCount === 'number' && (
-        <span className="text-xs text-slate-500 tabular-nums">({reviewCount})</span>
+        <span className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">({reviewCount})</span>
       )}
     </div>
   );
@@ -60,18 +60,18 @@ export const StarRatingInput: React.FC<StarRatingInputProps> = ({ value, onChang
               onClick={() => onChange(star)}
               onMouseEnter={() => setHovered(star)}
               onMouseLeave={() => setHovered(null)}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-amber-50 active:scale-95 transition-transform"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-amber-50 dark:hover:bg-amber-500/15 active:scale-95 transition-transform"
             >
               <Star
                 className={`w-7 h-7 transition-colors ${
-                  filled ? 'fill-amber-500 text-amber-500' : 'text-slate-300'
+                  filled ? 'fill-amber-500 text-amber-500' : 'text-slate-300 dark:text-zinc-600'
                 }`}
               />
             </button>
           );
         })}
       </div>
-      <span className="text-sm font-medium text-slate-700 tabular-nums">
+      <span className="text-sm font-medium text-slate-700 dark:text-zinc-200 tabular-nums">
         {value}/5 · {RATING_LABELS[value]}
       </span>
     </div>

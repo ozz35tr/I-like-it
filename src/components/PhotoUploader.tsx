@@ -53,10 +53,10 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-slate-600">
+        <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">
           Fotoğraflar (en fazla {maxPhotos})
         </span>
-        <span className="font-mono text-xs text-slate-400 tabular-nums">
+        <span className="font-mono text-xs text-slate-400 dark:text-zinc-400 tabular-nums">
           {photos.length}/{maxPhotos}
         </span>
       </div>
@@ -66,7 +66,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
           {photos.map((src, idx) => (
             <div
               key={idx}
-              className="relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+              className="relative aspect-[4/3] rounded-xl overflow-hidden border border-[var(--app-border)] bg-[var(--app-surface-subtle)]"
             >
               <img
                 src={src}
@@ -110,12 +110,12 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
             type="button"
             disabled={isProcessing}
             onClick={() => galleryInputRef.current?.click()}
-            className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium hover:border-emerald-600 hover:bg-emerald-50/50 transition-colors disabled:opacity-50"
+            className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-medium hover:border-emerald-600 dark:hover:border-emerald-400 hover:bg-emerald-50/50 dark:hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
           >
             {isProcessing ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <ImagePlus className="w-4 h-4 text-emerald-700" />
+              <ImagePlus className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
             )}
             <span>Galeriden Seç</span>
           </button>
@@ -124,16 +124,16 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
             type="button"
             disabled={isProcessing}
             onClick={() => cameraInputRef.current?.click()}
-            className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium hover:border-emerald-600 hover:bg-emerald-50/50 transition-colors disabled:opacity-50"
+            className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-medium hover:border-emerald-600 dark:hover:border-emerald-400 hover:bg-emerald-50/50 dark:hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
           >
-            <Camera className="w-4 h-4 text-emerald-700" />
+            <Camera className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
             <span>Kamera ile Çek</span>
           </button>
         </div>
       )}
 
       {error && (
-        <p className="text-xs text-rose-600 font-medium" role="alert">
+        <p className="text-xs text-rose-600 dark:text-rose-400 font-medium" role="alert">
           {error}
         </p>
       )}

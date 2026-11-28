@@ -36,7 +36,9 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaceCard } from './components/PlaceCard';
 import { PlaceDetailSheet } from './components/PlaceDetailSheet';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { auth, formatFriendlyFirestoreError, googleProvider } from './lib/firebase';
+import { applyTheme, getStoredTheme, type AppTheme } from './lib/theme';
 import {
   clearLegacyLocalDatabase,
   exportDatabaseBackup as exportLocalBackup,
@@ -153,6 +155,11 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [userAvatarError, setUserAvatarError] = useState(false);
   const [activeInfoTip, setActiveInfoTip] = useState<string | null>(null);
+  const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
+
+  useEffect(() => {
+    applyTheme(theme, true);
+  }, [theme]);
 
   const loggedInDisplayName = useMemo(() => {
     if (!user) return '';
@@ -1100,9 +1107,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-dvh flex flex-col bg-[var(--app-bg)] text-slate-900 dark:text-zinc-100">
       {/* Compact Safe-Area Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
+      <header className="sticky top-0 z-30 bg-[var(--app-surface-translucent)] backdrop-blur-md border-b border-[var(--app-border)] pt-safe">
         <div className="h-14 px-3 sm:px-6 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 shrink-0">
             <button
@@ -1116,13 +1123,14 @@ export default function App() {
               className="min-h-[44px] inline-flex items-center gap-2 rounded-xl pr-1 text-left hover:opacity-85 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
             >
               <GourmandLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
-              <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap">
                 Gourmand
               </span>
             </button>
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 min-w-0 justify-end">
+            <ThemeSwitcher theme={theme} onChange={setTheme} />
             <PWAInstallButton compact />
 
             <input
@@ -1137,9 +1145,9 @@ export default function App() {
               onClick={() => void handleExport()}
               title="Yedek İndir"
               aria-label="Yedek İndir"
-              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium shrink-0"
+              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-medium shrink-0 transition-colors"
             >
-              <Download className="w-4 h-4 text-emerald-700" />
+              <Download className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span className="hidden lg:inline">Yedekle</span>
             </button>
             <button
@@ -1147,9 +1155,9 @@ export default function App() {
               onClick={() => fileInputRef.current?.click()}
               title="Yedek Yükle"
               aria-label="Yedek Yükle"
-              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium shrink-0"
+              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-medium shrink-0 transition-colors"
             >
-              <Upload className="w-4 h-4 text-emerald-700" />
+              <Upload className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span className="hidden lg:inline">Yükle</span>
             </button>
 
@@ -1166,7 +1174,7 @@ export default function App() {
               <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                 <div
                   title={user.email ? `${loggedInDisplayName} (${user.email})` : loggedInDisplayName}
-                  className="inline-flex items-center gap-1.5 min-w-0 pl-1 pr-1.5 py-1 rounded-xl bg-slate-100/80 border border-slate-200/80"
+                  className="inline-flex items-center gap-1.5 min-w-0 pl-1 pr-1.5 py-1 rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border)]"
                 >
                   {user.photoURL && !userAvatarError ? (
                     <img
@@ -1174,7 +1182,7 @@ export default function App() {
                       alt={loggedInDisplayName}
                       referrerPolicy="no-referrer"
                       onError={() => setUserAvatarError(true)}
-                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-white"
+                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-white dark:border-zinc-700"
                     />
                   ) : (
                     <span
@@ -1184,7 +1192,7 @@ export default function App() {
                       {loggedInDisplayName.charAt(0).toLocaleUpperCase('tr-TR')}
                     </span>
                   )}
-                  <span className="text-xs font-semibold text-slate-800 truncate max-w-[96px] sm:max-w-[160px]">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate max-w-[84px] sm:max-w-[160px]">
                     {loggedInDisplayName}
                   </span>
                 </div>
@@ -1193,7 +1201,7 @@ export default function App() {
                   onClick={() => void handleSignOut()}
                   title="Google Çıkışı"
                   aria-label="Google Çıkışı"
-                  className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                  className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 shrink-0 transition-colors"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -1204,12 +1212,12 @@ export default function App() {
                 onClick={() => void handleSignIn()}
                 disabled={signingIn}
                 title="Yeni mekan/yorum eklemek ve listeni senkronize etmek için Google ile giriş yap"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
               >
                 {signingIn ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-400" />
                 ) : (
-                  <Users className="w-3.5 h-3.5 text-emerald-700" />
+                  <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                 )}
                 <span>Giriş Yap</span>
               </button>
@@ -1222,7 +1230,7 @@ export default function App() {
         {notice && (
           <div
             role="status"
-            className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto md:max-w-sm z-[60] rounded-xl bg-slate-900 text-white shadow-lg border border-slate-700 px-4 py-2.5 text-xs font-medium"
+            className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto md:max-w-sm z-[60] rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] text-white dark:text-zinc-100 shadow-lg border border-slate-700 dark:border-[var(--app-border-strong)] px-4 py-2.5 text-xs font-medium"
           >
             {notice}
           </div>
@@ -1231,15 +1239,15 @@ export default function App() {
         {(syncError || authError) && (
           <div
             role="alert"
-            className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-medium text-rose-700 break-words"
+            className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-400/40 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-200 break-words"
           >
             {syncError || authError}
           </div>
         )}
 
         {localLegacyCount + legacyCloudCount > 0 && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-amber-950">
+          <div className="rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-amber-950 dark:text-amber-100">
               Daha önce kişisel olarak kaydedilmiş{' '}
               <span className="font-mono font-semibold">{localLegacyCount + legacyCloudCount}</span>{' '}
               mekan bulundu. Herkesle ortak listeye taşıyabilirsiniz.
@@ -1264,7 +1272,7 @@ export default function App() {
                   setLocalLegacyCount(0);
                   setLegacyCloudCount(0);
                 }}
-                className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-900 hover:bg-amber-100"
+                className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/20"
               >
                 Gizle
               </button>
@@ -1279,7 +1287,7 @@ export default function App() {
               <div
                 role="tablist"
                 aria-label="Mekan listesi görünümü"
-                className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-100 border border-slate-200/80 rounded-2xl self-start max-w-full"
+                className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] rounded-2xl self-start max-w-full"
               >
                 {(
                   [
@@ -1294,8 +1302,8 @@ export default function App() {
                       key={key}
                       className={`inline-flex items-center rounded-xl transition-all shrink-0 ${
                         active
-                          ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/90'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                          ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/90 dark:ring-[var(--app-border-strong)]'
+                          : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white/60 dark:hover:bg-white/5'
                       }`}
                     >
                       <button
@@ -1314,8 +1322,8 @@ export default function App() {
                         <span
                           className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
                             active
-                              ? 'bg-emerald-50 text-emerald-800'
-                              : 'bg-slate-200/80 text-slate-700'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-zinc-200'
                           }`}
                         >
                           {count}
@@ -1329,8 +1337,8 @@ export default function App() {
                         title={`${label} neyi gösterir?`}
                         className={`min-h-[38px] min-w-[26px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors ${
                           activeInfoTip === tipKey
-                            ? 'text-emerald-700'
-                            : 'text-slate-400 hover:text-emerald-700'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400'
                         }`}
                       >
                         <AlertCircle className="w-3.5 h-3.5" />
@@ -1340,15 +1348,15 @@ export default function App() {
                 })}
 
                 <span
-                  className="hidden sm:block h-5 w-px bg-slate-300/80 mx-0.5"
+                  className="hidden sm:block h-5 w-px bg-slate-300/80 dark:bg-white/15 mx-0.5"
                   aria-hidden="true"
                 />
 
                 <div
                   className={`inline-flex items-center rounded-xl transition-all shrink-0 ${
                     statusFilter === 'hidden'
-                      ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/90'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/90 dark:ring-[var(--app-border-strong)]'
+                      : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white/60 dark:hover:bg-white/5'
                   }`}
                 >
                   <button
@@ -1359,15 +1367,15 @@ export default function App() {
                     title="Gitmek İstiyorum listenizden gizlediğiniz kayıtlar"
                     className="min-h-[38px] inline-flex items-center justify-center gap-1.5 pl-3 pr-1 py-1.5 text-xs font-semibold whitespace-nowrap tabular-nums"
                   >
-                    <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400 shrink-0" />
                     <span>Gizlediklerim</span>
                     <span
                       className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
                         statusFilter === 'hidden'
-                          ? 'bg-amber-100 text-amber-900'
+                          ? 'bg-amber-100 dark:bg-amber-500/25 text-amber-900 dark:text-amber-200'
                           : hiddenWishlistCount > 0
-                            ? 'bg-amber-100/80 text-amber-900'
-                            : 'bg-slate-200/80 text-slate-700'
+                            ? 'bg-amber-100/80 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200'
+                            : 'bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-zinc-200'
                       }`}
                     >
                       {hiddenWishlistCount}
@@ -1381,8 +1389,8 @@ export default function App() {
                     title="Gizlediklerim neyi gösterir?"
                     className={`min-h-[38px] min-w-[26px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors ${
                       activeInfoTip === 'tab:hidden'
-                        ? 'text-emerald-700'
-                        : 'text-slate-400 hover:text-emerald-700'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400'
                     }`}
                   >
                     <AlertCircle className="w-3.5 h-3.5" />
@@ -1391,18 +1399,18 @@ export default function App() {
               </div>
             ) : (
               <div className="inline-flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 tabular-nums">
+                <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
                   Tüm Mekanlar ({totalCatalogCount})
                 </span>
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-500 dark:text-zinc-400">
                   Kendi değerlendirmeleriniz ve Gitmek İstiyorum listeniz için giriş yapabilirsiniz
                 </span>
               </div>
             )}
 
-            <p className="text-xs text-slate-500 tabular-nums shrink-0">
+            <p className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums shrink-0">
               Gösterilen{' '}
-              <span className="font-mono font-semibold text-slate-900">
+              <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100">
                 {sortedAndFilteredPlaces.length}
               </span>{' '}
               mekan
@@ -1439,8 +1447,8 @@ export default function App() {
                     key={key}
                     className={`inline-flex items-center rounded-lg border transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                        : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/40 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)]'
                     }`}
                   >
                     <button
@@ -1448,15 +1456,15 @@ export default function App() {
                       aria-pressed={active}
                       onClick={() => setVisitedOwnerFilter(key)}
                       className={`min-h-[34px] inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs whitespace-nowrap tabular-nums ${
-                        active ? 'font-semibold text-emerald-900' : 'font-medium'
+                        active ? 'font-semibold text-emerald-900 dark:text-emerald-200' : 'font-medium'
                       }`}
                     >
                       <span>{label}</span>
                       <span
                         className={`inline-flex items-center justify-center min-w-[18px] px-1 rounded text-[10px] tabular-nums ${
                           active
-                            ? 'bg-emerald-100/90 text-emerald-950 font-semibold'
-                            : 'bg-slate-100 text-slate-600'
+                            ? 'bg-emerald-100/90 dark:bg-emerald-500/25 text-emerald-950 dark:text-emerald-100 font-semibold'
+                            : 'bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-zinc-300'
                         }`}
                       >
                         {count}
@@ -1470,8 +1478,8 @@ export default function App() {
                       title={`${label} neyi gösterir?`}
                       className={`min-h-[34px] min-w-[26px] pr-1.5 pl-0.5 inline-flex items-center justify-center rounded-r-lg transition-colors ${
                         activeInfoTip === tipKey
-                          ? 'text-emerald-800'
-                          : 'text-slate-400 hover:text-emerald-700'
+                          ? 'text-emerald-800 dark:text-emerald-300'
+                          : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400'
                       }`}
                     >
                       <AlertCircle className="w-3.5 h-3.5" />
@@ -1487,7 +1495,7 @@ export default function App() {
             infoTipContent[activeInfoTip] && (
               <div
                 role="status"
-                className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
+                className="rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] border border-slate-800 dark:border-[var(--app-border-strong)] text-white dark:text-zinc-100 px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
               >
                 <div className="flex items-start gap-2 min-w-0">
                   <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -1495,14 +1503,14 @@ export default function App() {
                     <span className="font-semibold text-white">
                       {infoTipContent[activeInfoTip].title}:
                     </span>{' '}
-                    <span className="text-slate-200">{infoTipContent[activeInfoTip].text}</span>
+                    <span className="text-slate-200 dark:text-zinc-300">{infoTipContent[activeInfoTip].text}</span>
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveInfoTip(null)}
                   aria-label="Bilgi kutusunu kapat"
-                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 dark:hover:bg-white/10 shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1512,13 +1520,13 @@ export default function App() {
           {/* Çoklu Kelime Akıllı Arama + Ürün & Bölge Seçimi + Konumum & Bölgenin En İyileri */}
           <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5">
             <div className="relative col-span-2 lg:col-span-4">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
-                className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-slate-200 bg-white text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
 
@@ -1530,7 +1538,7 @@ export default function App() {
                 id="product-select-filter"
                 value={productFilter}
                 onChange={(e) => setProductFilter(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-base sm:text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-base sm:text-xs font-medium text-slate-700 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               >
                 <option value="all">Lezzetler</option>
                 {productFilterOptions.map((opt) => (
@@ -1550,7 +1558,7 @@ export default function App() {
                 id="region-select-filter"
                 value={regionFilter}
                 onChange={(e) => setRegionFilter(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-base sm:text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-base sm:text-xs font-medium text-slate-700 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               >
                 <option value="all">Tüm Bölgeler</option>
                 {regionFilterOptions.map((opt) => (
@@ -1566,7 +1574,7 @@ export default function App() {
                 className={`w-full min-h-[44px] flex items-center rounded-xl border transition-colors ${
                   userCoords && !bestInAreaActive
                     ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
                 }`}
               >
                 <button
@@ -1594,8 +1602,8 @@ export default function App() {
                     userCoords && !bestInAreaActive
                       ? 'text-emerald-100 hover:text-white'
                       : activeInfoTip === 'action:near'
-                        ? 'text-emerald-700'
-                        : 'text-slate-400 hover:text-emerald-700'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400'
                   }`}
                 >
                   <AlertCircle className="w-3.5 h-3.5" />
@@ -1607,8 +1615,8 @@ export default function App() {
               <div
                 className={`w-full min-h-[44px] flex items-center rounded-xl border transition-colors ${
                   bestInAreaActive
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                    : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
                 }`}
               >
                 <button
@@ -1624,7 +1632,7 @@ export default function App() {
                     <Star
                       className={`w-4 h-4 shrink-0 ${
                         bestInAreaActive
-                          ? 'fill-amber-400 text-amber-400'
+                          ? 'fill-amber-400 text-amber-400 dark:fill-amber-500 dark:text-amber-500'
                           : 'fill-amber-500 text-amber-500'
                       }`}
                     />
@@ -1639,10 +1647,10 @@ export default function App() {
                   title="Bölgenin En İyileri ne işe yarar?"
                   className={`min-h-[42px] min-w-[30px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors shrink-0 ${
                     bestInAreaActive
-                      ? 'text-slate-300 hover:text-white'
+                      ? 'text-slate-300 dark:text-zinc-700 hover:text-white dark:hover:text-zinc-950'
                       : activeInfoTip === 'action:best'
-                        ? 'text-emerald-700'
-                        : 'text-slate-400 hover:text-emerald-700'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400'
                   }`}
                 >
                   <AlertCircle className="w-3.5 h-3.5" />
@@ -1656,7 +1664,7 @@ export default function App() {
             infoTipContent[activeInfoTip] && (
               <div
                 role="status"
-                className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
+                className="rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] border border-slate-800 dark:border-[var(--app-border-strong)] text-white dark:text-zinc-100 px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
               >
                 <div className="flex items-start gap-2 min-w-0">
                   <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -1664,14 +1672,14 @@ export default function App() {
                     <span className="font-semibold text-white">
                       {infoTipContent[activeInfoTip].title}:
                     </span>{' '}
-                    <span className="text-slate-200">{infoTipContent[activeInfoTip].text}</span>
+                    <span className="text-slate-200 dark:text-zinc-300">{infoTipContent[activeInfoTip].text}</span>
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveInfoTip(null)}
                   aria-label="Bilgi kutusunu kapat"
-                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 dark:hover:bg-white/10 shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1679,7 +1687,7 @@ export default function App() {
             )}
 
           {bestInAreaActive && (
-            <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="rounded-xl bg-amber-50/80 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 dark:text-amber-100">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
                 <span>
@@ -1712,7 +1720,7 @@ export default function App() {
                   setSortField(userCoords ? 'distance' : 'date');
                   setSortDir(userCoords ? 'asc' : 'desc');
                 }}
-                className="font-semibold text-amber-900 hover:underline shrink-0"
+                className="font-semibold text-amber-900 dark:text-amber-200 hover:underline shrink-0"
               >
                 Filtreyi Kapat
               </button>
@@ -1727,7 +1735,7 @@ export default function App() {
               className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
                 productFilter === 'all'
                   ? 'bg-emerald-700 text-white border-emerald-700'
-                  : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900'
+                  : 'bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100'
               }`}
             >
               Tümü
@@ -1742,7 +1750,7 @@ export default function App() {
                   className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 tabular-nums transition-colors ${
                     active
                       ? 'bg-emerald-700 text-white border-emerald-700'
-                      : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900'
+                      : 'bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100'
                   }`}
                 >
                   {opt.label}
@@ -1754,15 +1762,15 @@ export default function App() {
 
           {/* Çift Yönlü Ürün ↔ Bölge Özeti */}
           {(inferredSearchProduct || inferredSearchRegion) && (
-            <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 space-y-2">
+            <div className="rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] px-3.5 py-2.5 space-y-2">
               {inferredSearchProduct && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700 inline-flex items-center gap-1 mr-1">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                  <span className="font-semibold text-slate-700 dark:text-zinc-200 inline-flex items-center gap-1 mr-1">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                     {inferredSearchProduct.label} bulunan bölgeler:
                   </span>
                   {regionsForActiveProduct.length === 0 ? (
-                    <span className="text-slate-500">Henüz bölge bilgisi eklenmemiş</span>
+                    <span className="text-slate-500 dark:text-zinc-400">Henüz bölge bilgisi eklenmemiş</span>
                   ) : (
                     regionsForActiveProduct.map((reg) => {
                       const active = regionFilter === reg.key;
@@ -1773,8 +1781,8 @@ export default function App() {
                           onClick={() => setRegionFilter(active ? 'all' : reg.key)}
                           className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors tabular-nums ${
                             active
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                              : 'bg-[var(--app-surface-subtle)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-soft)]'
                           }`}
                         >
                           {reg.label} · {reg.count}
@@ -1787,11 +1795,11 @@ export default function App() {
 
               {inferredSearchRegion && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="font-semibold text-slate-700 mr-1">
+                  <span className="font-semibold text-slate-700 dark:text-zinc-200 mr-1">
                     {inferredSearchRegion.label} bölgesindeki ürünler:
                   </span>
                   {productsInActiveRegion.length === 0 ? (
-                    <span className="text-slate-500">Bu bölgede henüz ürün etiketi yok</span>
+                    <span className="text-slate-500 dark:text-zinc-400">Bu bölgede henüz ürün etiketi yok</span>
                   ) : (
                     productsInActiveRegion.map((prod) => {
                       const active = productFilter === prod.key;
@@ -1803,7 +1811,7 @@ export default function App() {
                           className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors tabular-nums ${
                             active
                               ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              : 'bg-[var(--app-surface-subtle)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-soft)]'
                           }`}
                         >
                           {prod.label} · {prod.count}
@@ -1818,13 +1826,13 @@ export default function App() {
         </div>
 
         {loadingPlaces ? (
-          <div className="py-16 flex flex-col items-center justify-center text-slate-400 gap-2">
-            <Loader2 className="w-6 h-6 animate-spin text-emerald-700" />
-            <p className="text-xs text-slate-500">Liste yükleniyor...</p>
+          <div className="py-16 flex flex-col items-center justify-center text-slate-400 dark:text-zinc-500 gap-2">
+            <Loader2 className="w-6 h-6 animate-spin text-emerald-700 dark:text-emerald-400" />
+            <p className="text-xs text-slate-500 dark:text-zinc-400">Liste yükleniyor...</p>
           </div>
         ) : sortedAndFilteredPlaces.length === 0 ? (
-          <div className="rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 text-center space-y-3.5 max-w-xl mx-auto mt-6">
-            <h1 className="text-lg sm:text-xl font-semibold text-slate-900">
+          <div className="rounded-2xl bg-[var(--app-surface)] border border-[var(--app-border)] p-6 sm:p-8 text-center space-y-3.5 max-w-xl mx-auto mt-6">
+            <h1 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-zinc-100">
               {allPlaces.length === 0
                 ? 'Gittiğiniz ve Gideceğiniz Mekanları Ekleyin'
                 : statusFilter === 'visited' &&
@@ -1855,7 +1863,7 @@ export default function App() {
                         ? `Gizlediğiniz ${hiddenWishlistCount} Gitmek İstiyorum Mekanı Var`
                         : 'Seçili Filtreye Uygun Mekan Yok'}
             </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-slate-600 dark:text-zinc-300 leading-relaxed">
               {allPlaces.length === 0
                 ? 'İster gittiğiniz restoran ve lokantaları puanlayın, ister Google Haritalar’dan seçtiğiniz mekanları Gitmek İstiyorum listenize ekleyin.'
                 : statusFilter === 'visited' &&
@@ -1891,9 +1899,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setStatusFilter('hidden')}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-sm font-semibold hover:bg-amber-100 transition-colors"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 text-amber-950 dark:text-amber-100 text-xs sm:text-sm font-semibold hover:bg-amber-100 dark:hover:bg-amber-500/25 transition-colors"
                 >
-                  <Eye className="w-4 h-4 text-amber-700" />
+                  <Eye className="w-4 h-4 text-amber-700 dark:text-amber-300" />
                   <span>Gizlediklerim&apos;e Git ({hiddenWishlistCount})</span>
                 </button>
               )}
@@ -1901,7 +1909,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setStatusFilter('wishlist')}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-colors"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-[var(--app-surface-subtle)] transition-colors"
                 >
                   <span>Gitmek İstiyorum&apos;a Dön</span>
                 </button>
@@ -1930,7 +1938,7 @@ export default function App() {
                     setVisitedOwnerFilter('all');
                     setBestInAreaActive(false);
                   }}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-colors"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-[var(--app-surface-subtle)] transition-colors"
                 >
                   Filtreleri Temizle
                 </button>
@@ -1939,10 +1947,10 @@ export default function App() {
                 href="https://www.google.com/maps"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-100 transition-colors"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)] text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-[var(--app-surface-soft)] transition-colors"
               >
                 <span>Google Haritalar&apos;dan Seç</span>
-                <ExternalLink className="w-4 h-4 text-emerald-700" />
+                <ExternalLink className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               </a>
             </div>
           </div>
@@ -1970,8 +1978,8 @@ export default function App() {
                       onClick={() => handleSort(field)}
                       className={`min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
                         active
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
+                          ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                          : 'bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)]'
                       }`}
                     >
                       {field === 'rating' && (
@@ -1980,7 +1988,7 @@ export default function App() {
                       {field === 'price' && (
                         <BadgeTurkishLira
                           className={`w-3.5 h-3.5 shrink-0 ${
-                            active ? 'text-emerald-300' : 'text-emerald-700'
+                            active ? 'text-emerald-300 dark:text-emerald-700' : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         />
                       )}
@@ -1999,17 +2007,17 @@ export default function App() {
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600 shrink-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600 dark:text-zinc-300 shrink-0">
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-3 h-3 rounded-xs bg-sky-500/20 border border-sky-400/70 inline-block" aria-hidden="true" />
+                  <span className="w-3 h-3 rounded-xs bg-sky-500/20 border border-sky-400/70 dark:bg-sky-400/25 dark:border-sky-300/60 inline-block" aria-hidden="true" />
                   <span>Gidilenler</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-3 h-3 rounded-xs bg-orange-500/20 border border-orange-400/70 inline-block" aria-hidden="true" />
+                  <span className="w-3 h-3 rounded-xs bg-orange-500/20 border border-orange-400/70 dark:bg-orange-400/25 dark:border-orange-300/60 inline-block" aria-hidden="true" />
                   <span>Gidilecekler</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-3 h-3 rounded-xs bg-slate-400/25 border border-slate-400/70 inline-block" aria-hidden="true" />
+                  <span className="w-3 h-3 rounded-xs bg-slate-400/25 border border-slate-400/70 dark:bg-zinc-400/20 dark:border-zinc-400/50 theme-gray:bg-slate-950/45 theme-gray:border-slate-400/45 theme-gray:border-dashed inline-block" aria-hidden="true" />
                   <span>Gizlenenler</span>
                 </span>
                 <button
@@ -2020,8 +2028,8 @@ export default function App() {
                   title="Kart renkleri ve ikonlar ne anlama gelir?"
                   className={`min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-lg transition-colors ${
                     activeInfoTip === 'legend'
-                      ? 'text-emerald-700 bg-emerald-50'
-                      : 'text-slate-400 hover:text-emerald-700 hover:bg-slate-100'
+                      ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15'
+                      : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-white/10'
                   }`}
                 >
                   <AlertCircle className="w-3.5 h-3.5" />
@@ -2032,20 +2040,20 @@ export default function App() {
             {activeInfoTip === 'legend' && infoTipContent.legend && (
               <div
                 role="status"
-                className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
+                className="rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] border border-slate-800 dark:border-[var(--app-border-strong)] text-white dark:text-zinc-100 px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
               >
                 <div className="flex items-start gap-2 min-w-0">
                   <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <p className="leading-relaxed">
                     <span className="font-semibold text-white">{infoTipContent.legend.title}:</span>{' '}
-                    <span className="text-slate-200">{infoTipContent.legend.text}</span>
+                    <span className="text-slate-200 dark:text-zinc-300">{infoTipContent.legend.text}</span>
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveInfoTip(null)}
                   aria-label="Bilgi kutusunu kapat"
-                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 dark:hover:bg-white/10 shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2159,15 +2167,15 @@ export default function App() {
       {/* Thumb-friendly Mobile Bottom App Bar (iPhone & Mobile Web) */}
       <nav
         aria-label="Mobil hızlı işlemler"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--app-surface-translucent)] backdrop-blur-md border-t border-[var(--app-border)] pb-[env(safe-area-inset-bottom)]"
       >
         <div className="h-14 px-3 flex items-center justify-around gap-2">
           <button
             type="button"
             onClick={() => void handleExport()}
-            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 active:bg-slate-100 transition-colors"
+            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)] active:bg-[var(--app-surface-subtle)] transition-colors"
           >
-            <Download className="w-4 h-4 text-emerald-700" />
+            <Download className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
             <span>Yedekle</span>
           </button>
 
@@ -2183,9 +2191,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 active:bg-slate-100 transition-colors"
+            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)] active:bg-[var(--app-surface-subtle)] transition-colors"
           >
-            <Upload className="w-4 h-4 text-emerald-700" />
+            <Upload className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
             <span>Yükle</span>
           </button>
         </div>

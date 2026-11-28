@@ -54,12 +54,14 @@ function renderCardStars(avgRating: number) {
           <Star
             key={n}
             className={`w-3.5 h-3.5 ${
-              n <= rounded ? 'fill-amber-500 text-amber-500' : 'text-slate-300'
+              n <= rounded
+                ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400'
+                : 'text-slate-300 dark:text-zinc-600'
             }`}
           />
         ))}
       </span>
-      <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+      <span className="font-mono text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
         {avgRating.toFixed(1)}
       </span>
     </div>
@@ -138,34 +140,34 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
 
   const cardSurfaceClass =
     visualTone === 'hidden'
-      ? 'bg-slate-400/12 border-slate-300/80 hover:bg-slate-400/[0.17] hover:border-slate-400/80'
+      ? 'bg-slate-400/12 border-slate-300/80 hover:bg-slate-400/[0.17] hover:border-slate-400/80 dark:bg-zinc-400/[0.11] dark:border-zinc-500/40 dark:hover:bg-zinc-400/[0.16] dark:hover:border-zinc-400/55 theme-gray:bg-slate-950/35 theme-gray:border-slate-400/35 theme-gray:border-dashed theme-gray:hover:bg-slate-950/45 theme-gray:hover:border-slate-300/50'
       : visualTone === 'wishlist'
-        ? 'bg-orange-500/10 border-orange-300/75 hover:bg-orange-500/[0.15] hover:border-orange-400/85'
-        : 'bg-sky-500/10 border-sky-300/75 hover:bg-sky-500/[0.15] hover:border-sky-400/85';
+        ? 'bg-orange-500/10 border-orange-300/75 hover:bg-orange-500/[0.15] hover:border-orange-400/85 dark:bg-orange-500/[0.13] dark:border-orange-400/35 dark:hover:bg-orange-500/[0.19] dark:hover:border-orange-400/55 theme-gray:bg-orange-400/[0.15] theme-gray:border-orange-300/40 theme-gray:hover:bg-orange-400/[0.21] theme-gray:hover:border-orange-300/60'
+        : 'bg-sky-500/10 border-sky-300/75 hover:bg-sky-500/[0.15] hover:border-sky-400/85 dark:bg-sky-500/[0.13] dark:border-sky-400/35 dark:hover:bg-sky-500/[0.19] dark:hover:border-sky-400/55 theme-gray:bg-sky-400/[0.15] theme-gray:border-sky-300/40 theme-gray:hover:bg-sky-400/[0.21] theme-gray:hover:border-sky-300/60';
 
   const placeholderSurfaceClass =
     visualTone === 'hidden'
-      ? 'from-slate-200/70 via-slate-100/80 to-slate-200/50 text-slate-500'
+      ? 'from-slate-200/70 via-slate-100/80 to-slate-200/50 text-slate-500 dark:from-zinc-800/70 dark:via-zinc-800/45 dark:to-zinc-900/70 dark:text-zinc-300 theme-gray:from-slate-900/55 theme-gray:via-slate-800/45 theme-gray:to-slate-900/60'
       : visualTone === 'wishlist'
-        ? 'from-orange-100/75 via-amber-50/75 to-orange-200/45 text-orange-700'
-        : 'from-sky-100/75 via-cyan-50/70 to-sky-200/45 text-sky-700';
+        ? 'from-orange-100/75 via-amber-50/75 to-orange-200/45 text-orange-700 dark:from-orange-950/65 dark:via-amber-950/40 dark:to-orange-900/35 dark:text-orange-300'
+        : 'from-sky-100/75 via-cyan-50/70 to-sky-200/45 text-sky-700 dark:from-sky-950/65 dark:via-cyan-950/40 dark:to-sky-900/35 dark:text-sky-300';
 
   const statusTextClass =
     visualTone === 'hidden'
-      ? 'text-slate-700'
+      ? 'text-slate-700 dark:text-zinc-300'
       : visualTone === 'wishlist'
-        ? 'text-orange-800'
-        : 'text-sky-800';
+        ? 'text-orange-800 dark:text-orange-300'
+        : 'text-sky-800 dark:text-sky-300';
 
   const statusLabel =
     visualTone === 'hidden' ? 'Gizli' : visualTone === 'wishlist' ? 'Gidilecek' : 'Gidildi';
 
   const cornerIconBadgeClass =
     visualTone === 'hidden'
-      ? 'bg-slate-600/90 text-white border-white/45'
+      ? 'bg-slate-600/90 text-white border-white/45 dark:bg-zinc-700/90 dark:border-white/20'
       : visualTone === 'wishlist'
-        ? 'bg-orange-500/95 text-white border-white/60'
-        : 'bg-sky-600/95 text-white border-white/60';
+        ? 'bg-orange-500/95 text-white border-white/60 dark:border-white/25'
+        : 'bg-sky-600/95 text-white border-white/60 dark:border-white/25';
 
   const formattedDate = new Date(place.updatedAt).toLocaleDateString('tr-TR', {
     day: '2-digit',
@@ -228,24 +230,24 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           </div>
         ) : (
           <div
-            className={`relative h-24 w-full bg-gradient-to-br ${placeholderSurfaceClass} pl-4 pr-14 flex items-center justify-between gap-3 border-b border-slate-900/5`}
+            className={`relative h-24 w-full bg-gradient-to-br ${placeholderSurfaceClass} pl-4 pr-14 flex items-center justify-between gap-3 border-b border-slate-900/5 dark:border-white/10`}
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-white/75 border border-white/80 shadow-2xs flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-white/75 dark:bg-white/10 border border-white/80 dark:border-white/15 shadow-2xs flex items-center justify-center shrink-0">
                 <CategoryIllustration category={place.category} className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800 truncate">
+                <p className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
                   {CATEGORY_LABELS[place.category]}
                 </p>
-                <p className="text-[11px] text-slate-600/90 inline-flex items-center gap-1 mt-0.5">
+                <p className="text-[11px] text-slate-600/90 dark:text-zinc-300/90 inline-flex items-center gap-1 mt-0.5">
                   <Camera className="w-3 h-3 shrink-0" />
                   <span>Fotoğraf eklemek için dokunun</span>
                 </p>
               </div>
             </div>
             {distanceKm !== null && (
-              <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums shrink-0">
+              <span className="font-mono text-[11px] font-semibold text-slate-700 dark:text-zinc-200 tabular-nums shrink-0">
                 {formatDistanceLabel(distanceKm)}
               </span>
             )}
@@ -266,14 +268,14 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
             )}
             <span className="whitespace-nowrap">{statusLabel}</span>
-            <span className="text-slate-400 font-normal" aria-hidden="true">
+            <span className="text-slate-400 dark:text-zinc-500 font-normal" aria-hidden="true">
               ·
             </span>
-            <span className="text-slate-600 font-medium truncate">
+            <span className="text-slate-600 dark:text-zinc-300 font-medium truncate">
               {CATEGORY_LABELS[place.category]}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+          <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums shrink-0">
             {formattedDate}
           </span>
         </div>
@@ -284,7 +286,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           onClick={() => onOpenDetail(place)}
           className="text-left focus-visible:outline-none group/title"
         >
-          <h3 className="font-display text-lg font-bold text-slate-900 leading-snug line-clamp-1 group-hover/title:text-emerald-800 transition-colors">
+          <h3 className="font-display text-lg font-bold text-slate-900 dark:text-zinc-50 leading-snug line-clamp-1 group-hover/title:text-emerald-800 dark:group-hover/title:text-emerald-300 transition-colors">
             {place.name}
           </h3>
         </button>
@@ -295,7 +297,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             <button
               type="button"
               onClick={() => onOpenDetail(place)}
-              className="text-xs font-medium text-orange-800 hover:underline text-left"
+              className="text-xs font-medium text-orange-800 dark:text-orange-300 hover:underline text-left"
             >
               Henüz puanlanmadı · Gidildi olarak işaretle
             </button>
@@ -304,7 +306,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               <div className="inline-flex items-center gap-2 min-w-0">
                 {renderCardStars(place.avgRating)}
                 {place.reviewCount > 1 && (
-                  <span className="text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                  <span className="text-[11px] text-slate-600 dark:text-zinc-300 tabular-nums whitespace-nowrap">
                     ({place.reviewCount} yorum)
                   </span>
                 )}
@@ -315,17 +317,17 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
         </div>
 
         {/* Product & Location Unboxed Metadata */}
-        <div className="space-y-1 text-xs text-slate-700">
+        <div className="space-y-1 text-xs text-slate-700 dark:text-zinc-200">
           <div className="flex items-center gap-1.5 min-w-0">
             {place.cuisineTypes.length > 0 ? (
-              <p className="font-medium text-slate-800 truncate">
+              <p className="font-medium text-slate-800 dark:text-zinc-100 truncate">
                 {place.cuisineTypes.join(' · ')}
               </p>
             ) : (
               <button
                 type="button"
                 onClick={() => onOpenDetail(place)}
-                className="text-xs font-medium text-emerald-800 hover:underline"
+                className="text-xs font-medium text-emerald-800 dark:text-emerald-400 hover:underline"
               >
                 + Ürün çeşidi ekle
               </button>
@@ -333,8 +335,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           </div>
 
           {(place.locationArea || distanceKm !== null) && (
-            <div className="flex items-center gap-1.5 text-slate-600 min-w-0">
-              <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <div className="flex items-center gap-1.5 text-slate-600 dark:text-zinc-300 min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400 shrink-0" />
               <span className="truncate">
                 {place.locationArea || 'Konum'}
                 {distanceKm !== null ? ` · ${formatDistanceLabel(distanceKm)}` : ''}
@@ -349,7 +351,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           onClick={() => onOpenDetail(place)}
           className="text-left focus-visible:outline-none"
         >
-          <p className="text-[13px] text-slate-700 leading-relaxed line-clamp-2">
+          <p className="text-[13px] text-slate-700 dark:text-zinc-200 leading-relaxed line-clamp-2">
             {place.latestComment ||
               (isWishlist
                 ? 'Detayları görmek, puanlamak veya yorum bırakmak için dokunun.'
@@ -358,16 +360,19 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
         </button>
 
         {/* Author */}
-        <p className="text-[11px] text-slate-500 truncate">
+        <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
           Ekleyen: {place.authorName}
           {actor && place.ownerId === actor.uid ? ' (Siz)' : ''}
           {actor && place.ownerId !== actor.uid && isMyReviewed && (
-            <span className="text-emerald-800 font-semibold"> · Değerlendirdiniz</span>
+            <span className="text-emerald-800 dark:text-emerald-400 font-semibold">
+              {' '}
+              · Değerlendirdiniz
+            </span>
           )}
         </p>
 
         {/* Action Bar */}
-        <div className="pt-2.5 mt-auto border-t border-slate-900/10 flex items-center justify-between gap-2 flex-wrap">
+        <div className="pt-2.5 mt-auto border-t border-slate-900/10 dark:border-white/10 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5">
             {hasLink ? (
               <a
@@ -376,7 +381,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 rel="noopener noreferrer"
                 title="Lokasyonu Haritada Aç"
                 aria-label={`${place.name} - Lokasyonu haritada aç`}
-                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-slate-900/10 bg-white/85 text-emerald-800 hover:bg-white transition-colors"
+                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-emerald-800 dark:text-emerald-400 hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
               >
                 <MapPin className="w-4 h-4" />
               </a>
@@ -384,7 +389,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenDetail(place)}
-                className="min-h-[38px] px-2.5 rounded-xl border border-slate-900/10 bg-white/70 text-[11px] font-medium text-slate-600 hover:bg-white hover:text-emerald-800 transition-colors whitespace-nowrap"
+                className="min-h-[38px] px-2.5 rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-white/[0.08] text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-white/[0.15] hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
               >
                 + Harita
               </button>
@@ -401,7 +406,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                     ? `${place.name} - ${promoPlatform} bağlantısını aç`
                     : `${place.name} - bağlantıyı aç`
                 }
-                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-slate-900/10 bg-white/85 hover:bg-white transition-colors"
+                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
               >
                 <PromoPlatformIcon url={place.promoUrl} className="w-4 h-4" />
               </a>
@@ -412,7 +417,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               onClick={() => onShare(place)}
               title="Paylaş"
               aria-label={`${place.name} mekânını paylaş`}
-              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-slate-900/10 bg-white/85 text-slate-600 hover:text-emerald-800 hover:bg-white transition-colors"
+              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-slate-600 dark:text-zinc-300 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
             >
               <Share2 className="w-4 h-4" />
             </button>
@@ -436,16 +441,16 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 }
                 className={`min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap disabled:opacity-50 ${
                   isMarkedWishlist
-                    ? 'bg-orange-500/15 text-orange-900 border-orange-300 hover:bg-orange-500/25'
-                    : 'bg-white/85 text-slate-700 border-slate-900/10 hover:text-orange-800 hover:bg-white'
+                    ? 'bg-orange-500/15 dark:bg-orange-500/20 text-orange-900 dark:text-orange-200 border-orange-300 dark:border-orange-400/45 hover:bg-orange-500/25 dark:hover:bg-orange-500/30'
+                    : 'bg-white/85 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-100 border-slate-900/10 dark:border-white/12 hover:text-orange-800 dark:hover:text-orange-300 hover:bg-white dark:hover:bg-white/[0.15]'
                 }`}
               >
                 {isTogglingWishlist ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-700" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-700 dark:text-orange-300" />
                 ) : isMarkedWishlist ? (
-                  <BookmarkCheck className="w-3.5 h-3.5 text-orange-700" />
+                  <BookmarkCheck className="w-3.5 h-3.5 text-orange-700 dark:text-orange-300" />
                 ) : (
-                  <BookmarkPlus className="w-3.5 h-3.5 text-orange-700" />
+                  <BookmarkPlus className="w-3.5 h-3.5 text-orange-700 dark:text-orange-300" />
                 )}
                 <span>{isMarkedWishlist ? 'Listemde' : 'Gideceğim'}</span>
               </button>
@@ -465,8 +470,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 }
                 className={`min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                   isHidden
-                    ? 'bg-white/90 text-emerald-800 border-emerald-300 hover:bg-white'
-                    : 'bg-white/85 text-slate-600 border-slate-900/10 hover:bg-white'
+                    ? 'bg-white/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-400/40 hover:bg-white dark:hover:bg-emerald-500/25'
+                    : 'bg-white/85 dark:bg-white/[0.08] text-slate-600 dark:text-zinc-300 border-slate-900/10 dark:border-white/12 hover:bg-white dark:hover:bg-white/[0.15]'
                 }`}
               >
                 {isHidden ? (
@@ -486,7 +491,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             <button
               type="button"
               onClick={() => onOpenDetail(place)}
-              className="min-h-[38px] px-3 py-1 rounded-xl border border-slate-900/10 bg-white/90 text-xs font-semibold text-slate-800 hover:bg-white hover:text-emerald-800 transition-colors whitespace-nowrap"
+              className="min-h-[38px] px-3 py-1 rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/90 dark:bg-white/[0.1] text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.18] hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
             >
               {isWishlist ? 'Detay / Puanla' : 'Detay'}
             </button>
@@ -497,7 +502,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 onClick={() => onDelete(place.id, isWishlist)}
                 aria-label={`${place.name} kaydını sil`}
                 title="Kaydı Sil"
-                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-500/10 transition-colors"
+                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
               </button>

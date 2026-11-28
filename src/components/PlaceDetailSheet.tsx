@@ -458,25 +458,25 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end bg-slate-900/50 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end bg-slate-900/55 dark:bg-black/70 backdrop-blur-sm"
         role="dialog"
         aria-modal="true"
         aria-labelledby="detail-place-title"
       >
-        <div className="w-full lg:max-w-lg max-h-[92dvh] lg:max-h-full bg-white rounded-t-3xl lg:rounded-none lg:border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+        <div className="w-full lg:max-w-lg max-h-[92dvh] lg:max-h-full bg-[var(--app-surface)] rounded-t-3xl lg:rounded-none lg:border-l border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden">
           <div className="lg:hidden pt-3 pb-1 flex justify-center shrink-0">
-            <div className="w-10 h-1.5 rounded-full bg-slate-300" />
+            <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
           </div>
 
-          <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div className="px-5 py-3 border-b border-[var(--app-border)] flex items-center justify-between gap-3 shrink-0">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-slate-500 truncate">
+              <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
                 {CATEGORY_LABELS[place.category]}
                 {place.locationArea ? ` · ${place.locationArea}` : ''}
                 {place.cuisineType ? ` · ${place.cuisineType}` : ''}
-                {' · '}Ekleyen: <span className="font-medium text-slate-700">{place.authorName}</span>
+                {' · '}Ekleyen: <span className="font-medium text-slate-700 dark:text-zinc-200">{place.authorName}</span>
               </p>
-              <h2 id="detail-place-title" className="text-lg font-semibold text-slate-900 truncate">
+              <h2 id="detail-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate">
                 {place.name}
               </h2>
             </div>
@@ -489,14 +489,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 aria-label={`${place.name} mekânını paylaş`}
                 className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-50 ${
                   shareFeedback
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-emerald-700 hover:border-emerald-200'
+                    ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-200 dark:hover:border-emerald-400/40'
                 }`}
               >
                 {sharing ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : shareFeedback ? (
-                  <Check className="w-4 h-4 text-emerald-700" />
+                  <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
                 ) : (
                   <Share2 className="w-4 h-4" />
                 )}
@@ -513,7 +513,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Kapat"
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -528,7 +528,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => setLightboxImage(src)}
-                    className="aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 border border-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                    className="aspect-[4/3] rounded-xl overflow-hidden bg-[var(--app-surface-subtle)] border border-[var(--app-border)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                   >
                     <img
                       src={src}
@@ -542,10 +542,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             )}
 
             {isWishlist && (
-              <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 space-y-2.5">
+              <div className="rounded-2xl bg-amber-50/70 dark:bg-orange-500/12 border border-amber-200 dark:border-orange-400/35 p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
-                    <Bookmark className="w-4 h-4 text-amber-600 shrink-0" />
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-orange-200">
+                    <Bookmark className="w-4 h-4 text-amber-600 dark:text-orange-300 shrink-0" />
                     <span>
                       {isInUserWishlist && isHiddenInWishlist
                         ? 'Gitmek İstiyorum Listesinde · Sizin için gizli'
@@ -560,18 +560,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       onClick={() => void onToggleHiddenWishlist(place.id, !isHiddenInWishlist)}
                       className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold shrink-0 transition-colors ${
                         isHiddenInWishlist
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                          : 'bg-white border-amber-200 text-slate-700 hover:bg-slate-50'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
+                          : 'bg-[var(--app-surface)] border-amber-200 dark:border-orange-400/35 text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
                       }`}
                     >
                       {isHiddenInWishlist ? (
                         <>
-                          <Eye className="w-3.5 h-3.5 text-emerald-700" />
+                          <Eye className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
                           <span>Göster</span>
                         </>
                       ) : (
                         <>
-                          <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+                          <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
                           <span>Gizle</span>
                         </>
                       )}
@@ -579,7 +579,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   )}
                 </div>
                 {place.latestComment && (
-                  <p className="text-xs text-amber-950 leading-relaxed">{place.latestComment}</p>
+                  <p className="text-xs text-amber-950 dark:text-orange-100 leading-relaxed">{place.latestComment}</p>
                 )}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {actor && onToggleUserWishlist ? (
@@ -596,16 +596,16 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       }}
                       className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
                         isInUserWishlist
-                          ? 'bg-amber-100 border-amber-300 text-amber-950 hover:bg-amber-200/70'
-                          : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100/70'
+                          ? 'bg-amber-100 dark:bg-orange-500/25 border-amber-300 dark:border-orange-400/45 text-amber-950 dark:text-orange-100 hover:bg-amber-200/70 dark:hover:bg-orange-500/35'
+                          : 'bg-[var(--app-surface)] border-amber-300 dark:border-orange-400/40 text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15'
                       }`}
                     >
                       {togglingUserWishlist ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : isInUserWishlist ? (
-                        <BookmarkCheck className="w-3.5 h-3.5 text-amber-700" />
+                        <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                       ) : (
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
+                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                       )}
                       <span>{isInUserWishlist ? 'Listemde (Çıkar)' : 'Kişisel Listeme Ekle'}</span>
                     </button>
@@ -614,9 +614,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <button
                         type="button"
                         onClick={onRequestSignIn}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-semibold text-amber-900 hover:bg-amber-100/70"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-amber-300 dark:border-orange-400/40 text-xs font-semibold text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15"
                       >
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
+                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                         <span>Gitmek İstiyorum için Giriş Yap</span>
                       </button>
                     )
@@ -634,10 +634,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               </div>
             )}
 
-            <div className="space-y-3 pb-4 border-b border-slate-200">
+            <div className="space-y-3 pb-4 border-b border-[var(--app-border)]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {isWishlist ? (
-                  <span className="text-xs font-medium text-slate-500">Henüz gidilmedi</span>
+                  <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">Henüz gidilmedi</span>
                 ) : (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                     <StarRatingDisplay rating={place.avgRating} reviewCount={place.reviewCount} size="md" />
@@ -664,17 +664,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     href={fallbackSearchUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100 transition-colors"
+                    className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-soft)] text-slate-700 dark:text-zinc-200 text-xs font-semibold hover:bg-[var(--app-surface-subtle)] transition-colors"
                   >
                     <span>Google&apos;da Ara</span>
-                    <ExternalLink className="w-3.5 h-3.5 text-emerald-700" />
+                    <ExternalLink className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                   </a>
                 )}
               </div>
 
               {!isWishlist && !hasUserVisited && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/60 border border-amber-200/80 px-3 py-2">
-                  <span className="text-xs text-amber-950">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/60 dark:bg-orange-500/12 border border-amber-200/80 dark:border-orange-400/35 px-3 py-2">
+                  <span className="text-xs text-amber-950 dark:text-orange-100">
                     {isInUserWishlist
                       ? 'Bu mekan kişisel Gitmek İstiyorum listenizde.'
                       : 'Henüz gitmediniz mi? Kişisel listenize ekleyebilirsiniz.'}
@@ -693,16 +693,16 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       }}
                       className={`min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-50 ${
                         isInUserWishlist
-                          ? 'bg-amber-100 border-amber-300 text-amber-950 hover:bg-amber-200/70'
-                          : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100/70'
+                          ? 'bg-amber-100 dark:bg-orange-500/25 border-amber-300 dark:border-orange-400/45 text-amber-950 dark:text-orange-100 hover:bg-amber-200/70 dark:hover:bg-orange-500/35'
+                          : 'bg-[var(--app-surface)] border-amber-300 dark:border-orange-400/40 text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15'
                       }`}
                     >
                       {togglingUserWishlist ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : isInUserWishlist ? (
-                        <BookmarkCheck className="w-3.5 h-3.5 text-amber-700" />
+                        <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                       ) : (
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
+                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                       )}
                       <span>{isInUserWishlist ? 'Gitmek İstiyorum Listemde' : 'Gitmek İstiyorum'}</span>
                     </button>
@@ -711,9 +711,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <button
                         type="button"
                         onClick={onRequestSignIn}
-                        className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-900 hover:bg-amber-100/70"
+                        className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--app-surface)] border border-amber-300 dark:border-orange-400/40 text-xs font-semibold text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15"
                       >
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
+                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                         <span>Gitmek İstiyorum için Giriş Yap</span>
                       </button>
                     )
@@ -722,10 +722,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               )}
 
               {hasSavedMapsUrl && !editingLink ? (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Link2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span className="font-mono text-xs text-slate-600 truncate">
+                    <Link2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    <span className="font-mono text-xs text-slate-600 dark:text-zinc-300 truncate">
                       {place.mapsUrl}
                     </span>
                   </div>
@@ -734,11 +734,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       type="button"
                       onClick={() => void handleCopyMapsUrl()}
                       aria-label="Linki kopyala"
-                      className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
                     >
                       {copiedLink ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           <span>Kopyalandı</span>
                         </>
                       ) : (
@@ -752,7 +752,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingLink(true)}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200/60"
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
                       >
                         Değiştir
                       </button>
@@ -767,7 +767,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       value={linkDraft}
                       onChange={(e) => setLinkDraft(e.target.value)}
                       placeholder="https://maps.app.goo.gl/..."
-                      className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-300 text-base sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
                     <button
                       type="submit"
@@ -781,21 +781,21 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         setEditingLink(false);
                         setLinkError(null);
                       }}
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-medium text-slate-600"
+                      className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
                     >
                       İptal
                     </button>
                   </div>
-                  {linkError && <p className="text-xs text-rose-600">{linkError}</p>}
+                  {linkError && <p className="text-xs text-rose-600 dark:text-rose-400">{linkError}</p>}
                 </form>
               ) : (
-                <div className="rounded-xl bg-slate-50 border border-dashed border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
-                  <span className="text-xs text-slate-500">Lokasyon linki eklenmemiş</span>
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500 dark:text-zinc-400">Lokasyon linki eklenmemiş</span>
                   {canManagePlace && (
                     <button
                       type="button"
                       onClick={() => setEditingLink(true)}
-                      className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                      className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
                     >
                       <Link2 className="w-3.5 h-3.5" />
                       <span>Link Ekle</span>
@@ -806,7 +806,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
               {/* Sosyal Medya */}
               {hasSavedPromoUrl && !editingPromo ? (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <a
                       href={place.promoUrl}
@@ -814,19 +814,19 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       rel="noopener noreferrer"
                       title={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
                       aria-label={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
-                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-white border border-slate-200 hover:bg-slate-100 hover:border-slate-300 shadow-xs shrink-0 transition-transform hover:scale-105"
+                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)] shadow-xs shrink-0 transition-transform hover:scale-105"
                     >
                       <PromoPlatformIcon url={place.promoUrl} className="w-5 h-5" />
                     </a>
                     <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-slate-800">
+                      <p className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100">
                         {promoPlatform ? `Sosyal Medya · ${promoPlatform}` : 'Web Bağlantısı'}
                       </p>
                       <a
                         href={place.promoUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-mono text-[11px] text-slate-600 hover:text-emerald-700 hover:underline truncate block"
+                        className="font-mono text-[11px] text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline truncate block"
                       >
                         {place.promoUrl}
                       </a>
@@ -837,10 +837,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       type="button"
                       onClick={() => void handleCopyPromoUrl()}
                       aria-label="Sosyal medya linkini kopyala"
-                      className="min-h-[34px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      className="min-h-[34px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
                     >
                       {copiedPromoLink ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
@@ -849,7 +849,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingPromo(true)}
-                        className="min-h-[34px] px-2 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200/60"
+                        className="min-h-[34px] px-2 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
                       >
                         Değiştir
                       </button>
@@ -866,7 +866,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       value={promoDraft}
                       onChange={(e) => setPromoDraft(e.target.value)}
                       placeholder="https://... (Instagram, YouTube, Facebook veya web)"
-                      className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-300 text-base sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
                     <button
                       type="submit"
@@ -883,18 +883,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         setPromoDraft(place.promoUrl || '');
                         setPromoError(null);
                       }}
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-medium text-slate-600"
+                      className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
                     >
                       İptal
                     </button>
                   </div>
-                  {promoError && <p className="text-xs text-rose-600">{promoError}</p>}
+                  {promoError && <p className="text-xs text-rose-600 dark:text-rose-400">{promoError}</p>}
                 </form>
               ) : (
-                <div className="rounded-xl bg-slate-50 border border-dashed border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Globe className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span className="text-xs text-slate-500 truncate">
+                    <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400 shrink-0" />
+                    <span className="text-xs text-slate-500 dark:text-zinc-400 truncate">
                       Sosyal medya linki eklenmemiş
                     </span>
                   </div>
@@ -902,9 +902,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => setEditingPromo(true)}
-                      className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
                     >
-                      <Globe className="w-3.5 h-3.5 text-slate-500" />
+                      <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
                       <span>Sosyal Medya Ekle</span>
                     </button>
                   ) : (
@@ -912,7 +912,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <button
                         type="button"
                         onClick={onRequestSignIn}
-                        className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50"
+                        className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
                       >
                         Eklemek için giriş yap
                       </button>
@@ -923,13 +923,13 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
               {/* Ürün Çeşidi (Çoklu), Bölge ve Mekan Türü Güncelleme */}
               {!editingMeta ? (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 space-y-1.5">
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <UtensilsCrossed className="w-4 h-4 text-emerald-700 shrink-0" />
-                      <span className="text-xs text-slate-700 truncate">
+                      <UtensilsCrossed className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <span className="text-xs text-slate-700 dark:text-zinc-300 truncate">
                         Ürün çeşidi:{' '}
-                        <span className="font-semibold text-slate-900">
+                        <span className="font-semibold text-slate-900 dark:text-zinc-100">
                           {place.cuisineTypes.length > 0
                             ? place.cuisineTypes.join(', ')
                             : 'Belirtilmedi'}
@@ -940,7 +940,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingMeta(true)}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-700 hover:bg-emerald-50 shrink-0"
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
                       >
                         Güncelle
                       </button>
@@ -949,27 +949,27 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <button
                           type="button"
                           onClick={onRequestSignIn}
-                          className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 shrink-0"
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
                         >
                           Düzenlemek için giriş yap
                         </button>
                       )
                     )}
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-600">
-                    <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
+                    <MapPin className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span className="truncate">
                       Bölge:{' '}
-                      <span className="font-semibold text-slate-900">
+                      <span className="font-semibold text-slate-900 dark:text-zinc-100">
                         {place.locationArea || 'Belirtilmedi'}
                       </span>
                     </span>
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-3.5 space-y-3">
                   <div className="space-y-1.5">
-                    <span className="block text-xs font-semibold text-slate-700">Mekan Türü</span>
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">Mekan Türü</span>
                     <div className="flex flex-wrap gap-1.5">
                       {(Object.keys(CATEGORY_LABELS) as PlaceCategory[]).map((cat) => (
                         <button
@@ -978,8 +978,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           onClick={() => setCategoryDraft(cat)}
                           className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                             categoryDraft === cat
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              ? 'bg-slate-900 dark:bg-emerald-700 text-white border-slate-900 dark:border-emerald-700'
+                              : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
                           }`}
                         >
                           {CATEGORY_LABELS[cat]}
@@ -991,7 +991,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   <div className="space-y-1.5">
                     <label
                       htmlFor="detail-location-area"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
                     >
                       Bölge / Semt / İlçe
                     </label>
@@ -1002,12 +1002,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       value={locationDraft}
                       onChange={(e) => setLocationDraft(e.target.value)}
                       placeholder="Örn: Buca, İzmir veya Kemeraltı"
-                      className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-base sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <span className="block text-xs font-semibold text-slate-700">
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">
                       Ürün Çeşidi (Birden fazla seçilebilir · {selectedCuisines.length}/
                       {STORAGE_LIMITS.MAX_CUISINE_TYPES})
                     </span>
@@ -1025,7 +1025,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                             className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                               active
                                 ? 'bg-emerald-700 text-white border-emerald-700'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
                             }`}
                           >
                             {preset}
@@ -1065,7 +1065,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           }
                         }}
                         placeholder="Özel ürün ekle..."
-                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-base sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
                       <button
                         type="button"
@@ -1074,9 +1074,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           !customCuisineInput.trim() ||
                           selectedCuisines.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES
                         }
-                        className="min-h-[40px] inline-flex items-center gap-1 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                        className="min-h-[40px] inline-flex items-center gap-1 px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-40"
                       >
-                        <Plus className="w-3.5 h-3.5 text-emerald-700" />
+                        <Plus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                         <span>Ekle</span>
                       </button>
                     </div>
@@ -1092,7 +1092,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         setCategoryDraft(place.category);
                         setCustomCuisineInput('');
                       }}
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                      className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
                     >
                       İptal
                     </button>
@@ -1112,13 +1112,13 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   Yorumlar ({place.reviewCount})
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowReviewForm((prev) => !prev)}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-emerald-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-emerald-600 transition-colors"
                 >
                   <MessageSquarePlus className="w-4 h-4" />
                   <span>{showReviewForm ? 'Gizle' : 'Yorum / Foto Ekle'}</span>
@@ -1127,8 +1127,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
               {showReviewForm && (
                 !canWritePlaceOrReview ? (
-                  <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3 text-center">
-                    <p className="text-xs text-slate-700 leading-relaxed">
+                  <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3 text-center">
+                    <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
                       Ortak listedeki bu mekana yorum veya puan eklemek için Google hesabınızla giriş yapın.
                     </p>
                     {onRequestSignIn && (
@@ -1145,13 +1145,13 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 ) : (
                   <form
                     onSubmit={(e) => void handleSubmitReview(e)}
-                    className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3.5"
+                    className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3.5"
                   >
                     <div className="space-y-2">
                       <div
                         role="tablist"
                         aria-label="Yorum puanlama türü"
-                        className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl"
+                        className="grid grid-cols-2 gap-1.5 p-1 bg-[var(--app-surface-subtle)] rounded-xl"
                       >
                         <button
                           type="button"
@@ -1160,8 +1160,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           onClick={() => setNewReviewRatingTab('venue')}
                           className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             newReviewRatingTab === 'venue'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
+                              : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
                           }`}
                         >
                           <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
@@ -1174,11 +1174,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           onClick={() => setNewReviewRatingTab('price')}
                           className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             newReviewRatingTab === 'price'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
+                              : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
                           }`}
                         >
-                          <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                           <span>Fiyat Puanı · {priceRating}/5</span>
                         </button>
                       </div>
@@ -1190,7 +1190,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     </div>
 
                     <div>
-                      <label htmlFor="new-review-comment" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label htmlFor="new-review-comment" className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1">
                         Yorumunuz
                       </label>
                       <textarea
@@ -1201,14 +1201,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         value={comment}
                         onChange={(e) => setComment(e.target.value)}
                         placeholder="Notunuzu yazın..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
                     </div>
 
                     <PhotoUploader photos={photos} onChange={setPhotos} />
 
                     {error && (
-                      <p role="alert" className="text-xs text-rose-600 font-medium break-words">
+                      <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
                         {error}
                       </p>
                     )}
@@ -1226,19 +1226,19 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               )}
 
               {!showReviewForm && error && (
-                <p role="alert" className="text-xs text-rose-600 font-medium break-words">
+                <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
                   {error}
                 </p>
               )}
 
               {loadingReviews ? (
-                <div className="py-6 flex justify-center text-slate-400">
+                <div className="py-6 flex justify-center text-slate-400 dark:text-zinc-400">
                   <Loader2 className="w-5 h-5 animate-spin" />
                 </div>
               ) : reviews.length === 0 ? (
-                <p className="text-sm text-slate-500 py-4 text-center">Henüz yorum yok.</p>
+                <p className="text-sm text-slate-500 dark:text-zinc-400 py-4 text-center">Henüz yorum yok.</p>
               ) : (
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-[var(--app-border)]">
                   {reviews.map((rev) => {
                     const isOwnReview = actor
                       ? rev.ownerId === actor.uid
@@ -1252,15 +1252,15 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           onSubmit={(e) => void handleSaveReviewEdit(e, rev)}
                           className="py-3 first:pt-0 space-y-3"
                         >
-                          <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+                          <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-3.5 space-y-3">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-slate-800">
+                              <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
                                 Yorumunuzu Düzenleyin
                               </span>
                               <button
                                 type="button"
                                 onClick={() => setEditingReviewId(null)}
-                                className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                                className="text-xs font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                               >
                                 Vazgeç
                               </button>
@@ -1269,7 +1269,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                               <div
                                 role="tablist"
                                 aria-label="Düzenlenen yorum puanlama türü"
-                                className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl"
+                                className="grid grid-cols-2 gap-1.5 p-1 bg-[var(--app-surface-subtle)] rounded-xl"
                               >
                                 <button
                                   type="button"
@@ -1278,8 +1278,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                   onClick={() => setEditReviewRatingTab('venue')}
                                   className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                                     editReviewRatingTab === 'venue'
-                                      ? 'bg-white text-slate-900 shadow-xs'
-                                      : 'text-slate-600 hover:text-slate-900'
+                                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
+                                      : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
                                   }`}
                                 >
                                   <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
@@ -1292,11 +1292,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                   onClick={() => setEditReviewRatingTab('price')}
                                   className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                                     editReviewRatingTab === 'price'
-                                      ? 'bg-white text-slate-900 shadow-xs'
-                                      : 'text-slate-600 hover:text-slate-900'
+                                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
+                                      : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
                                   }`}
                                 >
-                                  <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                                   <span>
                                     Fiyat {editReviewPriceRating ? `· ${editReviewPriceRating}/5` : ''}
                                   </span>
@@ -1317,14 +1317,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                               maxLength={STORAGE_LIMITS.COMMENT_MAX}
                               value={editReviewComment}
                               onChange={(e) => setEditReviewComment(e.target.value)}
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                              className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <PhotoUploader photos={editReviewPhotos} onChange={setEditReviewPhotos} />
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
                                 onClick={() => setEditingReviewId(null)}
-                                className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                                className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
                               >
                                 İptal
                               </button>
@@ -1346,29 +1346,29 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <div key={rev.id} className="py-3 first:pt-0 space-y-2">
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                            <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
                               <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
                               {rev.rating}.0
                             </span>
                             {rev.priceRating && (
                               <>
-                                <span className="text-xs text-slate-400">·</span>
+                                <span className="text-xs text-slate-400 dark:text-zinc-500">·</span>
                                 <span
                                   title={`Fiyat Puanı: ${PRICE_RATING_LABELS[rev.priceRating]}`}
-                                  className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-emerald-800 tabular-nums"
+                                  className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums"
                                 >
-                                  <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700" />
+                                  <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                                   {rev.priceRating}.0
                                 </span>
                               </>
                             )}
-                            <span className="text-xs text-slate-400">·</span>
-                            <span className="text-xs font-semibold text-slate-800 truncate">
+                            <span className="text-xs text-slate-400 dark:text-zinc-500">·</span>
+                            <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
                               {rev.authorName}
                               {actor && rev.ownerId === actor.uid ? ' (Siz)' : ''}
                             </span>
-                            <span className="text-xs text-slate-400">·</span>
-                            <span className="text-xs text-slate-500">{formatDate(rev.createdAt)}</span>
+                            <span className="text-xs text-slate-400 dark:text-zinc-500">·</span>
+                            <span className="text-xs text-slate-500 dark:text-zinc-400">{formatDate(rev.createdAt)}</span>
                           </div>
 
                           {isOwnReview && (
@@ -1377,7 +1377,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                 type="button"
                                 aria-label="Yorumu düzenle"
                                 onClick={() => startEditingReview(rev)}
-                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50"
+                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
@@ -1385,7 +1385,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                 type="button"
                                 aria-label="Yorumu sil"
                                 onClick={() => void deleteReview(actor, place.id, rev.id)}
-                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1393,7 +1393,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           )}
                         </div>
 
-                        <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                        <p className="text-sm text-slate-700 dark:text-zinc-200 leading-relaxed whitespace-pre-line">
                           {rev.comment}
                         </p>
 
@@ -1404,7 +1404,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                 key={pIdx}
                                 type="button"
                                 onClick={() => setLightboxImage(photo)}
-                                className="aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                                className="aspect-[4/3] rounded-xl overflow-hidden border border-[var(--app-border)] bg-[var(--app-surface-subtle)]"
                               >
                                 <img
                                   src={photo}
@@ -1424,11 +1424,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             </div>
 
             {canManagePlace && (
-              <div className="pt-2 pb-safe border-t border-slate-100 flex justify-end">
+              <div className="pt-2 pb-safe border-t border-[var(--app-border)] flex justify-end">
                 <button
                   type="button"
                   onClick={() => void handleDeletePlace()}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Mekanı Listeden Sil</span>
