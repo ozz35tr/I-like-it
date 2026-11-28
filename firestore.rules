@@ -355,7 +355,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) &&
         isValidId(placeId) &&
         isVerifiedOwner(userId) &&
-        existing().ownerId == request.auth.uid;
+        (resource == null || existing().ownerId == request.auth.uid);
     }
 
     // Per-User Private Preferences (Wishlist hide/show sync)
@@ -389,7 +389,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) &&
         isValidId(prefId) &&
         isVerifiedOwner(userId) &&
-        existing().ownerId == request.auth.uid;
+        (resource == null || existing().ownerId == request.auth.uid);
     }
 
     // Legacy Per-User Private Places (retained for one-click migration to shared list)

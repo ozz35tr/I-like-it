@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -1327,20 +1328,25 @@ export async function addExistingPlaceToWishlist(
 function patchPlaceInLocalStores(
   placeId: string,
   patch: Partial<PlaceItem>,
-  userId?: string,
-  isWishlist?: boolean
+  userId?: string
 ): void {
   const now = Date.now();
-  if (isWishlist && userId) {
+  if (userId) {
     const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
     if (list) {
+      let wishChanged = false;
       const next = list
-        .map((p) => (p.id === placeId ? { ...p, ...patch, updatedAt: now } : p))
+        .map((p) => {
+          if (p.id !== placeId) return p;
+          wishChanged = true;
+          return { ...p, ...patch, updatedAt: now };
+        })
         .sort((a, b) => b.updatedAt - a.updatedAt);
-      persistWishlistPlaces(userId, next, now);
-      notifyWishlist(userId);
+      if (wishChanged) {
+        persistWishlistPlaces(userId, next, now);
+        notifyWishlist(userId);
+      }
     }
-    return;
   }
 
   const shared = sharedPlacesState.items || hydrateSharedPlacesFromStorage();
@@ -1367,16 +1373,42 @@ export async function updatePlaceMapsUrl(
   isWishlist?: boolean
 ): Promise<void> {
   const cleanUrl = mapsUrl.trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX);
-  const placePath =
-    isWishlist && userId ? `users/${userId}/wishlist/${placeId}` : `places/${placeId}`;
+  const sharedPath = `places/${placeId}`;
+  const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
+  let activePath = isWishlist && wishPath ? wishPath : sharedPath;
+
   try {
-    await updateDoc(doc(db, placePath), {
-      mapsUrl: cleanUrl,
-      updatedAt: serverTimestamp(),
-    });
-    patchPlaceInLocalStores(placeId, { mapsUrl: cleanUrl }, userId, isWishlist);
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    if (wishPath) {
+      activePath = wishPath;
+      const wishSnap = await getDoc(doc(db, wishPath));
+      if (wishSnap.exists()) {
+        batch.update(doc(db, wishPath), {
+          mapsUrl: cleanUrl,
+          updatedAt: serverTimestamp(),
+        });
+        writeCount += 1;
+      }
+    }
+
+    activePath = sharedPath;
+    const sharedSnap = await getDoc(doc(db, sharedPath));
+    if (sharedSnap.exists() && (!userId || sharedSnap.data().ownerId === userId)) {
+      batch.update(doc(db, sharedPath), {
+        mapsUrl: cleanUrl,
+        updatedAt: serverTimestamp(),
+      });
+      writeCount += 1;
+    }
+
+    if (writeCount > 0) {
+      await batch.commit();
+    }
+    patchPlaceInLocalStores(placeId, { mapsUrl: cleanUrl }, userId);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, placePath);
+    handleFirestoreError(error, OperationType.UPDATE, activePath);
   }
 }
 
@@ -1387,16 +1419,42 @@ export async function updatePlacePromoUrl(
   isWishlist?: boolean
 ): Promise<void> {
   const cleanUrl = promoUrl.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
-  const placePath =
-    isWishlist && userId ? `users/${userId}/wishlist/${placeId}` : `places/${placeId}`;
+  const sharedPath = `places/${placeId}`;
+  const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
+  let activePath = isWishlist && wishPath ? wishPath : sharedPath;
+
   try {
-    await updateDoc(doc(db, placePath), {
-      promoUrl: cleanUrl,
-      updatedAt: serverTimestamp(),
-    });
-    patchPlaceInLocalStores(placeId, { promoUrl: cleanUrl }, userId, isWishlist);
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    if (wishPath) {
+      activePath = wishPath;
+      const wishSnap = await getDoc(doc(db, wishPath));
+      if (wishSnap.exists()) {
+        batch.update(doc(db, wishPath), {
+          promoUrl: cleanUrl,
+          updatedAt: serverTimestamp(),
+        });
+        writeCount += 1;
+      }
+    }
+
+    activePath = sharedPath;
+    const sharedSnap = await getDoc(doc(db, sharedPath));
+    if (sharedSnap.exists()) {
+      batch.update(doc(db, sharedPath), {
+        promoUrl: cleanUrl,
+        updatedAt: serverTimestamp(),
+      });
+      writeCount += 1;
+    }
+
+    if (writeCount > 0) {
+      await batch.commit();
+    }
+    patchPlaceInLocalStores(placeId, { promoUrl: cleanUrl }, userId);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, placePath);
+    handleFirestoreError(error, OperationType.UPDATE, activePath);
   }
 }
 
@@ -1415,8 +1473,10 @@ export async function updatePlaceTagsAndLocation(
   userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
-  const placePath =
-    isWishlist && userId ? `users/${userId}/wishlist/${placeId}` : `places/${placeId}`;
+  const sharedPath = `places/${placeId}`;
+  const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
+  let activePath = isWishlist && wishPath ? wishPath : sharedPath;
+
   const payload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };
@@ -1451,10 +1511,31 @@ export async function updatePlaceTagsAndLocation(
   }
 
   try {
-    await updateDoc(doc(db, placePath), payload);
-    patchPlaceInLocalStores(placeId, localPatch, userId, isWishlist);
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    if (wishPath) {
+      activePath = wishPath;
+      const wishSnap = await getDoc(doc(db, wishPath));
+      if (wishSnap.exists()) {
+        batch.update(doc(db, wishPath), payload);
+        writeCount += 1;
+      }
+    }
+
+    activePath = sharedPath;
+    const sharedSnap = await getDoc(doc(db, sharedPath));
+    if (sharedSnap.exists()) {
+      batch.update(doc(db, sharedPath), payload);
+      writeCount += 1;
+    }
+
+    if (writeCount > 0) {
+      await batch.commit();
+    }
+    patchPlaceInLocalStores(placeId, localPatch, userId);
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, placePath);
+    handleFirestoreError(error, OperationType.UPDATE, activePath);
   }
 }
 
@@ -1898,65 +1979,109 @@ export async function deleteReviewFromPlace(
   }
 }
 
+export async function removeFromUserWishlist(
+  userId: string,
+  placeId: string
+): Promise<void> {
+  const now = Date.now();
+  const wishPath = `users/${userId}/wishlist/${placeId}`;
+  try {
+    const wishRef = doc(db, wishPath);
+    const wishSnap = await getDoc(wishRef);
+    if (wishSnap.exists()) {
+      await deleteDoc(wishRef);
+    }
+
+    const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
+    if (list) {
+      persistWishlistPlaces(
+        userId,
+        list.filter((p) => p.id !== placeId),
+        now
+      );
+      notifyWishlist(userId);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, wishPath);
+  }
+}
+
 export async function deletePlace(
   userId: string,
   placeId: string,
-  isWishlist?: boolean
+  _isWishlist?: boolean
 ): Promise<void> {
   const now = Date.now();
-  if (isWishlist) {
-    const wishPath = `users/${userId}/wishlist/${placeId}`;
-    try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, wishPath));
-      await batch.commit();
-
-      const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
-      if (list) {
-        persistWishlistPlaces(
-          userId,
-          list.filter((p) => p.id !== placeId),
-          now
-        );
-        notifyWishlist(userId);
-      }
-      return;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, wishPath);
-    }
-  }
-
+  const wishPath = `users/${userId}/wishlist/${placeId}`;
   const placePath = `places/${placeId}`;
   const reviewsPath = `${placePath}/reviews`;
+  let activePath = placePath;
 
   try {
-    const reviewsSnap = await getDocs(
-      query(
-        collection(db, reviewsPath),
-        where('visibility', '==', 'shared'),
-        limit(REVIEWS_QUERY_LIMIT)
-      )
-    );
-    const batch = writeBatch(db);
-    reviewsSnap.docs.forEach((d) => {
-      if (d.data().ownerId === userId) {
-        batch.delete(d.ref);
-      }
-    });
-    batch.delete(doc(db, placePath));
-    await batch.commit();
+    const wishRef = doc(db, wishPath);
+    const placeRef = doc(db, placePath);
 
-    const shared = sharedPlacesState.items || hydrateSharedPlacesFromStorage();
-    if (shared) {
-      persistSharedPlaces(
-        shared.filter((p) => p.id !== placeId),
-        now
-      );
-      notifySharedPlaces();
+    activePath = wishPath;
+    const wishSnap = await getDoc(wishRef);
+
+    activePath = placePath;
+    const placeSnap = await getDoc(placeRef);
+
+    const canDeleteShared = placeSnap.exists() && placeSnap.data().ownerId === userId;
+    const canDeleteWish = wishSnap.exists() && wishSnap.data().ownerId === userId;
+
+    const batch = writeBatch(db);
+    let deleteCount = 0;
+
+    if (canDeleteWish) {
+      batch.delete(wishRef);
+      deleteCount += 1;
     }
-    reviewsCache.delete(placeId);
+
+    if (canDeleteShared) {
+      const reviewsSnap = await getDocs(
+        query(
+          collection(db, reviewsPath),
+          where('visibility', '==', 'shared'),
+          limit(REVIEWS_QUERY_LIMIT)
+        )
+      );
+      reviewsSnap.docs.forEach((d) => {
+        if (d.data().ownerId === userId) {
+          batch.delete(d.ref);
+        }
+      });
+      batch.delete(placeRef);
+      deleteCount += 1;
+    }
+
+    if (deleteCount > 0) {
+      activePath = canDeleteShared ? placePath : wishPath;
+      await batch.commit();
+    }
+
+    const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
+    if (list) {
+      const filteredWish = list.filter((p) => p.id !== placeId);
+      if (filteredWish.length !== list.length) {
+        persistWishlistPlaces(userId, filteredWish, now);
+        notifyWishlist(userId);
+      }
+    }
+
+    if (canDeleteShared) {
+      const shared = sharedPlacesState.items || hydrateSharedPlacesFromStorage();
+      if (shared) {
+        persistSharedPlaces(
+          shared.filter((p) => p.id !== placeId),
+          now
+        );
+        notifySharedPlaces();
+      }
+      reviewsCache.delete(placeId);
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, placePath);
+    handleFirestoreError(error, OperationType.DELETE, activePath);
   }
 }
 

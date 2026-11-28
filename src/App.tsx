@@ -2130,9 +2130,12 @@ export default function App() {
                     onToggleWishlist={(targetPlace) => void handleTogglePlaceWishlist(targetPlace)}
                     onToggleHidden={(placeId, hide) => void handleToggleHiddenWishlist(placeId, hide)}
                     onShare={(targetPlace) => void handleSharePlace(targetPlace)}
-                    onDelete={(placeId, targetIsWishlist) =>
-                      void removePlace(actor, placeId, targetIsWishlist)
-                    }
+                    onDelete={(placeId, targetIsWishlist) => {
+                      void removePlace(actor, placeId, targetIsWishlist).catch((err) => {
+                        setNotice(formatFriendlyFirestoreError(err, 'Mekan silinemedi.'));
+                        window.setTimeout(() => setNotice(null), 4000);
+                      });
+                    }}
                   />
                 );
               })}

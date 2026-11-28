@@ -408,8 +408,13 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   };
 
   const handleDeletePlace = async () => {
-    await removePlace(actor, place.id, isWishlist);
-    onDeleted();
+    setError(null);
+    try {
+      await removePlace(actor, place.id, isWishlist);
+      onDeleted();
+    } catch (err) {
+      setError(formatFriendlyFirestoreError(err, 'Mekan silinemedi.'));
+    }
   };
 
   const hasSavedMapsUrl = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));

@@ -23,6 +23,7 @@ import {
   deleteReviewFromPlace,
   exportFirestoreBackup,
   importBackupToFirestore,
+  removeFromUserWishlist,
   subscribeFirestoreHiddenWishlistIds,
   subscribePlaceReviews,
   subscribePlaces,
@@ -109,10 +110,7 @@ export function subscribeUserOrLocalPlaces(
           map.set(item.id, item);
         }
         for (const item of wishlistPlaces) {
-          const existing = map.get(item.id);
-          if (existing) {
-            map.set(item.id, { ...existing, ...item });
-          } else {
+          if (!map.has(item.id)) {
             map.set(item.id, item);
           }
         }
@@ -375,7 +373,7 @@ export async function toggleExistingPlaceWishlist(
   if (add) {
     return addExistingPlaceToWishlist(actor.uid, actor.authorName, sourcePlace);
   }
-  return deletePlace(actor.uid, sourcePlace.id, true);
+  return removeFromUserWishlist(actor.uid, sourcePlace.id);
 }
 
 export async function removePlace(
