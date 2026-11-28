@@ -542,102 +542,132 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             )}
 
             {isWishlist && (
-              <div className="rounded-2xl bg-amber-50/70 dark:bg-orange-500/12 border border-amber-200 dark:border-orange-400/35 p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-orange-200">
-                    <Bookmark className="w-4 h-4 text-amber-600 dark:text-orange-300 shrink-0" />
-                    <span>
-                      {isInUserWishlist && isHiddenInWishlist
-                        ? 'Gitmek İstiyorum Listesinde · Sizin için gizli'
-                        : isInUserWishlist
-                          ? 'Kişisel Gitmek İstiyorum Listenizde · Henüz puanlanmadı'
-                          : 'Topluluk Keşif Listesinde · Henüz puanlanmadı'}
-                    </span>
-                  </div>
-                  {isInUserWishlist && onToggleHiddenWishlist && (
-                    <button
-                      type="button"
-                      onClick={() => void onToggleHiddenWishlist(place.id, !isHiddenInWishlist)}
-                      className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold shrink-0 transition-colors ${
-                        isHiddenInWishlist
-                          ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
-                          : 'bg-[var(--app-surface)] border-amber-200 dark:border-orange-400/35 text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
-                      }`}
-                    >
-                      {isHiddenInWishlist ? (
-                        <>
-                          <Eye className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
-                          <span>Göster</span>
-                        </>
-                      ) : (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
-                          <span>Gizle</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-                {place.latestComment && (
-                  <p className="text-xs text-amber-950 dark:text-orange-100 leading-relaxed">{place.latestComment}</p>
-                )}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {actor && onToggleUserWishlist ? (
-                    <button
-                      type="button"
-                      disabled={togglingUserWishlist}
-                      onClick={async () => {
-                        setTogglingUserWishlist(true);
-                        try {
-                          await onToggleUserWishlist(place);
-                        } finally {
-                          setTogglingUserWishlist(false);
-                        }
-                      }}
-                      className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
+              actor ? (
+                <div
+                  className={`rounded-2xl border p-4 space-y-2.5 ${
+                    isInUserWishlist
+                      ? 'bg-amber-50/70 dark:bg-orange-500/12 border-amber-200 dark:border-orange-400/35'
+                      : 'bg-stone-100/80 dark:bg-zinc-900/85 theme-gray:bg-white/[0.06] border-[var(--app-border)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`flex items-center gap-2 text-xs font-semibold ${
                         isInUserWishlist
-                          ? 'bg-amber-100 dark:bg-orange-500/25 border-amber-300 dark:border-orange-400/45 text-amber-950 dark:text-orange-100 hover:bg-amber-200/70 dark:hover:bg-orange-500/35'
-                          : 'bg-[var(--app-surface)] border-amber-300 dark:border-orange-400/40 text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15'
+                          ? 'text-amber-900 dark:text-orange-200'
+                          : 'text-slate-700 dark:text-zinc-200'
                       }`}
                     >
-                      {togglingUserWishlist ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : isInUserWishlist ? (
-                        <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
-                      ) : (
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
-                      )}
-                      <span>{isInUserWishlist ? 'Listemde (Çıkar)' : 'Kişisel Listeme Ekle'}</span>
-                    </button>
-                  ) : (
-                    onRequestSignIn && (
+                      <Bookmark
+                        className={`w-4 h-4 shrink-0 ${
+                          isInUserWishlist
+                            ? 'text-amber-600 dark:text-orange-300'
+                            : 'text-slate-500 dark:text-zinc-400'
+                        }`}
+                      />
+                      <span>
+                        {isInUserWishlist && isHiddenInWishlist
+                          ? 'Gitmek İstiyorum Listesinde · Sizin için gizli'
+                          : isInUserWishlist
+                            ? 'Kişisel Gitmek İstiyorum Listenizde · Henüz puanlanmadı'
+                            : 'Henüz değerlendirme paylaşılmadı'}
+                      </span>
+                    </div>
+                    {isInUserWishlist && onToggleHiddenWishlist && (
                       <button
                         type="button"
-                        onClick={onRequestSignIn}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-amber-300 dark:border-orange-400/40 text-xs font-semibold text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15"
+                        onClick={() => void onToggleHiddenWishlist(place.id, !isHiddenInWishlist)}
+                        className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold shrink-0 transition-colors ${
+                          isHiddenInWishlist
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
+                            : 'bg-[var(--app-surface)] border-amber-200 dark:border-orange-400/35 text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
+                        }`}
                       >
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
-                        <span>Gitmek İstiyorum için Giriş Yap</span>
+                        {isHiddenInWishlist ? (
+                          <>
+                            <Eye className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                            <span>Göster</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
+                            <span>Gizle</span>
+                          </>
+                        )}
                       </button>
-                    )
+                    )}
+                  </div>
+                  {place.latestComment && (
+                    <p
+                      className={`text-xs leading-relaxed ${
+                        isInUserWishlist
+                          ? 'text-amber-950 dark:text-orange-100'
+                          : 'text-slate-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {place.latestComment}
+                    </p>
                   )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {onToggleUserWishlist && (
+                      <button
+                        type="button"
+                        disabled={togglingUserWishlist}
+                        onClick={async () => {
+                          setTogglingUserWishlist(true);
+                          try {
+                            await onToggleUserWishlist(place);
+                          } finally {
+                            setTogglingUserWishlist(false);
+                          }
+                        }}
+                        className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
+                          isInUserWishlist
+                            ? 'bg-amber-100 dark:bg-orange-500/25 border-amber-300 dark:border-orange-400/45 text-amber-950 dark:text-orange-100 hover:bg-amber-200/70 dark:hover:bg-orange-500/35'
+                            : 'bg-[var(--app-surface)] border-amber-300 dark:border-orange-400/40 text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15'
+                        }`}
+                      >
+                        {togglingUserWishlist ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : isInUserWishlist ? (
+                          <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
+                        ) : (
+                          <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
+                        )}
+                        <span>{isInUserWishlist ? 'Listemde (Çıkar)' : 'Kişisel Listeme Ekle'}</span>
+                      </button>
+                    )}
 
-                  <button
-                    type="button"
-                    onClick={() => setShowReviewForm(true)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Gidildi Olarak İşaretle &amp; Puanla</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowReviewForm(true)}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Gidildi Olarak İşaretle &amp; Puanla</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="rounded-2xl bg-stone-100/80 dark:bg-zinc-900/85 theme-gray:bg-white/[0.06] border border-[var(--app-border)] p-4 space-y-2">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                    Bu mekân için henüz kullanıcı değerlendirmesi eklenmemiş.
+                  </p>
+                  {place.latestComment && (
+                    <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
+                      {place.latestComment}
+                    </p>
+                  )}
+                </div>
+              )
             )}
 
             <div className="space-y-3 pb-4 border-b border-[var(--app-border)]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {isWishlist ? (
-                  <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">Henüz gidilmedi</span>
+                  <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                    {actor ? 'Henüz gidilmedi' : 'Henüz değerlendirme paylaşılmadı'}
+                  </span>
                 ) : (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                     <StarRatingDisplay rating={place.avgRating} reviewCount={place.reviewCount} size="md" />
@@ -672,14 +702,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 )}
               </div>
 
-              {!isWishlist && !hasUserVisited && (
+              {actor && !isWishlist && !hasUserVisited && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/60 dark:bg-orange-500/12 border border-amber-200/80 dark:border-orange-400/35 px-3 py-2">
                   <span className="text-xs text-amber-950 dark:text-orange-100">
                     {isInUserWishlist
                       ? 'Bu mekan kişisel Gitmek İstiyorum listenizde.'
                       : 'Henüz gitmediniz mi? Kişisel listenize ekleyebilirsiniz.'}
                   </span>
-                  {actor && onToggleUserWishlist ? (
+                  {onToggleUserWishlist && (
                     <button
                       type="button"
                       disabled={togglingUserWishlist}
@@ -706,17 +736,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       )}
                       <span>{isInUserWishlist ? 'Gitmek İstiyorum Listemde' : 'Gitmek İstiyorum'}</span>
                     </button>
-                  ) : (
-                    onRequestSignIn && (
-                      <button
-                        type="button"
-                        onClick={onRequestSignIn}
-                        className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--app-surface)] border border-amber-300 dark:border-orange-400/40 text-xs font-semibold text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15"
-                      >
-                        <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
-                        <span>Gitmek İstiyorum için Giriş Yap</span>
-                      </button>
-                    )
                   )}
                 </div>
               )}

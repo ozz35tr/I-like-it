@@ -224,7 +224,7 @@ export default function App() {
       },
       legend: {
         title: 'Kart Renkleri ve İkonlar',
-        text: 'Mavi kartlar (onay ikonu) gidilen mekânları, turuncu kartlar (yer imi ikonu) gidilecek mekânları, gri kartlar (gizli göz ikonu) ise gizlediğiniz kayıtları ifade eder.',
+        text: 'Mavi kartlar (onay ikonu) gittiğiniz/puanladığınız mekânları, turuncu kartlar (yer imi ikonu) gitmek istediklerinizi, gri kartlar (gizli göz ikonu) gizlediklerinizi, nötr kartlar ise henüz değerlendirmediğiniz keşfet mekânlarını gösterir.',
       },
     }),
     [actor]
@@ -239,8 +239,26 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setActiveInfoTip(null);
     };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element)) {
+        setActiveInfoTip(null);
+        return;
+      }
+      if (
+        target.closest('[data-info-tip-panel="true"]') ||
+        target.closest('[data-info-tip-trigger]')
+      ) {
+        return;
+      }
+      setActiveInfoTip(null);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
   }, [activeInfoTip]);
 
   useEffect(() => {
@@ -305,6 +323,9 @@ export default function App() {
       setVisitedOwnerFilter('all');
       setHiddenWishlistIds([]);
       setMyWishlistPlaceIds(new Set());
+      setActiveInfoTip((prev) =>
+        prev === 'legend' || prev?.startsWith('tab:') || prev?.startsWith('sub:') ? null : prev
+      );
     }
 
     const unsubHidden = subscribeHiddenWishlistIds(
@@ -366,9 +387,7 @@ export default function App() {
 
     let cancelled = false;
     void findUserReviewedPlaceIds(actor.uid, allPlaces, userReviewCacheRef.current, {
-      fetchMissing:
-        statusFilter === 'visited' &&
-        (visitedOwnerFilter === 'mine' || visitedOwnerFilter === 'others'),
+      fetchMissing: true,
     }).then((ids) => {
       if (!cancelled) {
         setMyReviewedPlaceIds(ids);
@@ -378,7 +397,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [actor, allPlaces, statusFilter, visitedOwnerFilter]);
+  }, [actor, allPlaces]);
 
   const hiddenWishlistSet = useMemo(() => new Set(hiddenWishlistIds), [hiddenWishlistIds]);
   const wishlistPlaceIdSet = myWishlistPlaceIds;
@@ -751,29 +770,30 @@ export default function App() {
     return allPlaces.filter((p) => {
       const isCatalogWish = p.visitStatus === 'wishlist' && p.reviewCount === 0;
 
+      // Giriş yapmamış kullanıcılar sadece geçmiş kullanıcı deneyimlerini görür;
+      // diğer kullanıcıların gidilecek / gizli seçimlerini görmez.
+      if (!actor) {
+        return !isCatalogWish;
+      }
+
       switch (statusFilter) {
         case 'visited': {
           if (visitedOwnerFilter === 'all') return true;
           if (visitedOwnerFilter === 'visited_only') return !isCatalogWish;
           if (visitedOwnerFilter === 'wishlist_only') {
-            if (!actor) return false;
             return myWishlistPlaceIds.has(p.id) && !hiddenWishlistSet.has(p.id);
           }
           if (visitedOwnerFilter === 'mine') {
-            if (!actor) return false;
             return !isCatalogWish && (p.ownerId === actor.uid || myReviewedPlaceIds.has(p.id));
           }
           if (visitedOwnerFilter === 'others') {
-            if (!actor) return true;
             return !isCatalogWish && p.ownerId !== actor.uid && !myReviewedPlaceIds.has(p.id);
           }
           return true;
         }
         case 'wishlist':
-          if (!actor) return false;
           return myWishlistPlaceIds.has(p.id) && !hiddenWishlistSet.has(p.id);
         case 'hidden':
-          if (!actor) return false;
           return hiddenWishlistSet.has(p.id);
         default:
           return true;
@@ -792,13 +812,14 @@ export default function App() {
   const knownRegions = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of allPlaces) {
+      if (!actor && p.visitStatus === 'wishlist' && p.reviewCount === 0) continue;
       const area = (p.locationArea || '').trim();
       if (!area) continue;
       const key = normalizeTurkishSearchText(area);
       if (!map.has(key)) map.set(key, area);
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'tr'));
-  }, [allPlaces]);
+  }, [allPlaces, actor]);
 
   const productFilterOptions = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
@@ -1331,6 +1352,7 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        data-info-tip-trigger={tipKey}
                         onClick={() => toggleInfoTip(tipKey)}
                         aria-label={`${label} hakkında bilgi`}
                         aria-expanded={activeInfoTip === tipKey}
@@ -1383,6 +1405,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    data-info-tip-trigger="tab:hidden"
                     onClick={() => toggleInfoTip('tab:hidden')}
                     aria-label="Gizlediklerim hakkında bilgi"
                     aria-expanded={activeInfoTip === 'tab:hidden'}
@@ -1400,10 +1423,10 @@ export default function App() {
             ) : (
               <div className="inline-flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
-                  Tüm Mekanlar ({totalCatalogCount})
+                  Lezzet Noktaları ({visitedCount})
                 </span>
                 <span className="text-xs text-slate-500 dark:text-zinc-400">
-                  Kendi değerlendirmeleriniz ve Gitmek İstiyorum listeniz için giriş yapabilirsiniz
+                  Kendi kartlarınızı, değerlendirmelerinizi ve Gitmek İstiyorum listenizi görmek için giriş yapabilirsiniz
                 </span>
               </div>
             )}
@@ -1417,11 +1440,11 @@ export default function App() {
               {actor && hiddenWishlistCount > 0 && statusFilter === 'wishlist'
                 ? ` (${hiddenWishlistCount} gizli hariç)`
                 : ''}{' '}
-              · {actor ? 'Ortak liste · Bulut senkronize' : 'Ortak liste · Giriş yapmadan görüntüleniyor'}
+              · {actor ? 'Ortak liste · Bulut senkronize' : 'Kullanıcı deneyimleri · Giriş yapmadan görüntüleniyor'}
             </p>
           </div>
 
-          {statusFilter === 'visited' && (
+          {actor && statusFilter === 'visited' && (
             <div
               role="group"
               aria-label="Mekan listesi alt filtresi"
@@ -1430,14 +1453,10 @@ export default function App() {
               {(
                 [
                   ['all', 'Hepsi', totalCatalogCount],
-                  ['visited_only', actor ? 'Lezzet Noktalarım' : 'Lezzet Noktaları', visitedCount],
-                  ...(actor
-                    ? ([
-                        ['wishlist_only', 'Gitmek İstediklerim', personalWishlistCount],
-                        ['mine', 'Gittiklerim', mineVisitedCount],
-                        ['others', 'Keşfet', othersVisitedCount],
-                      ] as const)
-                    : []),
+                  ['visited_only', 'Lezzet Noktalarım', visitedCount],
+                  ['wishlist_only', 'Gitmek İstediklerim', personalWishlistCount],
+                  ['mine', 'Gittiklerim', mineVisitedCount],
+                  ['others', 'Keşfet', othersVisitedCount],
                 ] as const
               ).map(([key, label, count]) => {
                 const active = visitedOwnerFilter === key;
@@ -1472,6 +1491,7 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      data-info-tip-trigger={tipKey}
                       onClick={() => toggleInfoTip(tipKey)}
                       aria-label={`${label} hakkında bilgi`}
                       aria-expanded={activeInfoTip === tipKey}
@@ -1495,6 +1515,7 @@ export default function App() {
             infoTipContent[activeInfoTip] && (
               <div
                 role="status"
+                data-info-tip-panel="true"
                 className="rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] border border-slate-800 dark:border-[var(--app-border-strong)] text-white dark:text-zinc-100 px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
               >
                 <div className="flex items-start gap-2 min-w-0">
@@ -1519,18 +1540,30 @@ export default function App() {
 
           {/* Çoklu Kelime Akıllı Arama + Ürün & Bölge Seçimi + Konumum & Bölgenin En İyileri */}
           <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5">
-            <div className="relative col-span-2 lg:col-span-4">
-              <Search className="w-4 h-4 text-slate-400 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="relative col-span-2 lg:col-span-12">
+              <Search className="w-5 h-5 text-orange-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
-                type="search"
+                type="text"
+                enterKeyHint="search"
+                aria-label="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
-                className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full min-h-[52px] sm:min-h-[54px] pl-11 pr-11 py-2.5 rounded-2xl border-2 border-orange-500 dark:border-orange-500 theme-gray:border-orange-500 bg-[var(--app-surface)] text-base font-medium text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 shadow-[0_0_0_3px_rgba(249,115,22,0.18)] focus:outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-500/25 transition-shadow"
               />
+              {searchText && (
+                <button
+                  type="button"
+                  onClick={() => setSearchText('')}
+                  aria-label="Aramayı temizle"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-orange-500 hover:bg-orange-500/10 absolute right-2 top-1/2 -translate-y-1/2 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
-            <div className="col-span-1 lg:col-span-2">
+            <div className="col-span-1 lg:col-span-3">
               <label htmlFor="product-select-filter" className="sr-only">
                 Lezzetlere göre filtrele
               </label>
@@ -1550,7 +1583,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="col-span-1 lg:col-span-2">
+            <div className="col-span-1 lg:col-span-3">
               <label htmlFor="region-select-filter" className="sr-only">
                 Bölgeye göre filtrele
               </label>
@@ -1569,7 +1602,7 @@ export default function App() {
               </select>
             </div>
 
-            <div className="col-span-1 lg:col-span-2">
+            <div className="col-span-1 lg:col-span-3">
               <div
                 className={`w-full min-h-[44px] flex items-center rounded-xl border transition-colors ${
                   userCoords && !bestInAreaActive
@@ -1594,6 +1627,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  data-info-tip-trigger="action:near"
                   onClick={() => toggleInfoTip('action:near')}
                   aria-label="Yakınımdakiler hakkında bilgi"
                   aria-expanded={activeInfoTip === 'action:near'}
@@ -1611,7 +1645,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="col-span-1 lg:col-span-2">
+            <div className="col-span-1 lg:col-span-3">
               <div
                 className={`w-full min-h-[44px] flex items-center rounded-xl border transition-colors ${
                   bestInAreaActive
@@ -1641,6 +1675,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  data-info-tip-trigger="action:best"
                   onClick={() => toggleInfoTip('action:best')}
                   aria-label="Bölgenin En İyileri hakkında bilgi"
                   aria-expanded={activeInfoTip === 'action:best'}
@@ -1664,6 +1699,7 @@ export default function App() {
             infoTipContent[activeInfoTip] && (
               <div
                 role="status"
+                data-info-tip-panel="true"
                 className="rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] border border-slate-800 dark:border-[var(--app-border-strong)] text-white dark:text-zinc-100 px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
               >
                 <div className="flex items-start gap-2 min-w-0">
@@ -2007,39 +2043,47 @@ export default function App() {
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600 dark:text-zinc-300 shrink-0">
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-3 h-3 rounded-xs bg-sky-500/20 border border-sky-400/70 dark:bg-sky-400/25 dark:border-sky-300/60 inline-block" aria-hidden="true" />
-                  <span>Gidilenler</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-3 h-3 rounded-xs bg-orange-500/20 border border-orange-400/70 dark:bg-orange-400/25 dark:border-orange-300/60 inline-block" aria-hidden="true" />
-                  <span>Gidilecekler</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-3 h-3 rounded-xs bg-slate-400/25 border border-slate-400/70 dark:bg-zinc-400/20 dark:border-zinc-400/50 theme-gray:bg-slate-950/45 theme-gray:border-slate-400/45 theme-gray:border-dashed inline-block" aria-hidden="true" />
-                  <span>Gizlenenler</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => toggleInfoTip('legend')}
-                  aria-label="Kart renkleri ve ikonları hakkında bilgi"
-                  aria-expanded={activeInfoTip === 'legend'}
-                  title="Kart renkleri ve ikonlar ne anlama gelir?"
-                  className={`min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-lg transition-colors ${
-                    activeInfoTip === 'legend'
-                      ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15'
-                      : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <AlertCircle className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              {actor && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600 dark:text-zinc-300 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-3 rounded-xs bg-sky-500/20 border border-sky-400/70 dark:bg-sky-400/25 dark:border-sky-300/60 inline-block" aria-hidden="true" />
+                    <span>Gidilenler</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-3 rounded-xs bg-orange-500/20 border border-orange-400/70 dark:bg-orange-400/25 dark:border-orange-300/60 inline-block" aria-hidden="true" />
+                    <span>Gidilecekler</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-3 rounded-xs bg-slate-400/25 border border-slate-400/70 dark:bg-zinc-400/20 dark:border-zinc-400/50 theme-gray:bg-slate-950/45 theme-gray:border-slate-400/45 theme-gray:border-dashed inline-block" aria-hidden="true" />
+                    <span>Gizlenenler</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-3 rounded-xs bg-stone-200 border border-stone-300 dark:bg-zinc-800 dark:border-zinc-600 theme-gray:bg-white/10 theme-gray:border-white/25 inline-block" aria-hidden="true" />
+                    <span>Keşfet</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-info-tip-trigger="legend"
+                    onClick={() => toggleInfoTip('legend')}
+                    aria-label="Kart renkleri ve ikonları hakkında bilgi"
+                    aria-expanded={activeInfoTip === 'legend'}
+                    title="Kart renkleri ve ikonlar ne anlama gelir?"
+                    className={`min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-lg transition-colors ${
+                      activeInfoTip === 'legend'
+                        ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15'
+                        : 'text-slate-400 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {activeInfoTip === 'legend' && infoTipContent.legend && (
+            {actor && activeInfoTip === 'legend' && infoTipContent.legend && (
               <div
                 role="status"
+                data-info-tip-panel="true"
                 className="rounded-xl bg-slate-900 dark:bg-[var(--app-surface-subtle)] border border-slate-800 dark:border-[var(--app-border-strong)] text-white dark:text-zinc-100 px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
               >
                 <div className="flex items-start gap-2 min-w-0">

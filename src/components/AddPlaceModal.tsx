@@ -15,6 +15,7 @@ import {
   MapPin,
   MessageSquarePlus,
   Plus,
+  Search,
   Star,
   UtensilsCrossed,
   X,
@@ -26,7 +27,8 @@ import {
   extractSharedMapsInput,
   resolveGoogleMapsLink,
 } from '../lib/mapsLink';
-import { resolveSocialLink } from '../lib/socialLinkResolver';
+import { fetchPlaceAutoFill } from '../lib/placeAutoFill';
+import { inferPlaceMetadataFromText, resolveSocialLink } from '../lib/socialLinkResolver';
 import { createPlace, type CloudActor } from '../lib/placeRepository';
 import {
   CATEGORY_LABELS,
@@ -92,15 +94,31 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [promoInput, setPromoInput] = useState('');
   const [promoPasteHint, setPromoPasteHint] = useState<string | null>(null);
   const [resolvingSocial, setResolvingSocial] = useState(false);
-  const [socialAutoFillInfo, setSocialAutoFillInfo] = useState<{
-    filledLabels: string[];
-    noteSnippet: string;
-  } | null>(null);
   const promoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState<PlaceCategory>('restaurant');
+  const nameTouchedRef = useRef(false);
   const categoryTouchedRef = useRef(false);
+  const locationTouchedRef = useRef(false);
+  const cuisinesTouchedRef = useRef(false);
+  const mapsTouchedRef = useRef(false);
+  const promoTouchedRef = useRef(false);
+
+  const [autoFilling, setAutoFilling] = useState(false);
+  const [autoFillInfo, setAutoFillInfo] = useState<{
+    filledLabels: string[];
+    noteSnippet: string;
+    sourceLabel: string;
+    error?: string;
+  } | null>(null);
+  const autoFillAbortRef = useRef<AbortController | null>(null);
+  const autoFillSeqRef = useRef(0);
+  const autoFilledNameRef = useRef('');
+  const autoFilledMapsUrlRef = useRef('');
+  const autoFilledPromoUrlRef = useRef('');
+  const lastLookupKeyRef = useRef('');
+
   const [selectedCuisines, setSelectedCuisines] = useState<string[]>([]);
   const [customCuisineInput, setCustomCuisineInput] = useState('');
   const [locationArea, setLocationArea] = useState('');
@@ -147,6 +165,221 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     (c) => c.strength === 'exact' || c.strength === 'strong'
   );
 
+  const latestFormRef = useRef({
+    name,
+    category,
+    locationArea,
+    selectedCuisines,
+    mapsInput,
+    promoInput,
+    coords,
+    comment,
+    effectiveVisitStatus,
+  });
+  latestFormRef.current = {
+    name,
+    category,
+    locationArea,
+    selectedCuisines,
+    mapsInput,
+    promoInput,
+    coords,
+    comment,
+    effectiveVisitStatus,
+  };
+
+  useEffect(() => {
+    return () => {
+      autoFillAbortRef.current?.abort();
+    };
+  }, []);
+
+  const applyAutoFillData = (
+    data: {
+      name?: string;
+      category?: PlaceCategory | null;
+      locationArea?: string;
+      cuisineTypes?: string[];
+      mapsUrl?: string;
+      promoUrl?: string;
+      noteSnippet?: string;
+      lat?: number | null;
+      lng?: number | null;
+    },
+    options: {
+      source: 'name' | 'maps' | 'promo';
+      sourceLabel: string;
+      allowNameOverwrite?: boolean;
+    }
+  ): { filledLabels: string[]; noteSnippet: string } => {
+    const current = latestFormRef.current;
+    const filledLabels: string[] = [];
+
+    const nextName = data.name?.trim().slice(0, STORAGE_LIMITS.NAME_MAX) || '';
+    if (
+      nextName &&
+      (!current.name.trim() || (options.allowNameOverwrite && !nameTouchedRef.current))
+    ) {
+      autoFilledNameRef.current = nextName;
+      setName((prev) => (prev.trim() && !options.allowNameOverwrite ? prev : nextName));
+      filledLabels.push('Mekan Adı');
+    }
+
+    if (data.category && !categoryTouchedRef.current && current.category !== data.category) {
+      setCategory(data.category);
+      filledLabels.push('Mekan Türü');
+    }
+
+    const nextLocation = data.locationArea?.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX) || '';
+    if (nextLocation && !current.locationArea.trim() && !locationTouchedRef.current) {
+      setLocationArea((prev) => (prev.trim() ? prev : nextLocation));
+      filledLabels.push('Bölge');
+    }
+
+    const nextCuisines = (data.cuisineTypes || []).slice(0, STORAGE_LIMITS.MAX_CUISINE_TYPES);
+    if (nextCuisines.length > 0 && current.selectedCuisines.length === 0 && !cuisinesTouchedRef.current) {
+      setSelectedCuisines((prev) => (prev.length > 0 ? prev : nextCuisines));
+      filledLabels.push('Ürün Çeşidi');
+    }
+
+    const nextMaps = data.mapsUrl?.trim() || '';
+    if (nextMaps && !current.mapsInput.trim() && !mapsTouchedRef.current) {
+      autoFilledMapsUrlRef.current = nextMaps;
+      setMapsInput((prev) => (prev.trim() ? prev : nextMaps));
+      filledLabels.push('Harita Linki');
+    }
+
+    const nextPromo = data.promoUrl?.trim() || '';
+    if (nextPromo && !current.promoInput.trim() && !promoTouchedRef.current) {
+      autoFilledPromoUrlRef.current = nextPromo;
+      setPromoInput((prev) => (prev.trim() ? prev : nextPromo));
+      filledLabels.push('Sosyal Medya');
+    }
+
+    if (
+      typeof data.lat === 'number' &&
+      typeof data.lng === 'number' &&
+      current.coords.lat === null &&
+      current.coords.lng === null
+    ) {
+      setCoords({ lat: data.lat, lng: data.lng });
+    }
+
+    const snippet = data.noteSnippet?.trim() || '';
+    if (snippet && current.effectiveVisitStatus === 'wishlist' && !current.comment.trim()) {
+      setComment((prev) => (prev.trim() ? prev : snippet.slice(0, STORAGE_LIMITS.COMMENT_MAX)));
+      filledLabels.push('Not');
+    }
+
+    if (filledLabels.length > 0 || snippet) {
+      setAutoFillInfo((prev) => ({
+        filledLabels: Array.from(
+          new Set([...(prev?.sourceLabel === options.sourceLabel ? prev.filledLabels : []), ...filledLabels])
+        ),
+        noteSnippet: snippet || prev?.noteSnippet || '',
+        sourceLabel: options.sourceLabel,
+      }));
+    }
+
+    return { filledLabels, noteSnippet: snippet };
+  };
+
+  const runSmartAutoFill = async (params: {
+    source: 'name' | 'maps' | 'promo';
+    nameHint?: string;
+    mapsUrl?: string;
+    promoUrl?: string;
+    locationHint?: string;
+    descriptionHint?: string;
+    manual?: boolean;
+  }) => {
+    const cleanName = params.nameHint?.trim() || '';
+    const cleanMaps = params.mapsUrl?.trim() || '';
+    const cleanPromo = params.promoUrl?.trim() || '';
+    const lookupKey = JSON.stringify([
+      cleanName.toLocaleLowerCase('tr'),
+      cleanMaps,
+      cleanPromo,
+    ]);
+
+    if (!params.manual && lookupKey === lastLookupKeyRef.current) {
+      return;
+    }
+    if (cleanName.length < 2 && !cleanMaps && !cleanPromo) {
+      return;
+    }
+
+    lastLookupKeyRef.current = lookupKey;
+    autoFillAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoFillAbortRef.current = controller;
+    const seq = ++autoFillSeqRef.current;
+
+    const sourceLabel =
+      params.source === 'maps'
+        ? 'Google Haritalar'
+        : params.source === 'promo'
+          ? 'Sosyal Medya'
+          : 'Mekân Adı';
+
+    setAutoFilling(true);
+    if (params.manual) {
+      setAutoFillInfo(null);
+    }
+
+    try {
+      const result = await fetchPlaceAutoFill(
+        {
+          name: cleanName,
+          mapsUrl: cleanMaps,
+          promoUrl: cleanPromo,
+          locationHint: params.locationHint,
+          descriptionHint: params.descriptionHint,
+          knownRegions,
+        },
+        controller.signal
+      );
+
+      if (controller.signal.aborted || seq !== autoFillSeqRef.current) {
+        return;
+      }
+
+      if (result.error) {
+        if (params.manual) {
+          setAutoFillInfo({
+            filledLabels: [],
+            noteSnippet: '',
+            sourceLabel,
+            error: result.error,
+          });
+        }
+        return;
+      }
+
+      if (!result.found) {
+        if (params.manual) {
+          setAutoFillInfo({
+            filledLabels: [],
+            noteSnippet: '',
+            sourceLabel,
+            error: 'Bu mekân için otomatik doğrulanmış ek bilgi bulunamadı. Alanları manuel tamamlayabilirsiniz.',
+          });
+        }
+        return;
+      }
+
+      applyAutoFillData(result, {
+        source: params.source,
+        sourceLabel,
+        allowNameOverwrite: params.source === 'maps' || params.source === 'promo',
+      });
+    } finally {
+      if (!controller.signal.aborted && seq === autoFillSeqRef.current) {
+        setAutoFilling(false);
+      }
+    }
+  };
+
   useEffect(() => {
     const trimmed = mapsInput.trim();
     if (!trimmed) {
@@ -168,8 +401,11 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     setCleanMapsUrl(url);
     setLinkStatus('valid');
     setPasteHint(null);
-    if (sharedLabel && !name.trim()) {
-      setName(sharedLabel.slice(0, STORAGE_LIMITS.NAME_MAX));
+
+    if (sharedLabel && !latestFormRef.current.name.trim() && !nameTouchedRef.current) {
+      const trimmedLabel = sharedLabel.slice(0, STORAGE_LIMITS.NAME_MAX);
+      autoFilledNameRef.current = trimmedLabel;
+      setName(trimmedLabel);
     }
 
     const controller = new AbortController();
@@ -177,18 +413,35 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       setResolvingLink(true);
       try {
         const resolved = await resolveGoogleMapsLink(trimmed, controller.signal);
-        if (resolved && !controller.signal.aborted) {
-          if (resolved.name) {
-            setName((prev) => (prev.trim() ? prev : resolved.name.slice(0, STORAGE_LIMITS.NAME_MAX)));
+        if (controller.signal.aborted) return;
+
+        const resolvedName = (resolved?.name || sharedLabel || '').trim();
+        const resolvedArea = (resolved?.locationArea || '').trim();
+        const localInferred = inferPlaceMetadataFromText([resolvedName, resolvedArea], knownRegions);
+
+        applyAutoFillData(
+          {
+            name: resolvedName,
+            locationArea: resolvedArea || localInferred.locationArea,
+            category: localInferred.category,
+            cuisineTypes: localInferred.cuisineTypes,
+            lat: typeof resolved?.lat === 'number' ? resolved.lat : null,
+            lng: typeof resolved?.lng === 'number' ? resolved.lng : null,
+          },
+          {
+            source: 'maps',
+            sourceLabel: 'Google Haritalar',
           }
-          if (resolved.locationArea) {
-            setLocationArea((prev) =>
-              prev.trim() ? prev : resolved.locationArea.slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX)
-            );
-          }
-          if (typeof resolved.lat === 'number' && typeof resolved.lng === 'number') {
-            setCoords({ lat: resolved.lat, lng: resolved.lng });
-          }
+        );
+
+        if (trimmed !== autoFilledMapsUrlRef.current) {
+          void runSmartAutoFill({
+            source: 'maps',
+            nameHint: resolvedName || latestFormRef.current.name.trim(),
+            mapsUrl: resolved?.resolvedUrl || url,
+            promoUrl: parsedPromo.url || undefined,
+            locationHint: resolvedArea || latestFormRef.current.locationArea.trim(),
+          });
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -211,6 +464,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       try {
         const clipText = await navigator.clipboard.readText();
         if (clipText.trim()) {
+          mapsTouchedRef.current = true;
           setMapsInput(clipText.trim());
           return;
         }
@@ -234,6 +488,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       try {
         const clipText = await navigator.clipboard.readText();
         if (clipText.trim()) {
+          promoTouchedRef.current = true;
           setPromoInput(clipText.trim());
           return;
         }
@@ -249,93 +504,66 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     promoInputRef.current?.select();
   };
 
-  const latestFormRef = useRef({
-    name,
-    locationArea,
-    selectedCuisines,
-    mapsInput,
-    comment,
-    effectiveVisitStatus,
-  });
-  latestFormRef.current = {
-    name,
-    locationArea,
-    selectedCuisines,
-    mapsInput,
-    comment,
-    effectiveVisitStatus,
-  };
-
   useEffect(() => {
-    if (!trimmedPromoInput || parsedPromo.kind !== 'instagram' || !parsedPromo.url) {
+    if (!trimmedPromoInput || !parsedPromo.url) {
       setResolvingSocial(false);
-      setSocialAutoFillInfo(null);
       return;
     }
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setResolvingSocial(true);
-      try {
-        const resolved = await resolveSocialLink(
-          trimmedPromoInput,
-          knownRegions,
-          controller.signal
-        );
-        if (!resolved || controller.signal.aborted) return;
+      let resolvedName = '';
+      let resolvedArea = '';
+      let resolvedSnippet = '';
+      let resolvedUrl = parsedPromo.url || '';
 
-        const current = latestFormRef.current;
-        const filledLabels: string[] = [];
+      if (parsedPromo.kind === 'instagram') {
+        setResolvingSocial(true);
+        try {
+          const resolved = await resolveSocialLink(
+            trimmedPromoInput,
+            knownRegions,
+            controller.signal
+          );
+          if (controller.signal.aborted) return;
 
-        if (resolved.name && !current.name.trim()) {
-          setName((prev) => (prev.trim() ? prev : resolved.name.slice(0, STORAGE_LIMITS.NAME_MAX)));
-          filledLabels.push('Mekan Adı');
-        }
-        if (resolved.category && !categoryTouchedRef.current) {
-          setCategory(resolved.category);
-          filledLabels.push('Mekan Türü');
-        }
-        if (resolved.locationArea && !current.locationArea.trim()) {
-          setLocationArea((prev) =>
-            prev.trim() ? prev : resolved.locationArea.slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX)
-          );
-          filledLabels.push('Bölge');
-        }
-        if (resolved.cuisineTypes.length > 0 && current.selectedCuisines.length === 0) {
-          setSelectedCuisines((prev) =>
-            prev.length > 0
-              ? prev
-              : resolved.cuisineTypes.slice(0, STORAGE_LIMITS.MAX_CUISINE_TYPES)
-          );
-          filledLabels.push('Ürün Çeşidi');
-        }
-        if (resolved.mapsUrl && !current.mapsInput.trim()) {
-          setMapsInput((prev) => (prev.trim() ? prev : resolved.mapsUrl));
-          filledLabels.push('Harita Linki');
-        }
-        if (
-          resolved.noteSnippet &&
-          current.effectiveVisitStatus === 'wishlist' &&
-          !current.comment.trim()
-        ) {
-          setComment((prev) =>
-            prev.trim() ? prev : resolved.noteSnippet.slice(0, STORAGE_LIMITS.COMMENT_MAX)
-          );
-          filledLabels.push('Not');
-        }
+          if (resolved) {
+            resolvedName = resolved.name;
+            resolvedArea = resolved.locationArea;
+            resolvedSnippet = resolved.noteSnippet;
+            resolvedUrl = resolved.resolvedUrl || resolvedUrl;
 
-        if (filledLabels.length > 0 || resolved.noteSnippet) {
-          setSocialAutoFillInfo({
-            filledLabels,
-            noteSnippet: resolved.noteSnippet,
-          });
-        } else {
-          setSocialAutoFillInfo(null);
+            applyAutoFillData(
+              {
+                name: resolved.name,
+                category: resolved.category,
+                locationArea: resolved.locationArea,
+                cuisineTypes: resolved.cuisineTypes,
+                mapsUrl: resolved.mapsUrl,
+                noteSnippet: resolved.noteSnippet,
+              },
+              {
+                source: 'promo',
+                sourceLabel: 'Instagram',
+              }
+            );
+          }
+        } finally {
+          if (!controller.signal.aborted) {
+            setResolvingSocial(false);
+          }
         }
-      } finally {
-        if (!controller.signal.aborted) {
-          setResolvingSocial(false);
-        }
+      }
+
+      if (!controller.signal.aborted && trimmedPromoInput !== autoFilledPromoUrlRef.current) {
+        void runSmartAutoFill({
+          source: 'promo',
+          nameHint: resolvedName || latestFormRef.current.name.trim(),
+          mapsUrl: latestFormRef.current.mapsInput.trim() || undefined,
+          promoUrl: resolvedUrl,
+          locationHint: resolvedArea || latestFormRef.current.locationArea.trim(),
+          descriptionHint: resolvedSnippet,
+        });
       }
     }, 280);
 
@@ -345,6 +573,53 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     };
   }, [trimmedPromoInput, parsedPromo.kind, parsedPromo.url, knownRegions]);
 
+  useEffect(() => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setAutoFillInfo(null);
+      return;
+    }
+
+    if (trimmed.length >= 3) {
+      const localInferred = inferPlaceMetadataFromText([trimmed], knownRegions);
+      if (localInferred.category && !categoryTouchedRef.current) {
+        setCategory(localInferred.category);
+      }
+      if (
+        localInferred.cuisineTypes.length > 0 &&
+        !cuisinesTouchedRef.current &&
+        latestFormRef.current.selectedCuisines.length === 0
+      ) {
+        setSelectedCuisines(localInferred.cuisineTypes.slice(0, STORAGE_LIMITS.MAX_CUISINE_TYPES));
+      }
+      if (
+        localInferred.locationArea &&
+        !locationTouchedRef.current &&
+        !latestFormRef.current.locationArea.trim()
+      ) {
+        setLocationArea(localInferred.locationArea.slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX));
+      }
+    }
+
+    if (trimmed.length < 3 || trimmed === autoFilledNameRef.current || hasStrongOrExactMatch) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void runSmartAutoFill({
+        source: 'name',
+        nameHint: trimmed,
+        mapsUrl: cleanMapsUrl || undefined,
+        promoUrl: parsedPromo.url || undefined,
+        locationHint: latestFormRef.current.locationArea.trim() || undefined,
+      });
+    }, 850);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [name, hasStrongOrExactMatch, cleanMapsUrl, parsedPromo.url, knownRegions]);
+
   const toggleCuisineTag = (label: string) => {
     const clean = label.trim().slice(0, STORAGE_LIMITS.CUISINE_TYPE_MAX);
     if (!clean) return;
@@ -352,13 +627,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
     setSelectedCuisines((prev) => {
       const exists = prev.some((item) => item.toLocaleLowerCase('tr') === key);
-      if (exists) {
-        return prev.filter((item) => item.toLocaleLowerCase('tr') !== key);
-      }
-      if (prev.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES) {
-        return prev;
-      }
-      return [...prev, clean];
+      const next = exists
+        ? prev.filter((item) => item.toLocaleLowerCase('tr') !== key)
+        : prev.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES
+          ? prev
+          : [...prev, clean];
+      cuisinesTouchedRef.current = next.length > 0;
+      return next;
     });
   };
 
@@ -369,6 +644,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       .filter(Boolean);
     if (parts.length === 0) return;
 
+    cuisinesTouchedRef.current = true;
     setSelectedCuisines((prev) => {
       const next = [...prev];
       for (const p of parts) {
@@ -550,17 +826,105 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               <label htmlFor="place-name" className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1.5">
                 Restoran / Mekan Adı *
               </label>
-              <input
-                id="place-name"
-                type="text"
-                required
-                maxLength={STORAGE_LIMITS.NAME_MAX}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Örn: İlk Isırık Kokoreç"
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <input
+                    id="place-name"
+                    type="text"
+                    required
+                    maxLength={STORAGE_LIMITS.NAME_MAX}
+                    value={name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      nameTouchedRef.current = Boolean(val.trim());
+                      if (autoFilledNameRef.current && val !== autoFilledNameRef.current) {
+                        autoFilledNameRef.current = '';
+                      }
+                      setName(val);
+                    }}
+                    placeholder="Örn: İlk Isırık Kokoreç"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={
+                    autoFilling ||
+                    (name.trim().length < 2 && !cleanMapsUrl && !parsedPromo.url)
+                  }
+                  onClick={() =>
+                    void runSmartAutoFill({
+                      source: name.trim().length >= 2 ? 'name' : cleanMapsUrl ? 'maps' : 'promo',
+                      nameHint: name.trim(),
+                      mapsUrl: cleanMapsUrl || undefined,
+                      promoUrl: parsedPromo.url || undefined,
+                      locationHint: locationArea.trim() || undefined,
+                      manual: true,
+                    })
+                  }
+                  title="Girilen isim veya bağlantıdan eksik mekan bilgilerini otomatik bul"
+                  className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {autoFilling ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
+                  ) : (
+                    <Search className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                  )}
+                  <span>{autoFilling ? 'Aranıyor...' : 'Bilgileri Bul'}</span>
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
+                Mekan adı, Google Harita veya Instagram linki girdiğinizde tür, bölge, çeşit ve diğer bağlantılar otomatik doldurulur.
+              </p>
             </div>
+
+            {autoFilling && (
+              <div className="rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border)] px-3 py-2 flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span>Mekân bilgileri araştırılıyor ve eksik alanlar dolduruluyor...</span>
+              </div>
+            )}
+
+            {!autoFilling && autoFillInfo && (
+              <div
+                className={`rounded-xl border px-3 py-2 space-y-1 text-[11px] ${
+                  autoFillInfo.error
+                    ? 'bg-amber-50/80 dark:bg-amber-500/15 border-amber-200 dark:border-amber-400/35 text-amber-950 dark:text-amber-200'
+                    : 'bg-emerald-50/80 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-900 dark:text-emerald-200'
+                }`}
+              >
+                {autoFillInfo.error ? (
+                  <p className="font-medium">{autoFillInfo.error}</p>
+                ) : (
+                  <>
+                    {autoFillInfo.filledLabels.length > 0 && (
+                      <p className="font-semibold">
+                        {autoFillInfo.sourceLabel} bilgisinden otomatik dolduruldu:{' '}
+                        <span className="font-normal">{autoFillInfo.filledLabels.join(', ')}</span>
+                      </p>
+                    )}
+                    {autoFillInfo.noteSnippet &&
+                      effectiveVisitStatus === 'visited' &&
+                      !comment.trim() && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-slate-700 dark:text-zinc-200">
+                          <span className="line-clamp-2 flex-1">{autoFillInfo.noteSnippet}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setComment(
+                                autoFillInfo.noteSnippet.slice(0, STORAGE_LIMITS.COMMENT_MAX)
+                              )
+                            }
+                            className="shrink-0 font-semibold text-emerald-800 dark:text-emerald-300 hover:underline"
+                          >
+                            Yoruma Ekle
+                          </button>
+                        </div>
+                      )}
+                  </>
+                )}
+              </div>
+            )}
 
             {duplicateCandidates.length > 0 && (
               <div
@@ -779,11 +1143,20 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   inputMode="url"
                   autoComplete="off"
                   value={mapsInput}
-                  onChange={(e) => setMapsInput(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    mapsTouchedRef.current = Boolean(val.trim());
+                    if (autoFilledMapsUrlRef.current && val !== autoFilledMapsUrlRef.current) {
+                      autoFilledMapsUrlRef.current = '';
+                    }
+                    setMapsInput(val);
+                  }}
                   onPaste={(e) => {
                     const pasted = e.clipboardData?.getData('text');
                     if (pasted) {
                       e.preventDefault();
+                      mapsTouchedRef.current = true;
+                      autoFilledMapsUrlRef.current = '';
                       setMapsInput(pasted.trim());
                       setPasteHint(null);
                     }
@@ -868,13 +1241,20 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
                   value={promoInput}
                   onChange={(e) => {
-                    setPromoInput(e.target.value);
+                    const val = e.target.value;
+                    promoTouchedRef.current = Boolean(val.trim());
+                    if (autoFilledPromoUrlRef.current && val !== autoFilledPromoUrlRef.current) {
+                      autoFilledPromoUrlRef.current = '';
+                    }
+                    setPromoInput(val);
                     setPromoPasteHint(null);
                   }}
                   onPaste={(e) => {
                     const pasted = e.clipboardData?.getData('text');
                     if (pasted) {
                       e.preventDefault();
+                      promoTouchedRef.current = true;
+                      autoFilledPromoUrlRef.current = '';
                       setPromoInput(pasted.trim());
                       setPromoPasteHint(null);
                     }
@@ -903,34 +1283,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               <p className="text-[11px] text-slate-600 dark:text-zinc-300 bg-[var(--app-surface)] border border-[var(--app-border)] rounded-lg px-2.5 py-1.5">
                 {promoPasteHint}
               </p>
-            )}
-
-            {socialAutoFillInfo && !resolvingSocial && (
-              <div className="rounded-lg bg-emerald-50/80 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-400/35 px-2.5 py-1.5 space-y-1">
-                {socialAutoFillInfo.filledLabels.length > 0 && (
-                  <p className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200">
-                    Instagram bağlantısından dolduruldu: {socialAutoFillInfo.filledLabels.join(', ')}
-                  </p>
-                )}
-                {socialAutoFillInfo.noteSnippet &&
-                  effectiveVisitStatus === 'visited' &&
-                  !comment.trim() && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700 dark:text-zinc-200">
-                      <span className="line-clamp-2 flex-1">{socialAutoFillInfo.noteSnippet}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setComment(
-                            socialAutoFillInfo.noteSnippet.slice(0, STORAGE_LIMITS.COMMENT_MAX)
-                          )
-                        }
-                        className="shrink-0 font-semibold text-emerald-800 dark:text-emerald-300 hover:underline"
-                      >
-                        Yoruma Ekle
-                      </button>
-                    </div>
-                  )}
-              </div>
             )}
 
             {promoLinkStatus === 'invalid' && (
@@ -978,7 +1330,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               type="text"
               maxLength={STORAGE_LIMITS.LOCATION_AREA_MAX}
               value={locationArea}
-              onChange={(e) => setLocationArea(e.target.value)}
+              onChange={(e) => {
+                locationTouchedRef.current = Boolean(e.target.value.trim());
+                setLocationArea(e.target.value);
+              }}
               placeholder="Örn: Buca, İzmir veya Kemeraltı, Konak"
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
             />
@@ -988,7 +1343,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   <button
                     key={region}
                     type="button"
-                    onClick={() => setLocationArea(region)}
+                    onClick={() => {
+                      locationTouchedRef.current = true;
+                      setLocationArea(region);
+                    }}
                     className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
                       locationArea.toLocaleLowerCase('tr') === region.toLocaleLowerCase('tr')
                         ? 'bg-emerald-700 text-white border-emerald-700'
@@ -1015,7 +1373,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               {selectedCuisines.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSelectedCuisines([])}
+                  onClick={() => {
+                    cuisinesTouchedRef.current = false;
+                    setSelectedCuisines([]);
+                  }}
                   className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
                 >
                   Temizle
