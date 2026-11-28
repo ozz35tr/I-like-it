@@ -9,36 +9,32 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   BadgeTurkishLira,
-  BookmarkCheck,
-  BookmarkPlus,
   CloudUpload,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
-  Image as ImageIcon,
   Loader2,
   LogOut,
   MapPin,
   Navigation,
   Plus,
   Search,
-  Share2,
   Star,
-  Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import { AddPlaceModal, type SelectExistingPlaceOptions } from './components/AddPlaceModal';
 import { GourmandLogo } from './components/GourmandLogo';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PlaceCard } from './components/PlaceCard';
 import { PlaceDetailSheet } from './components/PlaceDetailSheet';
-import { PriceRatingDisplay } from './components/PriceRating';
-import { PromoPlatformIcon } from './components/PromoPlatformIcon';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { auth, formatFriendlyFirestoreError, googleProvider } from './lib/firebase';
 import {
@@ -47,8 +43,6 @@ import {
   listPlaces as listLocalIndexedDbPlaces,
 } from './lib/localDb';
 import {
-  formatDistanceLabel,
-  getPromoPlatformLabel,
   haversineDistanceKm,
   matchesDetectedArea,
   matchesMultiWordQuery,
@@ -60,7 +54,6 @@ import {
   clearFirestoreReadCaches,
   exportBackup,
   importBackup,
-  isLocalDeviceRecord,
   removePlace,
   subscribeHiddenWishlistIds,
   subscribeUserOrLocalPlaces,
@@ -88,27 +81,6 @@ import {
 
 type ListStatusFilter = 'visited' | 'wishlist' | 'hidden';
 type VisitedOwnerFilter = 'all' | 'visited_only' | 'wishlist_only' | 'mine' | 'others';
-
-function renderStars(avgRating: number) {
-  const rounded = Math.round(avgRating);
-  return (
-    <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      <span className="inline-flex items-center gap-0.5" aria-label={`${avgRating.toFixed(1)} yıldız`}>
-        {[1, 2, 3, 4, 5].map((n) => (
-          <Star
-            key={n}
-            className={`w-3.5 h-3.5 ${
-              n <= rounded ? 'fill-amber-500 text-amber-500' : 'text-slate-300'
-            }`}
-          />
-        ))}
-      </span>
-      <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
-        {avgRating.toFixed(1)}
-      </span>
-    </div>
-  );
-}
 
 function isInAppBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -179,17 +151,94 @@ export default function App() {
   const [legacyCloudCount, setLegacyCloudCount] = useState(0);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [userAvatarError, setUserAvatarError] = useState(false);
+  const [activeInfoTip, setActiveInfoTip] = useState<string | null>(null);
+
+  const loggedInDisplayName = useMemo(() => {
+    if (!user) return '';
+    const providerName = user.providerData?.find((p) => p?.displayName?.trim())?.displayName;
+    return resolveSafeAuthorName(user.displayName || providerName, user.email);
+  }, [user]);
 
   const actor: CloudActor | null = useMemo(
     () =>
       authReady && user
         ? {
             uid: user.uid,
-            authorName: resolveSafeAuthorName(user.displayName, user.email),
+            authorName: loggedInDisplayName,
           }
         : null,
-    [authReady, user]
+    [authReady, user, loggedInDisplayName]
   );
+
+  const infoTipContent = useMemo<Record<string, { title: string; text: string }>>(
+    () => ({
+      'tab:visited': {
+        title: 'Tüm Mekanlar',
+        text: 'Ortak listedeki gidilen, gidilecek ve gizlediğiniz tüm mekânları kartlar halinde gösterir.',
+      },
+      'tab:wishlist': {
+        title: 'Gitmek İstiyorum',
+        text: 'Yalnızca kendi Gitmek İstiyorum listenize eklediğiniz (gizlenmemiş) mekânları listeler.',
+      },
+      'tab:hidden': {
+        title: 'Gizlediklerim',
+        text: 'Gitmek İstiyorum listenizden gizlediğiniz kayıtları tutar; dilediğinizde tekrar görünür yapabilirsiniz.',
+      },
+      'sub:all': {
+        title: 'Hepsi',
+        text: actor
+          ? 'Gidilenler, gidilecekler ve gizlediğiniz mekânlar dahil ortak listedeki tüm kayıtları gösterir.'
+          : 'Ortak listedeki tüm mekânları gösterir.',
+      },
+      'sub:visited_only': {
+        title: actor ? 'Lezzet Noktalarım' : 'Lezzet Noktaları',
+        text: 'Topluluk tarafından gidilip puanlanmış ve değerlendirilmiş tüm lezzet noktalarını listeler.',
+      },
+      'sub:wishlist_only': {
+        title: 'Gitmek İstediklerim',
+        text: 'Sizin Gitmek İstiyorum listenize eklediğiniz (gizlenmemiş) mekânları süzer.',
+      },
+      'sub:mine': {
+        title: 'Gittiklerim',
+        text: 'Sizin eklediğiniz veya bizzat puan ve yorum bıraktığınız gidilmiş mekânları gösterir.',
+      },
+      'sub:others': {
+        title: 'Keşfet',
+        text: 'Diğer kullanıcıların gidip puanladığı, sizin henüz eklemediğiniz veya değerlendirmediğiniz yeni mekânları gösterir.',
+      },
+      'action:near': {
+        title: 'Yakınımdakiler',
+        text: 'Cihazınızın konumunu kullanarak koordinatı kayıtlı mekânları size olan uzaklığına göre yakından uzağa sıralar.',
+      },
+      'action:best': {
+        title: 'Bölgenin En İyileri',
+        text: 'Bulunduğunuz veya seçtiğiniz bölgedeki en yüksek yıldızlı mekânları üst sıralara taşır.',
+      },
+      legend: {
+        title: 'Kart Renkleri ve İkonlar',
+        text: 'Mavi kartlar (onay ikonu) gidilen mekânları, turuncu kartlar (yer imi ikonu) gidilecek mekânları, gri kartlar (gizli göz ikonu) ise gizlediğiniz kayıtları ifade eder.',
+      },
+    }),
+    [actor]
+  );
+
+  const toggleInfoTip = (key: string) => {
+    setActiveInfoTip((prev) => (prev === key ? null : key));
+  };
+
+  useEffect(() => {
+    if (!activeInfoTip) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveInfoTip(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeInfoTip]);
+
+  useEffect(() => {
+    setUserAvatarError(false);
+  }, [user?.photoURL]);
 
   useEffect(() => {
     void getRedirectResult(auth, browserPopupRedirectResolver).catch((err) => {
@@ -653,28 +702,11 @@ export default function App() {
     }
   };
 
-  const renderSortIcon = (field: SortField) => {
-    if (sortField !== field) {
-      return <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
-    }
-    return sortDir === 'asc' ? (
-      <ArrowUp className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-    ) : (
-      <ArrowDown className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-    );
-  };
-
   const totalCatalogCount = allPlaces.length;
 
   const visitedCount = useMemo(
     () =>
       allPlaces.filter((p) => !(p.visitStatus === 'wishlist' && p.reviewCount === 0)).length,
-    [allPlaces]
-  );
-
-  const wishlistCatalogCount = useMemo(
-    () =>
-      allPlaces.filter((p) => p.visitStatus === 'wishlist' && p.reviewCount === 0).length,
     [allPlaces]
   );
 
@@ -705,12 +737,8 @@ export default function App() {
 
   const hiddenWishlistCount = useMemo(() => {
     if (!actor) return 0;
-    return allPlaces.filter(
-      (p) => myWishlistPlaceIds.has(p.id) && hiddenWishlistSet.has(p.id)
-    ).length;
-  }, [allPlaces, actor, myWishlistPlaceIds, hiddenWishlistSet]);
-
-  const wishlistCount = personalWishlistCount;
+    return allPlaces.filter((p) => hiddenWishlistSet.has(p.id)).length;
+  }, [allPlaces, actor, hiddenWishlistSet]);
 
   const statusScopedPlaces = useMemo(() => {
     return allPlaces.filter((p) => {
@@ -720,7 +748,10 @@ export default function App() {
         case 'visited': {
           if (visitedOwnerFilter === 'all') return true;
           if (visitedOwnerFilter === 'visited_only') return !isCatalogWish;
-          if (visitedOwnerFilter === 'wishlist_only') return isCatalogWish;
+          if (visitedOwnerFilter === 'wishlist_only') {
+            if (!actor) return false;
+            return myWishlistPlaceIds.has(p.id) && !hiddenWishlistSet.has(p.id);
+          }
           if (visitedOwnerFilter === 'mine') {
             if (!actor) return false;
             return !isCatalogWish && (p.ownerId === actor.uid || myReviewedPlaceIds.has(p.id));
@@ -736,7 +767,7 @@ export default function App() {
           return myWishlistPlaceIds.has(p.id) && !hiddenWishlistSet.has(p.id);
         case 'hidden':
           if (!actor) return false;
-          return myWishlistPlaceIds.has(p.id) && hiddenWishlistSet.has(p.id);
+          return hiddenWishlistSet.has(p.id);
         default:
           return true;
       }
@@ -1072,8 +1103,8 @@ export default function App() {
     <div className="min-h-dvh flex flex-col bg-slate-50 text-slate-900">
       {/* Compact Safe-Area Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
-        <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-14 px-3 sm:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1082,21 +1113,16 @@ export default function App() {
               }}
               title="Sayfayı yenile"
               aria-label="Gourmand - Sayfayı yenile"
-              className="min-h-[44px] inline-flex items-center gap-2.5 rounded-xl pr-1 text-left hover:opacity-85 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl pr-1 text-left hover:opacity-85 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
             >
-              <GourmandLogo className="w-8 h-8 shrink-0" />
-              <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              <GourmandLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+              <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap">
                 Gourmand
               </span>
             </button>
-            {user?.email && (
-              <span className="hidden md:inline-block text-xs text-slate-500 truncate max-w-[180px]">
-                {user.email}
-              </span>
-            )}
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0 justify-end">
             <PWAInstallButton compact />
 
             <input
@@ -1111,7 +1137,7 @@ export default function App() {
               onClick={() => void handleExport()}
               title="Yedek İndir"
               aria-label="Yedek İndir"
-              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium"
+              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium shrink-0"
             >
               <Download className="w-4 h-4 text-emerald-700" />
               <span className="hidden lg:inline">Yedekle</span>
@@ -1121,7 +1147,7 @@ export default function App() {
               onClick={() => fileInputRef.current?.click()}
               title="Yedek Yükle"
               aria-label="Yedek Yükle"
-              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium"
+              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium shrink-0"
             >
               <Upload className="w-4 h-4 text-emerald-700" />
               <span className="hidden lg:inline">Yükle</span>
@@ -1137,15 +1163,41 @@ export default function App() {
             </button>
 
             {user ? (
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                title="Google Çıkışı"
-                aria-label="Google Çıkışı"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                <div
+                  title={user.email ? `${loggedInDisplayName} (${user.email})` : loggedInDisplayName}
+                  className="inline-flex items-center gap-1.5 min-w-0 pl-1 pr-1.5 py-1 rounded-xl bg-slate-100/80 border border-slate-200/80"
+                >
+                  {user.photoURL && !userAvatarError ? (
+                    <img
+                      src={user.photoURL}
+                      alt={loggedInDisplayName}
+                      referrerPolicy="no-referrer"
+                      onError={() => setUserAvatarError(true)}
+                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-white"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="w-6 h-6 rounded-full bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0"
+                    >
+                      {loggedInDisplayName.charAt(0).toLocaleUpperCase('tr-TR')}
+                    </span>
+                  )}
+                  <span className="text-xs font-semibold text-slate-800 truncate max-w-[96px] sm:max-w-[160px]">
+                    {loggedInDisplayName}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  title="Google Çıkışı"
+                  aria-label="Google Çıkışı"
+                  className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -1236,30 +1288,54 @@ export default function App() {
                   ] as const
                 ).map(([key, label, count]) => {
                   const active = statusFilter === key;
+                  const tipKey = `tab:${key}`;
                   return (
-                    <button
+                    <div
                       key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setStatusFilter(key)}
-                      className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 tabular-nums ${
+                      className={`inline-flex items-center rounded-xl transition-all shrink-0 ${
                         active
                           ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/90'
                           : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                       }`}
                     >
-                      <span>{label}</span>
-                      <span
-                        className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
-                          active
-                            ? 'bg-emerald-50 text-emerald-800'
-                            : 'bg-slate-200/80 text-slate-700'
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setStatusFilter(key);
+                          if (key === 'visited') {
+                            setVisitedOwnerFilter('all');
+                          }
+                        }}
+                        className="min-h-[38px] inline-flex items-center justify-center gap-1.5 pl-3 pr-1 py-1.5 text-xs font-semibold whitespace-nowrap tabular-nums"
+                      >
+                        <span>{label}</span>
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                            active
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : 'bg-slate-200/80 text-slate-700'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleInfoTip(tipKey)}
+                        aria-label={`${label} hakkında bilgi`}
+                        aria-expanded={activeInfoTip === tipKey}
+                        title={`${label} neyi gösterir?`}
+                        className={`min-h-[38px] min-w-[26px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors ${
+                          activeInfoTip === tipKey
+                            ? 'text-emerald-700'
+                            : 'text-slate-400 hover:text-emerald-700'
                         }`}
                       >
-                        {count}
-                      </span>
-                    </button>
+                        <AlertCircle className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   );
                 })}
 
@@ -1268,32 +1344,50 @@ export default function App() {
                   aria-hidden="true"
                 />
 
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === 'hidden'}
-                  onClick={() => setStatusFilter('hidden')}
-                  title="Gitmek İstiyorum listenizden gizlediğiniz kayıtlar"
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 tabular-nums ${
+                <div
+                  className={`inline-flex items-center rounded-xl transition-all shrink-0 ${
                     statusFilter === 'hidden'
                       ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/90'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                   }`}
                 >
-                  <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>Gizlediklerim</span>
-                  <span
-                    className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
-                      statusFilter === 'hidden'
-                        ? 'bg-amber-100 text-amber-900'
-                        : hiddenWishlistCount > 0
-                          ? 'bg-amber-100/80 text-amber-900'
-                          : 'bg-slate-200/80 text-slate-700'
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === 'hidden'}
+                    onClick={() => setStatusFilter('hidden')}
+                    title="Gitmek İstiyorum listenizden gizlediğiniz kayıtlar"
+                    className="min-h-[38px] inline-flex items-center justify-center gap-1.5 pl-3 pr-1 py-1.5 text-xs font-semibold whitespace-nowrap tabular-nums"
+                  >
+                    <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Gizlediklerim</span>
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                        statusFilter === 'hidden'
+                          ? 'bg-amber-100 text-amber-900'
+                          : hiddenWishlistCount > 0
+                            ? 'bg-amber-100/80 text-amber-900'
+                            : 'bg-slate-200/80 text-slate-700'
+                      }`}
+                    >
+                      {hiddenWishlistCount}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleInfoTip('tab:hidden')}
+                    aria-label="Gizlediklerim hakkında bilgi"
+                    aria-expanded={activeInfoTip === 'tab:hidden'}
+                    title="Gizlediklerim neyi gösterir?"
+                    className={`min-h-[38px] min-w-[26px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors ${
+                      activeInfoTip === 'tab:hidden'
+                        ? 'text-emerald-700'
+                        : 'text-slate-400 hover:text-emerald-700'
                     }`}
                   >
-                    {hiddenWishlistCount}
-                  </span>
-                </button>
+                    <AlertCircle className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="inline-flex flex-wrap items-center gap-2">
@@ -1328,10 +1422,10 @@ export default function App() {
               {(
                 [
                   ['all', 'Hepsi', totalCatalogCount],
-                  ['visited_only', 'Lezzet Noktalarım', visitedCount],
-                  ['wishlist_only', 'Gitmek İstenenler', wishlistCatalogCount],
+                  ['visited_only', actor ? 'Lezzet Noktalarım' : 'Lezzet Noktaları', visitedCount],
                   ...(actor
                     ? ([
+                        ['wishlist_only', 'Gitmek İstediklerim', personalWishlistCount],
                         ['mine', 'Gittiklerim', mineVisitedCount],
                         ['others', 'Keşfet', othersVisitedCount],
                       ] as const)
@@ -1339,33 +1433,81 @@ export default function App() {
                 ] as const
               ).map(([key, label, count]) => {
                 const active = visitedOwnerFilter === key;
+                const tipKey = `sub:${key}`;
                 return (
-                  <button
+                  <div
                     key={key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setVisitedOwnerFilter(key)}
-                    className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap tabular-nums ${
+                    className={`inline-flex items-center rounded-lg border transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                         : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                     }`}
                   >
-                    <span>{label}</span>
-                    <span
-                      className={`inline-flex items-center justify-center min-w-[18px] px-1 py-0.2 rounded text-[10px] tabular-nums ${
-                        active
-                          ? 'bg-emerald-100/90 text-emerald-950 font-semibold'
-                          : 'bg-slate-100 text-slate-600'
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setVisitedOwnerFilter(key)}
+                      className={`min-h-[34px] inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs whitespace-nowrap tabular-nums ${
+                        active ? 'font-semibold text-emerald-900' : 'font-medium'
                       }`}
                     >
-                      {count}
-                    </span>
-                  </button>
+                      <span>{label}</span>
+                      <span
+                        className={`inline-flex items-center justify-center min-w-[18px] px-1 rounded text-[10px] tabular-nums ${
+                          active
+                            ? 'bg-emerald-100/90 text-emerald-950 font-semibold'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleInfoTip(tipKey)}
+                      aria-label={`${label} hakkında bilgi`}
+                      aria-expanded={activeInfoTip === tipKey}
+                      title={`${label} neyi gösterir?`}
+                      className={`min-h-[34px] min-w-[26px] pr-1.5 pl-0.5 inline-flex items-center justify-center rounded-r-lg transition-colors ${
+                        activeInfoTip === tipKey
+                          ? 'text-emerald-800'
+                          : 'text-slate-400 hover:text-emerald-700'
+                      }`}
+                    >
+                      <AlertCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 );
               })}
             </div>
           )}
+
+          {activeInfoTip &&
+            (activeInfoTip.startsWith('tab:') || activeInfoTip.startsWith('sub:')) &&
+            infoTipContent[activeInfoTip] && (
+              <div
+                role="status"
+                className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <span className="font-semibold text-white">
+                      {infoTipContent[activeInfoTip].title}:
+                    </span>{' '}
+                    <span className="text-slate-200">{infoTipContent[activeInfoTip].text}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveInfoTip(null)}
+                  aria-label="Bilgi kutusunu kapat"
+                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
           {/* Çoklu Kelime Akıllı Arama + Ürün & Bölge Seçimi + Konumum & Bölgenin En İyileri */}
           <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5">
@@ -1420,50 +1562,121 @@ export default function App() {
             </div>
 
             <div className="col-span-1 lg:col-span-2">
-              <button
-                type="button"
-                onClick={handleToggleNearMe}
-                disabled={locatingUser || locatingBestInArea}
-                className={`w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+              <div
+                className={`w-full min-h-[44px] flex items-center rounded-xl border transition-colors ${
                   userCoords && !bestInAreaActive
                     ? 'bg-emerald-700 text-white border-emerald-700'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                {locatingUser ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Navigation className="w-4 h-4" />
-                )}
-                <span>{userCoords && !bestInAreaActive ? 'Yakınımda Aktif' : 'Yakınımdakiler'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleToggleNearMe}
+                  disabled={locatingUser || locatingBestInArea}
+                  className="flex-1 min-w-0 min-h-[42px] inline-flex items-center justify-center gap-1.5 pl-2.5 pr-1 py-2 text-xs font-semibold whitespace-nowrap"
+                >
+                  {locatingUser ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Navigation className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {userCoords && !bestInAreaActive ? 'Yakınımda Aktif' : 'Yakınımdakiler'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleInfoTip('action:near')}
+                  aria-label="Yakınımdakiler hakkında bilgi"
+                  aria-expanded={activeInfoTip === 'action:near'}
+                  title="Yakınımdakiler ne işe yarar?"
+                  className={`min-h-[42px] min-w-[30px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors shrink-0 ${
+                    userCoords && !bestInAreaActive
+                      ? 'text-emerald-100 hover:text-white'
+                      : activeInfoTip === 'action:near'
+                        ? 'text-emerald-700'
+                        : 'text-slate-400 hover:text-emerald-700'
+                  }`}
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             <div className="col-span-1 lg:col-span-2">
-              <button
-                type="button"
-                onClick={handleToggleBestInArea}
-                disabled={locatingUser || locatingBestInArea}
-                title="Bulunduğunuz bölgedeki en yüksek yıldızlı mekanları sırala"
-                className={`w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+              <div
+                className={`w-full min-h-[44px] flex items-center rounded-xl border transition-colors ${
                   bestInAreaActive
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                {locatingBestInArea ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Star
-                    className={`w-4 h-4 ${
-                      bestInAreaActive ? 'fill-amber-400 text-amber-400' : 'fill-amber-500 text-amber-500'
-                    }`}
-                  />
-                )}
-                <span>Bölgenin En İyileri</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleToggleBestInArea}
+                  disabled={locatingUser || locatingBestInArea}
+                  title="Bulunduğunuz bölgedeki en yüksek yıldızlı mekanları sırala"
+                  className="flex-1 min-w-0 min-h-[42px] inline-flex items-center justify-center gap-1.5 pl-2.5 pr-1 py-2 text-xs font-semibold whitespace-nowrap"
+                >
+                  {locatingBestInArea ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Star
+                      className={`w-4 h-4 shrink-0 ${
+                        bestInAreaActive
+                          ? 'fill-amber-400 text-amber-400'
+                          : 'fill-amber-500 text-amber-500'
+                      }`}
+                    />
+                  )}
+                  <span className="truncate">Bölgenin En İyileri</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleInfoTip('action:best')}
+                  aria-label="Bölgenin En İyileri hakkında bilgi"
+                  aria-expanded={activeInfoTip === 'action:best'}
+                  title="Bölgenin En İyileri ne işe yarar?"
+                  className={`min-h-[42px] min-w-[30px] pr-2 pl-0.5 inline-flex items-center justify-center rounded-r-xl transition-colors shrink-0 ${
+                    bestInAreaActive
+                      ? 'text-slate-300 hover:text-white'
+                      : activeInfoTip === 'action:best'
+                        ? 'text-emerald-700'
+                        : 'text-slate-400 hover:text-emerald-700'
+                  }`}
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
+
+          {activeInfoTip &&
+            activeInfoTip.startsWith('action:') &&
+            infoTipContent[activeInfoTip] && (
+              <div
+                role="status"
+                className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <span className="font-semibold text-white">
+                      {infoTipContent[activeInfoTip].title}:
+                    </span>{' '}
+                    <span className="text-slate-200">{infoTipContent[activeInfoTip].text}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveInfoTip(null)}
+                  aria-label="Bilgi kutusunu kapat"
+                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
           {bestInAreaActive && (
             <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
@@ -1734,381 +1947,19 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <>
-            {/* Desktop / Tablet Clean Sortable Table */}
-            <div className="hidden md:block rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                      <th scope="col" className="py-3 px-3 lg:px-4 w-[19%]">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('name')}
-                          className="inline-flex items-center gap-1.5 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <span>Mekan Adı</span>
-                          {renderSortIcon('name')}
-                        </button>
-                      </th>
-                      <th scope="col" className="py-3 px-3 lg:px-4 w-[13%]">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('product')}
-                          className="inline-flex items-center gap-1.5 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <span>Ürün Çeşidi</span>
-                          {renderSortIcon('product')}
-                        </button>
-                      </th>
-                      <th scope="col" className="py-3 px-3 lg:px-4 w-[12%]">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('rating')}
-                          className="inline-flex items-center gap-1.5 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
-                          <span>Lokanta Puanı</span>
-                          {renderSortIcon('rating')}
-                        </button>
-                      </th>
-                      <th scope="col" className="py-3 px-3 lg:px-4 w-[11%]">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('price')}
-                          className="inline-flex items-center gap-1.5 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>Fiyat Puanı</span>
-                          {renderSortIcon('price')}
-                        </button>
-                      </th>
-                      <th scope="col" className="py-3 px-3 lg:px-4 w-[14%]">
-                        <button
-                          type="button"
-                          onClick={() => handleSort(userCoords ? 'distance' : 'location')}
-                          className="inline-flex items-center gap-1.5 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <span>{userCoords ? 'Bölge / Mesafe' : 'Bölge & Konum'}</span>
-                          {renderSortIcon(userCoords ? 'distance' : 'location')}
-                        </button>
-                      </th>
-                      <th scope="col" className="py-3 px-3 lg:px-4">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('comment')}
-                          className="inline-flex items-center gap-1.5 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <span>Yorum / Not</span>
-                          {renderSortIcon('comment')}
-                        </button>
-                      </th>
-                      <th scope="col" className="py-3 px-3 lg:px-4 w-[148px] text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('date')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 py-1 whitespace-nowrap"
-                        >
-                          <span>Tarih</span>
-                          {renderSortIcon('date')}
-                        </button>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {sortedAndFilteredPlaces.map(({ place, distanceKm }) => {
-                      const hasLink = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));
-                      const hasPromoLink = Boolean(place.promoUrl && /^https?:\/\//i.test(place.promoUrl));
-                      const promoPlatform =
-                        hasPromoLink && place.promoUrl ? getPromoPlatformLabel(place.promoUrl) : null;
-                      const canDeletePlace = actor
-                        ? place.ownerId === actor.uid
-                        : isLocalDeviceRecord(place.ownerId);
-                      const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
-                      const isMyReviewed = actor
-                        ? (place.ownerId === actor.uid && place.visitStatus === 'visited') ||
-                          myReviewedPlaceIds.has(place.id)
-                        : false;
-                      const canToggleAsWishlist = !isMyReviewed;
-                      const isMarkedWishlist = actor ? myWishlistPlaceIds.has(place.id) : false;
-                      const isHidden = actor ? isMarkedWishlist && hiddenWishlistSet.has(place.id) : false;
-                      const isTogglingWishlist = togglingWishlistId === place.id;
-                      return (
-                        <tr
-                          key={`${place.id}-${isWishlist ? 'w' : 'v'}`}
-                          className={`hover:bg-slate-50/80 transition-colors align-top ${
-                            isHidden ? 'opacity-65' : ''
-                          }`}
-                        >
-                          <td className="py-3.5 px-4">
-                            <button
-                              type="button"
-                              onClick={() => setDetailPlace(place)}
-                              className="text-left group focus-visible:outline-none"
-                            >
-                              <div className="flex items-center gap-2.5">
-                                {place.coverImage && (
-                                  <img
-                                    src={place.coverImage}
-                                    alt={place.name}
-                                    referrerPolicy="no-referrer"
-                                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                                  />
-                                )}
-                                <div className="min-w-0">
-                                  <p className="font-semibold text-slate-900 group-hover:text-emerald-700 transition-colors">
-                                    {place.name}
-                                  </p>
-                                  <p className="text-xs text-slate-500">
-                                    {CATEGORY_LABELS[place.category]}
-                                  </p>
-                                  <p className="text-[11px] text-slate-400 truncate max-w-[190px]">
-                                    Ekleyen: {place.authorName}
-                                    {actor && place.ownerId === actor.uid ? ' (Siz)' : ''}
-                                    {actor &&
-                                      place.ownerId !== actor.uid &&
-                                      myReviewedPlaceIds.has(place.id) && (
-                                        <span className="text-emerald-700 font-medium">
-                                          {' '}
-                                          · Değerlendirdiniz
-                                        </span>
-                                      )}
-                                  </p>
-                                </div>
-                              </div>
-                            </button>
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <p className="text-xs font-medium text-slate-800">
-                              {place.cuisineTypes.length > 0
-                                ? place.cuisineTypes.join(', ')
-                                : CATEGORY_LABELS[place.category]}
-                            </p>
-                            {place.cuisineTypes.length === 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setDetailPlace(place)}
-                                className="text-[11px] text-emerald-700 hover:underline mt-0.5"
-                              >
-                                Ürün çeşidi ekle
-                              </button>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            {isWishlist ? (
-                              <span className="text-xs font-semibold text-amber-700">
-                                {isHidden ? 'Gitmek İstiyorum (Gizli)' : 'Gitmek İstiyorum'}
-                              </span>
-                            ) : (
-                              <>
-                                {renderStars(place.avgRating)}
-                                {place.reviewCount > 1 && (
-                                  <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                                    {place.reviewCount} yorum
-                                  </p>
-                                )}
-                              </>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            {isWishlist ? (
-                              <span className="text-xs text-slate-400">—</span>
-                            ) : (
-                              <PriceRatingDisplay
-                                rating={place.avgPriceRating}
-                                count={place.priceRatingCount}
-                              />
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <div className="space-y-0.5">
-                              {place.locationArea && (
-                                <p className="text-xs font-medium text-slate-800">
-                                  {place.locationArea}
-                                </p>
-                              )}
-                              {distanceKm !== null && (
-                                <p className="font-mono text-[11px] text-emerald-700 tabular-nums">
-                                  {formatDistanceLabel(distanceKm)}
-                                </p>
-                              )}
-                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                {hasLink ? (
-                                  <a
-                                    href={place.mapsUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title="Lokasyonu Haritada Aç"
-                                    aria-label={`${place.name} - Lokasyonu haritada aç`}
-                                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-300 shadow-xs transition-all hover:scale-105"
-                                  >
-                                    <MapPin className="w-4 h-4" />
-                                  </a>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDetailPlace(place)}
-                                    className="text-xs text-slate-400 hover:text-emerald-700 py-0.5"
-                                  >
-                                    {place.locationArea ? 'Link ekle' : 'Bölge / link ekle'}
-                                  </button>
-                                )}
-                                {hasPromoLink && place.promoUrl && (
-                                  <a
-                                    href={place.promoUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
-                                    aria-label={
-                                      promoPlatform
-                                        ? `${place.name} - ${promoPlatform} bağlantısını aç`
-                                        : `${place.name} - bağlantıyı aç`
-                                    }
-                                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 shadow-xs transition-all hover:scale-105"
-                                  >
-                                    <PromoPlatformIcon url={place.promoUrl} className="w-4 h-4" />
-                                  </a>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <button
-                              type="button"
-                              onClick={() => setDetailPlace(place)}
-                              className="text-left w-full group focus-visible:outline-none"
-                            >
-                              <p className="text-sm text-slate-700 line-clamp-2 group-hover:text-slate-900">
-                                {place.latestComment ||
-                                  (isWishlist
-                                    ? 'Gidildi olarak işaretlemek için dokunun'
-                                    : 'Yorum eklemek için dokunun')}
-                              </p>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 group-hover:text-emerald-700 mt-1">
-                                {place.coverImage && <ImageIcon className="w-3 h-3" />}
-                                <span>{isWishlist ? 'Detay / Puanla' : 'Detay / Yorum Ekle'}</span>
-                              </span>
-                            </button>
-                          </td>
-
-                          <td className="py-3.5 px-3 lg:px-4 text-right">
-                            <div className="flex flex-col items-end gap-1.5">
-                              <div className="inline-flex items-center justify-end gap-1">
-                                <span className="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
-                                  {new Date(place.updatedAt).toLocaleDateString('tr-TR', {
-                                    day: '2-digit',
-                                    month: '2-digit',
-                                  })}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSharePlace(place)}
-                                  title="Paylaş"
-                                  aria-label={`${place.name} mekânını paylaş`}
-                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
-                                >
-                                  <Share2 className="w-3.5 h-3.5" />
-                                </button>
-                                {canDeletePlace && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void removePlace(actor, place.id, isWishlist)}
-                                    aria-label={`${place.name} kaydını sil`}
-                                    className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                              {actor && isMarkedWishlist && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleHiddenWishlist(place.id, !isHidden)}
-                                  title={
-                                    isHidden
-                                      ? 'Gitmek İstiyorum listemde tekrar göster'
-                                      : 'Gitmek İstiyorum listemde gizle'
-                                  }
-                                  aria-label={
-                                    isHidden ? `${place.name} kaydını göster` : `${place.name} kaydını gizle`
-                                  }
-                                  className={`min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border whitespace-nowrap transition-colors ${
-                                    isHidden
-                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                      : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {isHidden ? (
-                                    <>
-                                      <Eye className="w-3.5 h-3.5" />
-                                      <span>Göster</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <EyeOff className="w-3.5 h-3.5" />
-                                      <span>Gizle</span>
-                                    </>
-                                  )}
-                                </button>
-                              )}
-                              {canToggleAsWishlist && (
-                                <button
-                                  type="button"
-                                  disabled={isTogglingWishlist}
-                                  onClick={() => void handleTogglePlaceWishlist(place)}
-                                  title={
-                                    isMarkedWishlist
-                                      ? 'Gitmek İstiyorum listemde — kaldırmak için tıklayın'
-                                      : 'Bu mekanı Gitmek İstiyorum listeme ekle'
-                                  }
-                                  aria-label={
-                                    isMarkedWishlist
-                                      ? `${place.name} kaydını Gitmek İstiyorum listemden çıkar`
-                                      : `${place.name} kaydını Gitmek İstiyorum olarak işaretle`
-                                  }
-                                  className={`min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border whitespace-nowrap transition-colors disabled:opacity-50 ${
-                                    isMarkedWishlist
-                                      ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                      : 'bg-white text-slate-600 border-slate-200 hover:text-amber-800 hover:border-amber-200 hover:bg-amber-50/70'
-                                  }`}
-                                >
-                                  {isTogglingWishlist ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
-                                  ) : isMarkedWishlist ? (
-                                    <BookmarkCheck className="w-3.5 h-3.5 text-amber-700" />
-                                  ) : (
-                                    <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
-                                  )}
-                                  <span>{isMarkedWishlist ? 'Listemde' : 'Gitmek İstiyorum'}</span>
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Mobile Sort Header Bar + Clean List Rows */}
-            <div className="md:hidden space-y-2.5">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <div className="space-y-3.5">
+            {/* Unified Sort Bar + Pastel Color Legend */}
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
                 {(
                   [
                     ...(userCoords ? ([['distance', 'Mesafe']] as const) : []),
+                    ['date', 'Tarih'],
+                    ['rating', 'Lokanta Puanı'],
+                    ['price', 'Fiyat Puanı'],
                     ['name', 'Mekan Adı'],
                     ['product', 'Ürün Çeşidi'],
                     ['location', 'Bölge'],
-                    ['rating', 'Lokanta Puanı'],
-                    ['price', 'Fiyat Puanı'],
-                    ['date', 'Tarih'],
                   ] as const
                 ).map(([field, label]) => {
                   const active = sortField === field;
@@ -2120,7 +1971,7 @@ export default function App() {
                       className={`min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
                         active
                           ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-600 border-slate-200'
+                          : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
                       }`}
                     >
                       {field === 'rating' && (
@@ -2148,225 +1999,93 @@ export default function App() {
                 })}
               </div>
 
-              <div className="rounded-2xl bg-white border border-slate-200 divide-y divide-slate-100 overflow-hidden">
-                {sortedAndFilteredPlaces.map(({ place, distanceKm }) => {
-                  const hasLink = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));
-                  const hasPromoLink = Boolean(place.promoUrl && /^https?:\/\//i.test(place.promoUrl));
-                  const promoPlatform =
-                    hasPromoLink && place.promoUrl ? getPromoPlatformLabel(place.promoUrl) : null;
-                  const canDeletePlace = actor
-                    ? place.ownerId === actor.uid
-                    : isLocalDeviceRecord(place.ownerId);
-                  const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
-                  const isMyReviewed = actor
-                    ? (place.ownerId === actor.uid && place.visitStatus === 'visited') ||
-                      myReviewedPlaceIds.has(place.id)
-                    : false;
-                  const canToggleAsWishlist = !isMyReviewed;
-                  const isMarkedWishlist = actor ? myWishlistPlaceIds.has(place.id) : false;
-                  const isHidden = actor ? isMarkedWishlist && hiddenWishlistSet.has(place.id) : false;
-                  const isTogglingWishlist = togglingWishlistId === place.id;
-                  return (
-                    <div
-                      key={`${place.id}-${isWishlist ? 'w' : 'v'}`}
-                      className={`p-3.5 space-y-2 ${isHidden ? 'opacity-65' : ''}`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setDetailPlace(place)}
-                          className="min-w-0 flex-1 text-left flex items-center gap-2.5"
-                        >
-                          {place.coverImage && (
-                            <img
-                              src={place.coverImage}
-                              alt={place.name}
-                              referrerPolicy="no-referrer"
-                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">
-                              {place.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate">
-                              {CATEGORY_LABELS[place.category]}
-                              {place.locationArea ? ` · ${place.locationArea}` : ''}
-                              {distanceKm !== null ? ` · ${formatDistanceLabel(distanceKm)}` : ''}
-                              {place.cuisineType ? ` · ${place.cuisineType}` : ''}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              Ekleyen: {place.authorName}
-                              {actor && place.ownerId === actor.uid ? ' (Siz)' : ''}
-                              {actor &&
-                                place.ownerId !== actor.uid &&
-                                myReviewedPlaceIds.has(place.id) && (
-                                  <span className="text-emerald-700 font-medium">
-                                    {' '}
-                                    · Değerlendirdiniz
-                                  </span>
-                                )}
-                            </p>
-                          </div>
-                        </button>
-
-                        <div className="shrink-0 pt-0.5 flex flex-col items-end gap-1">
-                          {isWishlist ? (
-                            <span className="text-xs font-semibold text-amber-700">
-                              {isHidden ? 'Gizli' : 'Gitmek İstiyorum'}
-                            </span>
-                          ) : (
-                            <>
-                              {renderStars(place.avgRating)}
-                              <PriceRatingDisplay
-                                rating={place.avgPriceRating}
-                                count={place.priceRatingCount}
-                              />
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setDetailPlace(place)}
-                        className="w-full text-left"
-                      >
-                        <p className="text-xs text-slate-700 leading-relaxed line-clamp-2">
-                          {place.latestComment ||
-                            (isWishlist
-                              ? 'Gidildi olarak işaretlemek için dokunun'
-                              : 'Yorum eklemek için dokunun')}
-                        </p>
-                      </button>
-
-                      <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                        <div className="flex items-center gap-3 flex-wrap">
-                          {hasLink ? (
-                            <a
-                              href={place.mapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Lokasyonu Aç"
-                              aria-label={`${place.name} - Lokasyonu aç`}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 shadow-xs transition-transform active:scale-95"
-                            >
-                              <MapPin className="w-[18px] h-[18px]" />
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setDetailPlace(place)}
-                              className="min-h-[36px] text-xs text-slate-400 hover:text-emerald-700"
-                            >
-                              Bölge / link ekle
-                            </button>
-                          )}
-                          {hasPromoLink && place.promoUrl && (
-                            <a
-                              href={place.promoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
-                              aria-label={
-                                promoPlatform
-                                  ? `${place.name} - ${promoPlatform} bağlantısını aç`
-                                  : `${place.name} - bağlantıyı aç`
-                              }
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50 shadow-xs transition-transform active:scale-95"
-                            >
-                              <PromoPlatformIcon url={place.promoUrl} className="w-[18px] h-[18px]" />
-                            </a>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                          {canToggleAsWishlist && (
-                            <button
-                              type="button"
-                              disabled={isTogglingWishlist}
-                              onClick={() => void handleTogglePlaceWishlist(place)}
-                              aria-label={
-                                isMarkedWishlist
-                                  ? `${place.name} kaydını Gitmek İstiyorum listemden çıkar`
-                                  : `${place.name} kaydını Gitmek İstiyorum olarak işaretle`
-                              }
-                              className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors disabled:opacity-50 ${
-                                isMarkedWishlist
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:text-amber-800 hover:border-amber-200 hover:bg-amber-50/70'
-                              }`}
-                            >
-                              {isTogglingWishlist ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
-                              ) : isMarkedWishlist ? (
-                                <BookmarkCheck className="w-3.5 h-3.5 text-amber-700" />
-                              ) : (
-                                <BookmarkPlus className="w-3.5 h-3.5 text-amber-700" />
-                              )}
-                              <span>{isMarkedWishlist ? 'Listemde' : 'Gitmek İstiyorum'}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setDetailPlace(place)}
-                            className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100"
-                          >
-                            {isWishlist ? 'Detay / Puanla' : `Yorumlar (${place.reviewCount})`}
-                          </button>
-                          {actor && isMarkedWishlist && (
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleHiddenWishlist(place.id, !isHidden)}
-                              aria-label={
-                                isHidden ? `${place.name} kaydını göster` : `${place.name} kaydını gizle`
-                              }
-                              className={`min-h-[38px] inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
-                                isHidden
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                              }`}
-                            >
-                              {isHidden ? (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Göster</span>
-                                </>
-                              ) : (
-                                <>
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                  <span>Gizle</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void handleSharePlace(place)}
-                            aria-label={`${place.name} mekânını paylaş`}
-                            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-600 hover:text-emerald-700 hover:border-emerald-200 hover:bg-emerald-50/70 transition-colors"
-                          >
-                            <Share2 className="w-3.5 h-3.5" />
-                            <span>Paylaş</span>
-                          </button>
-                          {canDeletePlace && (
-                            <button
-                              type="button"
-                              onClick={() => void removePlace(actor, place.id, isWishlist)}
-                              aria-label={`${place.name} kaydını sil`}
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600 shrink-0">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-xs bg-sky-500/20 border border-sky-400/70 inline-block" aria-hidden="true" />
+                  <span>Gidilenler</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-xs bg-orange-500/20 border border-orange-400/70 inline-block" aria-hidden="true" />
+                  <span>Gidilecekler</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-3 h-3 rounded-xs bg-slate-400/25 border border-slate-400/70 inline-block" aria-hidden="true" />
+                  <span>Gizlenenler</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => toggleInfoTip('legend')}
+                  aria-label="Kart renkleri ve ikonları hakkında bilgi"
+                  aria-expanded={activeInfoTip === 'legend'}
+                  title="Kart renkleri ve ikonlar ne anlama gelir?"
+                  className={`min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-lg transition-colors ${
+                    activeInfoTip === 'legend'
+                      ? 'text-emerald-700 bg-emerald-50'
+                      : 'text-slate-400 hover:text-emerald-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
-          </>
+
+            {activeInfoTip === 'legend' && infoTipContent.legend && (
+              <div
+                role="status"
+                className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 shadow-sm"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <span className="font-semibold text-white">{infoTipContent.legend.title}:</span>{' '}
+                    <span className="text-slate-200">{infoTipContent.legend.text}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveInfoTip(null)}
+                  aria-label="Bilgi kutusunu kapat"
+                  className="min-h-[28px] min-w-[28px] -mr-1 -mt-0.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Responsive Photo-Forward Pastel Place Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+              {sortedAndFilteredPlaces.map(({ place, distanceKm }) => {
+                const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
+                const isMyReviewed = actor
+                  ? (place.ownerId === actor.uid && place.visitStatus === 'visited') ||
+                    myReviewedPlaceIds.has(place.id)
+                  : false;
+                const isMarkedWishlist = actor ? myWishlistPlaceIds.has(place.id) : false;
+                const isHidden = actor ? hiddenWishlistSet.has(place.id) : false;
+
+                return (
+                  <PlaceCard
+                    key={`${place.id}-${isWishlist ? 'w' : 'v'}`}
+                    place={place}
+                    distanceKm={distanceKm}
+                    actor={actor}
+                    activeStatusFilter={statusFilter}
+                    isMyReviewed={isMyReviewed}
+                    isMarkedWishlist={isMarkedWishlist}
+                    isHidden={isHidden}
+                    isTogglingWishlist={togglingWishlistId === place.id}
+                    onOpenDetail={(targetPlace) => setDetailPlace(targetPlace)}
+                    onToggleWishlist={(targetPlace) => void handleTogglePlaceWishlist(targetPlace)}
+                    onToggleHidden={(placeId, hide) => void handleToggleHiddenWishlist(placeId, hide)}
+                    onShare={(targetPlace) => void handleSharePlace(targetPlace)}
+                    onDelete={(placeId, targetIsWishlist) =>
+                      void removePlace(actor, placeId, targetIsWishlist)
+                    }
+                  />
+                );
+              })}
+            </div>
+          </div>
         )}
       </main>
 
