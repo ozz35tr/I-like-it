@@ -59,6 +59,7 @@ import {
   type PlaceItem,
   type ReviewItem,
 } from '../types/place';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { LinkifiedText } from './LinkifiedText';
 import { PhotoUploader } from './PhotoUploader';
 import { PRICE_RATING_LABELS, PriceRatingDisplay, PriceRatingInput } from './PriceRating';
@@ -165,6 +166,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [categoryDraft, setCategoryDraft] = useState<PlaceCategory>(place.category);
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
+
+  // Delete confirmation states
+  const [confirmDeletePlaceOpen, setConfirmDeletePlaceOpen] = useState(false);
+  const [deletingPlace, setDeletingPlace] = useState(false);
+  const [deletePlaceError, setDeletePlaceError] = useState<string | null>(null);
+  const [pendingDeleteReview, setPendingDeleteReview] = useState<ReviewItem | null>(null);
+  const [deletingReview, setDeletingReview] = useState(false);
+  const [deleteReviewError, setDeleteReviewError] = useState<string | null>(null);
 
   const isLocalPlace = isLocalDeviceRecord(place.ownerId);
   const canWritePlaceOrReview = Boolean(actor) || isLocalPlace;
@@ -518,13 +527,38 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
-  const handleDeletePlace = async () => {
+  const handleConfirmDeletePlace = async () => {
+    if (deletingPlace) return;
+    setDeletingPlace(true);
+    setDeletePlaceError(null);
     setError(null);
     try {
       await removePlace(actor, place.id, isWishlist);
+      setConfirmDeletePlaceOpen(false);
       onDeleted();
     } catch (err) {
-      setError(formatFriendlyFirestoreError(err, 'Mekan silinemedi.'));
+      const message = formatFriendlyFirestoreError(err, 'Mekan silinemedi.');
+      setDeletePlaceError(message);
+      setError(message);
+    } finally {
+      setDeletingPlace(false);
+    }
+  };
+
+  const handleConfirmDeleteReview = async () => {
+    if (!pendingDeleteReview || deletingReview) return;
+    setDeletingReview(true);
+    setDeleteReviewError(null);
+    setError(null);
+    try {
+      await deleteReview(actor, place.id, pendingDeleteReview.id);
+      setPendingDeleteReview(null);
+    } catch (err) {
+      const message = formatFriendlyFirestoreError(err, 'Yorum silinemedi.');
+      setDeleteReviewError(message);
+      setError(message);
+    } finally {
+      setDeletingReview(false);
     }
   };
 
@@ -771,7 +805,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
             {allPhotos.length > 0 && (
               <div className="grid grid-cols-3 gap-2">
                 {allPhotos.slice(0, 6).map((src, idx) => (
@@ -1122,30 +1156,32 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </div>
               ) : editingLink && canManagePlace ? (
                 <form onSubmit={(e) => void handleSaveLink(e)} className="space-y-2">
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
                     <input
                       type="text"
                       value={linkDraft}
                       onChange={(e) => setLinkDraft(e.target.value)}
                       placeholder="https://maps.app.goo.gl/..."
-                      className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
-                    <button
-                      type="submit"
-                      className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
-                    >
-                      Kaydet
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingLink(false);
-                        setLinkError(null);
-                      }}
-                      className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
-                    >
-                      İptal
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="submit"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+                      >
+                        Kaydet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingLink(false);
+                          setLinkError(null);
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                      >
+                        İptal
+                      </button>
+                    </div>
                   </div>
                   {linkError && <p className="text-xs text-rose-600 dark:text-rose-400">{linkError}</p>}
                 </form>
@@ -1219,7 +1255,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </div>
               ) : editingPromo && canWritePlaceOrReview ? (
                 <form onSubmit={(e) => void handleSavePromoLink(e)} className="space-y-2">
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
                     <input
                       type="text"
                       inputMode="url"
@@ -1227,27 +1263,29 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       value={promoDraft}
                       onChange={(e) => setPromoDraft(e.target.value)}
                       placeholder="https://... (Instagram, YouTube, Facebook veya web)"
-                      className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
-                    <button
-                      type="submit"
-                      disabled={savingPromo}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
-                    >
-                      {savingPromo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Kaydet</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingPromo(false);
-                        setPromoDraft(place.promoUrl || '');
-                        setPromoError(null);
-                      }}
-                      className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
-                    >
-                      İptal
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="submit"
+                        disabled={savingPromo}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                      >
+                        {savingPromo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Kaydet</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPromo(false);
+                          setPromoDraft(place.promoUrl || '');
+                          setPromoError(null);
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                      >
+                        İptal
+                      </button>
+                    </div>
                   </div>
                   {promoError && <p className="text-xs text-rose-600 dark:text-rose-400">{promoError}</p>}
                 </form>
@@ -1457,7 +1495,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           }
                         }}
                         placeholder="Yeni mekân türü ekle..."
-                        className="flex-1 min-h-[38px] px-3 py-1 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-1 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
                       <button
                         type="button"
@@ -1548,7 +1586,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           }
                         }}
                         placeholder="Özel ürün ekle..."
-                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
                       <button
                         type="button"
@@ -1776,7 +1814,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                               <button
                                 type="button"
                                 aria-label="Yorumu sil"
-                                onClick={() => void deleteReview(actor, place.id, rev.id)}
+                                onClick={() => {
+                                  setDeleteReviewError(null);
+                                  setPendingDeleteReview(rev);
+                                }}
                                 className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1849,7 +1890,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               <div className="pt-2 pb-safe border-t border-[var(--app-border)] flex justify-end">
                 <button
                   type="button"
-                  onClick={() => void handleDeletePlace()}
+                  onClick={() => {
+                    setDeletePlaceError(null);
+                    setConfirmDeletePlaceOpen(true);
+                  }}
                   className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -1882,6 +1926,38 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           />
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={confirmDeletePlaceOpen}
+        title={`${place.name} silinsin mi?`}
+        description="Bu mekân kaydı ve size ait değerlendirmeler kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        confirmLabel="Mekânı Sil"
+        deleting={deletingPlace}
+        error={deletePlaceError}
+        onCancel={() => {
+          if (!deletingPlace) {
+            setConfirmDeletePlaceOpen(false);
+            setDeletePlaceError(null);
+          }
+        }}
+        onConfirm={handleConfirmDeletePlace}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteReview)}
+        title="Yorumunuz silinsin mi?"
+        description="Bu mekân için bıraktığınız puan, yorum ve varsa eklediğiniz fotoğraflar/fiş kalıcı olarak kaldırılacaktır."
+        confirmLabel="Yorumu Sil"
+        deleting={deletingReview}
+        error={deleteReviewError}
+        onCancel={() => {
+          if (!deletingReview) {
+            setPendingDeleteReview(null);
+            setDeleteReviewError(null);
+          }
+        }}
+        onConfirm={handleConfirmDeleteReview}
+      />
     </>
   );
 };

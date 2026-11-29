@@ -45,6 +45,33 @@ const CACHE_KEY_REVIEW_LOOKUP_PREFIX = 'gourmand_cache_review_lookup_v1_';
 const FLAG_KEY_LEGACY_PERSONAL_ZERO_PREFIX = 'gourmand_flag_legacy_personal_zero_v1_';
 const FLAG_KEY_HAMBURGER_MIGRATED_PREFIX = 'gourmand_flag_hamburger_cat_v1_';
 
+const VALID_DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const MAX_LOCAL_CACHE_CHARS = 1_400_000;
+
+function assertValidId(id: string, label = 'kayıt'): void {
+  if (typeof id !== 'string' || !VALID_DOC_ID_REGEX.test(id)) {
+    throw new Error(`Geçersiz ${label} kimliği.`);
+  }
+}
+
+function evictBulkyStorageCaches(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && (k === CACHE_KEY_SHARED_PLACES || k.startsWith(CACHE_KEY_WISHLIST_PREFIX))) {
+        keys.push(k);
+      }
+    }
+    for (const k of keys) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage eviction failure
+  }
+}
+
 function readStorageJson<T>(key: string): T | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
   try {
@@ -58,10 +85,28 @@ function readStorageJson<T>(key: string): T | null {
 
 function writeStorageJson(key: string, value: unknown): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
+  const isBulkyListKey =
+    key === CACHE_KEY_SHARED_PLACES || key.startsWith(CACHE_KEY_WISHLIST_PREFIX);
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    const serialized = JSON.stringify(value);
+    if (isBulkyListKey && serialized.length > MAX_LOCAL_CACHE_CHARS) {
+      // Firestore persistentLocalCache IndexedDB already holds large base64-backed lists;
+      // avoid blocking the main thread or blowing the 5MB localStorage quota.
+      window.localStorage.removeItem(key);
+      return;
+    }
+    window.localStorage.setItem(key, serialized);
   } catch {
-    // Ignore QuotaExceededError or private-mode storage restrictions; in-memory & Firestore IndexedDB caches remain active
+    // On QuotaExceededError, drop bulky list caches (Firestore IndexedDB remains active)
+    // and retry once for lightweight preference/lookup keys.
+    evictBulkyStorageCaches();
+    if (!isBulkyListKey) {
+      try {
+        window.localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // Ignore remaining storage error
+      }
+    }
   }
 }
 
@@ -407,6 +452,10 @@ function placeSignature(place: Pick<PlaceItem, 'reviewCount' | 'updatedAt'>): st
   return `${place.reviewCount}:${place.updatedAt}`;
 }
 
+function reviewMembershipSignature(place: Pick<PlaceItem, 'reviewCount'>): string {
+  return `rc:${place.reviewCount}`;
+}
+
 function getKnownSharedPlace(placeId: string): PlaceItem | undefined {
   return sharedPlacesState.items?.find((p) => p.id === placeId);
 }
@@ -557,6 +606,15 @@ function updateUserReviewLookupEntry(
   writeStorageJson(`${CACHE_KEY_REVIEW_LOOKUP_PREFIX}${userId}`, existing);
 }
 
+function removeUserReviewLookupEntry(userId: string | null | undefined, placeId: string): void {
+  if (!userId) return;
+  const existing = readPersistedReviewLookup(userId);
+  if (placeId in existing) {
+    delete existing[placeId];
+    writeStorageJson(`${CACHE_KEY_REVIEW_LOOKUP_PREFIX}${userId}`, existing);
+  }
+}
+
 export function clearFirestoreReadCaches(): void {
   sharedPlacesState.items = null;
   sharedPlacesState.fetchedAt = 0;
@@ -691,19 +749,36 @@ export async function findUserReviewedPlaceIds(
     }
   }
 
-  const targetsToFetch: Array<{ place: PlaceItem; signature: string }> = [];
+  const targetsToFetch: Array<{
+    place: PlaceItem;
+    reviewSig: string;
+    membershipSig: string;
+  }> = [];
 
   for (const place of places) {
     const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
     if (isWishlist || place.reviewCount <= 0) continue;
 
-    const signature = placeSignature(place);
+    const membershipSig = reviewMembershipSignature(place);
+    const reviewSig = placeSignature(place);
+
+    // Owner with a single initial review already reviewed this place; no subcollection read needed.
+    if (place.ownerId === userId && place.reviewCount === 1) {
+      const prev = cache.get(place.id);
+      if (!prev || prev.signature !== membershipSig || !prev.hasReview) {
+        cache.set(place.id, { signature: membershipSig, hasReview: true });
+        cacheDirty = true;
+      }
+      result.add(place.id);
+      continue;
+    }
+
     const memReviews = reviewsCache.get(place.id);
-    if (memReviews && memReviews.signature === signature) {
+    if (memReviews && memReviews.signature === reviewSig) {
       const hasReview = memReviews.items.some((r) => r.ownerId === userId);
       const prev = cache.get(place.id);
-      if (!prev || prev.signature !== signature || prev.hasReview !== hasReview) {
-        cache.set(place.id, { signature, hasReview });
+      if (!prev || prev.signature !== membershipSig || prev.hasReview !== hasReview) {
+        cache.set(place.id, { signature: membershipSig, hasReview });
         cacheDirty = true;
       }
       if (hasReview) {
@@ -713,7 +788,7 @@ export async function findUserReviewedPlaceIds(
     }
 
     const cached = cache.get(place.id);
-    if (cached && cached.signature === signature) {
+    if (cached && cached.signature === membershipSig) {
       if (cached.hasReview) {
         result.add(place.id);
       }
@@ -723,7 +798,7 @@ export async function findUserReviewedPlaceIds(
         result.add(place.id);
       }
       if (options?.fetchMissing) {
-        targetsToFetch.push({ place, signature });
+        targetsToFetch.push({ place, reviewSig, membershipSig });
       }
     }
   }
@@ -732,11 +807,11 @@ export async function findUserReviewedPlaceIds(
     for (let i = 0; i < targetsToFetch.length; i += 6) {
       const chunk = targetsToFetch.slice(i, i + 6);
       await Promise.all(
-        chunk.map(async ({ place, signature }) => {
+        chunk.map(async ({ place, reviewSig, membershipSig }) => {
           try {
-            const reviews = await fetchPlaceReviewsOnce(place.id, signature);
+            const reviews = await fetchPlaceReviewsOnce(place.id, reviewSig);
             const hasReview = reviews.some((r) => r.ownerId === userId);
-            cache.set(place.id, { signature, hasReview });
+            cache.set(place.id, { signature: membershipSig, hasReview });
             cacheDirty = true;
             if (hasReview) {
               result.add(place.id);
@@ -921,6 +996,9 @@ export async function syncUserWishlistToShared(userId: string, authorName: strin
           avgPriceRating: 0,
           priceRatingCount: 0,
           priceRatingSum: 0,
+          visitorCount: 0,
+          hiddenByCount: 0,
+          hasReceipt: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1003,11 +1081,11 @@ async function fetchPlaceReviewsOnce(
       });
 
       const currentUid = auth.currentUser?.uid;
-      if (currentUid && effectiveSignature) {
+      if (currentUid) {
         updateUserReviewLookupEntry(
           currentUid,
           placeId,
-          effectiveSignature,
+          `rc:${sharedPlace ? sharedPlace.reviewCount : items.length}`,
           items.some((r) => r.ownerId === currentUid)
         );
       }
@@ -1345,7 +1423,7 @@ export async function createPlaceWithInitialReview(
       fetchedAt: now,
       items: [newReview],
     });
-    updateUserReviewLookupEntry(userId, placeId, placeSignature(newPlace), true);
+    updateUserReviewLookupEntry(userId, placeId, reviewMembershipSignature(newPlace), true);
     notifySharedPlaces();
     notifyPlaceReviews(placeId);
 
@@ -1473,19 +1551,25 @@ export async function addExistingPlaceToWishlist(
   }
 }
 
-function patchPlaceInLocalStores(
-  placeId: string,
-  patch: Partial<PlaceItem>,
+function patchPlacesBatchInLocalStores(
+  patches: Array<{ placeId: string; patch: Partial<PlaceItem> }>,
   userId?: string
 ): void {
+  if (patches.length === 0) return;
   const now = Date.now();
+  const patchMap = new Map<string, Partial<PlaceItem>>();
+  for (const entry of patches) {
+    patchMap.set(entry.placeId, { ...(patchMap.get(entry.placeId) || {}), ...entry.patch });
+  }
+
   if (userId) {
     const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
     if (list) {
       let wishChanged = false;
       const next = list
         .map((p) => {
-          if (p.id !== placeId) return p;
+          const patch = patchMap.get(p.id);
+          if (!patch) return p;
           wishChanged = true;
           return { ...p, ...patch, updatedAt: now };
         })
@@ -1502,7 +1586,8 @@ function patchPlaceInLocalStores(
     let changed = false;
     const next = shared
       .map((p) => {
-        if (p.id !== placeId) return p;
+        const patch = patchMap.get(p.id);
+        if (!patch) return p;
         changed = true;
         return { ...p, ...patch, updatedAt: now };
       })
@@ -1514,12 +1599,21 @@ function patchPlaceInLocalStores(
   }
 }
 
+function patchPlaceInLocalStores(
+  placeId: string,
+  patch: Partial<PlaceItem>,
+  userId?: string
+): void {
+  patchPlacesBatchInLocalStores([{ placeId, patch }], userId);
+}
+
 export async function updatePlaceMapsUrl(
   placeId: string,
   mapsUrl: string,
   userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
   const cleanUrl = mapsUrl.trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX);
   const sharedPath = `places/${placeId}`;
   const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
@@ -1570,6 +1664,7 @@ export async function updatePlacePromoUrl(
   userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
   const cleanUrl = promoUrl.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
   const sharedPath = `places/${placeId}`;
   const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
@@ -1629,6 +1724,7 @@ export async function updatePlaceTagsAndLocation(
   userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
   const sharedPath = `places/${placeId}`;
   const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
   let activePath = isWishlist && wishPath ? wishPath : sharedPath;
@@ -1709,6 +1805,7 @@ export async function updatePlaceDetails(
   userId?: string,
   _isWishlist?: boolean
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
   const sharedPath = `places/${placeId}`;
   const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
   let activePath = sharedPath;
@@ -1776,6 +1873,7 @@ export async function addReviewToPlace(
   authorName: string,
   input: AddReviewInput
 ): Promise<void> {
+  assertValidId(input.placeId, 'mekân');
   const reviewId = generateId();
   const placePath = `places/${input.placeId}`;
   const reviewPath = `${placePath}/reviews/${reviewId}`;
@@ -1831,20 +1929,19 @@ export async function addReviewToPlace(
   let activePath = placePath;
 
   try {
-    const knownShared = getKnownSharedPlace(input.placeId);
-    const existingReviews = await fetchPlaceReviewsOnce(
-      input.placeId,
-      knownShared ? placeSignature(knownShared) : undefined
-    ).catch(() => [] as ReviewItem[]);
-
     const placeRef = doc(db, placePath);
     const wishRef = doc(db, wishPath);
 
     activePath = placePath;
-    const placeSnap = await getDoc(placeRef);
-
+    const [placeSnap, wishSnap] = await Promise.all([getDoc(placeRef), getDoc(wishRef)]);
     activePath = wishPath;
-    const wishSnap = await getDoc(wishRef);
+
+    const existingReviews =
+      placeSnap.exists() &&
+      typeof placeSnap.data().reviewCount === 'number' &&
+      placeSnap.data().reviewCount > 0
+        ? await fetchPlaceReviewsOnce(input.placeId, undefined, true).catch(() => [] as ReviewItem[])
+        : ([] as ReviewItem[]);
 
     let promotedFromWishlist = false;
     let reviewsAfter: ReviewItem[] = [];
@@ -2189,7 +2286,12 @@ export async function addReviewToPlace(
       fetchedAt: now,
       items: nextReviews,
     });
-    updateUserReviewLookupEntry(userId, input.placeId, nextSig, true);
+    updateUserReviewLookupEntry(
+      userId,
+      input.placeId,
+      reviewMembershipSignature(updatedPlace),
+      true
+    );
 
     if (promotedFromWishlist) {
       const wishList = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
@@ -2227,6 +2329,8 @@ export interface UpdateReviewInput {
 }
 
 export async function updateReviewInPlace(input: UpdateReviewInput): Promise<void> {
+  assertValidId(input.placeId, 'mekân');
+  assertValidId(input.reviewId, 'yorum');
   const placePath = `places/${input.placeId}`;
   const reviewsPath = `${placePath}/reviews`;
   const reviewPath = `${reviewsPath}/${input.reviewId}`;
@@ -2245,9 +2349,8 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
     .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
 
   try {
-    const sharedPlace = getKnownSharedPlace(input.placeId);
     const [currentReviews, placeSnap, reviewSnap] = await Promise.all([
-      fetchPlaceReviewsOnce(input.placeId, sharedPlace ? placeSignature(sharedPlace) : undefined),
+      fetchPlaceReviewsOnce(input.placeId, undefined, true),
       getDoc(doc(db, placePath)),
       getDoc(doc(db, reviewPath)),
     ]);
@@ -2342,7 +2445,7 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
       updateUserReviewLookupEntry(
         uid,
         input.placeId,
-        nextSig,
+        `rc:${aggs.reviewCount}`,
         allReviews.some((r) => r.ownerId === uid)
       );
     }
@@ -2356,6 +2459,8 @@ export async function deleteReviewFromPlace(
   placeId: string,
   reviewId: string
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
+  assertValidId(reviewId, 'yorum');
   const placePath = `places/${placeId}`;
   const reviewsPath = `${placePath}/reviews`;
   const reviewPath = `${reviewsPath}/${reviewId}`;
@@ -2363,7 +2468,7 @@ export async function deleteReviewFromPlace(
   try {
     const sharedPlace = getKnownSharedPlace(placeId);
     const [currentReviews, placeSnap] = await Promise.all([
-      fetchPlaceReviewsOnce(placeId, sharedPlace ? placeSignature(sharedPlace) : undefined),
+      fetchPlaceReviewsOnce(placeId, undefined, true),
       getDoc(doc(db, placePath)),
     ]);
 
@@ -2427,7 +2532,7 @@ export async function deleteReviewFromPlace(
       updateUserReviewLookupEntry(
         uid,
         placeId,
-        nextSig,
+        `rc:${aggs.reviewCount}`,
         remaining.some((r) => r.ownerId === uid)
       );
     }
@@ -2475,7 +2580,7 @@ export async function markVisitedPlaceAsWishlist(
 
   try {
     const [currentReviews, placeSnap, wishSnap] = await Promise.all([
-      fetchPlaceReviewsOnce(sourcePlace.id, placeSignature(sourcePlace)).catch(() => [] as ReviewItem[]),
+      fetchPlaceReviewsOnce(sourcePlace.id, undefined, true).catch(() => [] as ReviewItem[]),
       getDoc(doc(db, placePath)),
       getDoc(doc(db, wishPath)),
     ]);
@@ -2565,7 +2670,7 @@ export async function markVisitedPlaceAsWishlist(
       fetchedAt: now,
       items: remaining,
     });
-    updateUserReviewLookupEntry(userId, sourcePlace.id, nextSig, false);
+    updateUserReviewLookupEntry(userId, sourcePlace.id, `rc:${aggs.reviewCount}`, false);
 
     if (placeSnap.exists()) {
       patchPlaceInLocalStores(sourcePlace.id, {
@@ -2624,6 +2729,7 @@ export async function removeFromUserWishlist(
   userId: string,
   placeId: string
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
   const now = Date.now();
   const wishPath = `users/${userId}/wishlist/${placeId}`;
   try {
@@ -2652,6 +2758,7 @@ export async function deletePlace(
   placeId: string,
   _isWishlist?: boolean
 ): Promise<void> {
+  assertValidId(placeId, 'mekân');
   const now = Date.now();
   const wishPath = `users/${userId}/wishlist/${placeId}`;
   const placePath = `places/${placeId}`;
@@ -2720,6 +2827,20 @@ export async function deletePlace(
         notifySharedPlaces();
       }
       reviewsCache.delete(placeId);
+      removeUserReviewLookupEntry(userId, placeId);
+    }
+
+    const hiddenIds = hiddenIdsStates.get(userId)?.items || hydrateHiddenIdsFromStorage(userId);
+    if (hiddenIds && hiddenIds.includes(placeId)) {
+      const nextHidden = hiddenIds.filter((id) => id !== placeId);
+      persistHiddenIds(userId, nextHidden, now);
+      notifyHiddenIds(userId);
+      void updateDoc(doc(db, `users/${userId}/preferences/wishlist`), {
+        hiddenPlaceIds: nextHidden,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Best-effort cleanup of stale hidden ID
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, activePath);
@@ -2909,6 +3030,7 @@ export async function migrateLegacyHamburgerCategories(userId: string): Promise<
     }
 
     let updated = 0;
+    const batchedPatches: Array<{ placeId: string; patch: Partial<PlaceItem> }> = [];
     for (let i = 0; i < targets.length; i += 200) {
       const chunk = targets.slice(i, i + 200);
       const batch = writeBatch(db);
@@ -2919,7 +3041,7 @@ export async function migrateLegacyHamburgerCategories(userId: string): Promise<
         };
         applyLegacyPlaceCleanup(sharedCatUpdate, d.data());
         batch.update(d.ref, sharedCatUpdate);
-        patchPlaceInLocalStores(d.id, { category: 'hamburger' }, userId);
+        batchedPatches.push({ placeId: d.id, patch: { category: 'hamburger' } });
         updated += 1;
       }
       await batch.commit();
@@ -2953,9 +3075,13 @@ export async function migrateLegacyHamburgerCategories(userId: string): Promise<
         };
         applyLegacyPlaceCleanup(wishCatUpdate, d.data());
         wBatch.update(d.ref, wishCatUpdate);
-        patchPlaceInLocalStores(d.id, { category: 'hamburger' }, userId);
+        batchedPatches.push({ placeId: d.id, patch: { category: 'hamburger' } });
       }
       await wBatch.commit();
+    }
+
+    if (batchedPatches.length > 0) {
+      patchPlacesBatchInLocalStores(batchedPatches, userId);
     }
 
     writeStorageFlag(flagKey, true);

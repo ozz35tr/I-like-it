@@ -465,7 +465,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                   rel="noopener noreferrer"
                   title="Lokasyonu Haritada Aç"
                   aria-label={`${place.name} - Lokasyonu haritada aç`}
-                  className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-emerald-800 dark:text-emerald-400 hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
+                  className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-emerald-800 dark:text-emerald-400 hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
                 >
                   <MapPin className="w-4 h-4 shrink-0" />
                 </a>
@@ -473,7 +473,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenDetail(place)}
-                  className="h-9 shrink-0 px-2.5 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-white/[0.08] text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-white/[0.15] hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
+                  className="h-10 sm:h-9 shrink-0 px-2.5 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-white/[0.08] text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-white/[0.15] hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
                 >
                   + Harita
                 </button>
@@ -490,7 +490,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                       ? `${place.name} - ${promoPlatform} bağlantısını aç`
                       : `${place.name} - bağlantıyı aç`
                   }
-                  className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
+                  className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
                 >
                   <PromoPlatformIcon url={place.promoUrl} className="w-4 h-4 shrink-0" />
                 </a>
@@ -501,7 +501,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 onClick={() => onShare(place)}
                 title="Paylaş"
                 aria-label={`${place.name} mekânını paylaş`}
-                className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-slate-600 dark:text-zinc-300 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
+                className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-slate-600 dark:text-zinc-300 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
               >
                 <Share2 className="w-4 h-4 shrink-0" />
               </button>
@@ -514,7 +514,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                   onClick={() => onDelete(place.id, isWishlist)}
                   aria-label={`${place.name} kaydını sil`}
                   title="Kaydı Sil"
-                  className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors"
+                  className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors"
                 >
                   <Trash2 className="w-4 h-4 shrink-0" />
                 </button>
@@ -523,7 +523,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenDetail(place)}
-                className="h-9 shrink-0 px-3 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/90 dark:bg-white/[0.1] text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.18] hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
+                className="h-10 sm:h-9 shrink-0 px-3 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/90 dark:bg-white/[0.1] text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.18] hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors whitespace-nowrap"
               >
                 {actor && isWishlist ? 'Detay / Puanla' : 'Detay'}
               </button>
@@ -547,7 +547,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                       ? `${place.name} kaydını Gitmek İstiyorum listemden çıkar`
                       : `${place.name} kaydını Gitmek İstiyorum olarak işaretle`
                   }
-                  className={`flex-1 h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap disabled:opacity-50 ${
+                  className={`flex-1 h-10 sm:h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap disabled:opacity-50 ${
                     isMarkedWishlist
                       ? 'bg-orange-500/15 dark:bg-orange-500/20 text-orange-900 dark:text-orange-200 border-orange-300 dark:border-orange-400/45 hover:bg-orange-500/25 dark:hover:bg-orange-500/30'
                       : 'bg-white/85 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-100 border-slate-900/10 dark:border-white/12 hover:text-orange-800 dark:hover:text-orange-300 hover:bg-white dark:hover:bg-white/[0.15]'
@@ -576,7 +576,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                   aria-label={
                     isHidden ? `${place.name} kaydını göster` : `${place.name} kaydını gizle`
                   }
-                  className={`h-9 shrink-0 inline-flex items-center justify-center gap-1 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                  className={`h-10 sm:h-9 shrink-0 inline-flex items-center justify-center gap-1 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                     isHidden
                       ? 'bg-white/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-400/40 hover:bg-white dark:hover:bg-emerald-500/25'
                       : 'bg-white/85 dark:bg-white/[0.08] text-slate-600 dark:text-zinc-300 border-slate-900/10 dark:border-white/12 hover:bg-white dark:hover:bg-white/[0.15]'

@@ -824,7 +824,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
           {!actor && (
             <div className="rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 dark:text-amber-200">
               <span>
@@ -885,7 +885,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 Restoran / İşletme / Mekan Adı *
               </label>
               <div className="flex gap-2">
-                <div className="relative flex-1">
+                <div className="relative flex-1 min-w-0">
                   <input
                     id="place-name"
                     type="text"
@@ -1192,7 +1192,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             </p>
 
             <div className="flex gap-2">
-              <div className="relative flex-1">
+              <div className="relative flex-1 min-w-0">
                 <Link2 className="w-4 h-4 text-slate-400 dark:text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   ref={mapsInputRef}
@@ -1286,7 +1286,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             </p>
 
             <div className="flex gap-2">
-              <div className="relative flex-1">
+              <div className="relative flex-1 min-w-0">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
                   <PromoPlatformIcon kind={parsedPromo.kind} className="w-4 h-4" />
                 </span>
@@ -1387,7 +1387,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   }
                 }}
                 placeholder="Özel mekân türü ekleyin (ör. Ocakbaşı, Kahvaltıcı)"
-                className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
               <button
                 type="button"
@@ -1523,7 +1523,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   }
                 }}
                 placeholder="Özel ürün ekleyin (ör. Tantuni, Midye)"
-                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
               <button
                 type="button"
