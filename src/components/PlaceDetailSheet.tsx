@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeTurkishLira,
   Bookmark,
@@ -121,6 +121,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [loadingReviews, setLoadingReviews] = useState(true);
   const [showReviewForm, setShowReviewForm] = useState(initialShowReviewForm);
+  const reviewFormContainerRef = useRef<HTMLDivElement | null>(null);
+  const reviewCommentRef = useRef<HTMLTextAreaElement | null>(null);
   const [togglingUserWishlist, setTogglingUserWishlist] = useState(false);
   const [confirmRevertWishlist, setConfirmRevertWishlist] = useState(false);
   const [revertingToWishlist, setRevertingToWishlist] = useState(false);
@@ -248,6 +250,26 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     );
     return () => unsub();
   }, [actor, place.id]);
+
+  const openReviewForm = (focusComment = true) => {
+    setError(null);
+    setShowReviewForm(true);
+    window.setTimeout(() => {
+      reviewFormContainerRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+      if (focusComment) {
+        reviewCommentRef.current?.focus({ preventScroll: true });
+      }
+    }, 60);
+  };
+
+  useEffect(() => {
+    if (initialShowReviewForm) {
+      openReviewForm(true);
+    }
+  }, [initialShowReviewForm]);
 
   const allPhotos = [
     ...(place.coverImage ? [place.coverImage] : []),
@@ -601,6 +623,145 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
+  const renderReviewFormPanel = () => (
+    <div ref={reviewFormContainerRef} id="place-review-form" className="scroll-mt-4">
+      {!canWritePlaceOrReview ? (
+        <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3 text-center">
+          <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
+            Ortak listedeki bu mekana yorum veya puan eklemek için Google hesabınızla giriş yapın.
+          </p>
+          {onRequestSignIn && (
+            <button
+              type="button"
+              onClick={onRequestSignIn}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
+            >
+              <Users className="w-4 h-4" />
+              <span>Google ile Giriş Yap</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => void handleSubmitReview(e)}
+          className="rounded-2xl bg-[var(--app-surface-soft)] border border-emerald-500/40 dark:border-emerald-400/35 p-4 space-y-3.5 shadow-xs"
+        >
+          {isWishlist && (
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--app-border)]">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Gidildi Olarak İşaretle &amp; Puanla</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowReviewForm(false)}
+                className="text-xs font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
+              >
+                Vazgeç
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div
+              role="tablist"
+              aria-label="Yorum puanlama türü"
+              className="grid grid-cols-2 gap-1.5 p-1 bg-[var(--app-surface-subtle)] rounded-xl"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={newReviewRatingTab === 'venue'}
+                onClick={() => setNewReviewRatingTab('venue')}
+                className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  newReviewRatingTab === 'venue'
+                    ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
+                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
+                <span>Lokanta Puanı · {rating}/5</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={newReviewRatingTab === 'price'}
+                onClick={() => setNewReviewRatingTab('price')}
+                className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  newReviewRatingTab === 'price'
+                    ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
+                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span>Fiyat Puanı · {priceRating}/5</span>
+              </button>
+            </div>
+            {newReviewRatingTab === 'venue' ? (
+              <StarRatingInput value={rating} onChange={setRating} />
+            ) : (
+              <PriceRatingInput value={priceRating} onChange={setPriceRating} />
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="new-review-comment"
+              className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1"
+            >
+              Yorumunuz
+            </label>
+            <textarea
+              ref={reviewCommentRef}
+              id="new-review-comment"
+              required
+              rows={3}
+              maxLength={STORAGE_LIMITS.COMMENT_MAX}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Notunuzu yazın..."
+              className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+          </div>
+
+          <PhotoUploader photos={photos} onChange={setPhotos} />
+
+          <ServiceRatingsInput value={serviceRatings} onChange={setServiceRatings} />
+
+          <AmenitiesInput value={reviewAmenities} onChange={setReviewAmenities} />
+
+          <ReceiptUploader
+            receiptImage={receiptImage}
+            receiptNote={receiptNote}
+            onImageChange={setReceiptImage}
+            onNoteChange={setReceiptNote}
+          />
+
+          {error && (
+            <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full min-h-[44px] rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>
+              {submitting
+                ? 'Kaydediliyor...'
+                : isWishlist
+                  ? 'Gidildi Olarak Kaydet & Puanla'
+                  : 'Yorumu Kaydet'}
+            </span>
+          </button>
+        </form>
+      )}
+    </div>
+  );
+
   return (
     <>
       <div
@@ -786,11 +947,25 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setShowReviewForm(true)}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
+                      aria-expanded={showReviewForm}
+                      aria-controls="place-review-form"
+                      onClick={() => {
+                        if (showReviewForm) {
+                          setShowReviewForm(false);
+                        } else {
+                          openReviewForm(true);
+                        }
+                      }}
+                      className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-white text-xs font-semibold transition-colors ${
+                        showReviewForm
+                          ? 'bg-emerald-900 hover:bg-emerald-950 ring-2 ring-emerald-500/40'
+                          : 'bg-emerald-700 hover:bg-emerald-800'
+                      }`}
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Gidildi Olarak İşaretle &amp; Puanla</span>
+                      <span>
+                        {showReviewForm ? 'Formu Gizle' : 'Gidildi Olarak İşaretle & Puanla'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -806,6 +981,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   )}
                 </div>
               )
+            )}
+
+            {isWishlist && showReviewForm && renderReviewFormPanel()}
+
+            {!showReviewForm && error && (
+              <p
+                role="alert"
+                className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-400/40 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-200 font-medium break-words"
+              >
+                {error}
+              </p>
             )}
 
             <div className="space-y-3 pb-4 border-b border-[var(--app-border)]">
@@ -1552,7 +1738,13 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setShowReviewForm((prev) => !prev)}
+                  onClick={() => {
+                    if (showReviewForm) {
+                      setShowReviewForm(false);
+                    } else {
+                      openReviewForm(true);
+                    }
+                  }}
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-emerald-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-emerald-600 transition-colors"
                 >
                   <MessageSquarePlus className="w-4 h-4" />
@@ -1560,122 +1752,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </button>
               </div>
 
-              {showReviewForm && (
-                !canWritePlaceOrReview ? (
-                  <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3 text-center">
-                    <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
-                      Ortak listedeki bu mekana yorum veya puan eklemek için Google hesabınızla giriş yapın.
-                    </p>
-                    {onRequestSignIn && (
-                      <button
-                        type="button"
-                        onClick={onRequestSignIn}
-                        className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
-                      >
-                        <Users className="w-4 h-4" />
-                        <span>Google ile Giriş Yap</span>
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={(e) => void handleSubmitReview(e)}
-                    className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3.5"
-                  >
-                    <div className="space-y-2">
-                      <div
-                        role="tablist"
-                        aria-label="Yorum puanlama türü"
-                        className="grid grid-cols-2 gap-1.5 p-1 bg-[var(--app-surface-subtle)] rounded-xl"
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={newReviewRatingTab === 'venue'}
-                          onClick={() => setNewReviewRatingTab('venue')}
-                          className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                            newReviewRatingTab === 'venue'
-                              ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
-                              : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
-                          }`}
-                        >
-                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
-                          <span>Lokanta Puanı · {rating}/5</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={newReviewRatingTab === 'price'}
-                          onClick={() => setNewReviewRatingTab('price')}
-                          className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                            newReviewRatingTab === 'price'
-                              ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
-                              : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
-                          }`}
-                        >
-                          <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                          <span>Fiyat Puanı · {priceRating}/5</span>
-                        </button>
-                      </div>
-                      {newReviewRatingTab === 'venue' ? (
-                        <StarRatingInput value={rating} onChange={setRating} />
-                      ) : (
-                        <PriceRatingInput value={priceRating} onChange={setPriceRating} />
-                      )}
-                    </div>
-
-                    <div>
-                      <label htmlFor="new-review-comment" className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1">
-                        Yorumunuz
-                      </label>
-                      <textarea
-                        id="new-review-comment"
-                        required
-                        rows={3}
-                        maxLength={STORAGE_LIMITS.COMMENT_MAX}
-                        value={comment}
-                        onChange={(e) => setComment(e.target.value)}
-                        placeholder="Notunuzu yazın..."
-                        className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                      />
-                    </div>
-
-                    <PhotoUploader photos={photos} onChange={setPhotos} />
-
-                    <ServiceRatingsInput value={serviceRatings} onChange={setServiceRatings} />
-
-                    <AmenitiesInput value={reviewAmenities} onChange={setReviewAmenities} />
-
-                    <ReceiptUploader
-                      receiptImage={receiptImage}
-                      receiptNote={receiptNote}
-                      onImageChange={setReceiptImage}
-                      onNoteChange={setReceiptNote}
-                    />
-
-                    {error && (
-                      <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
-                        {error}
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="w-full min-h-[44px] rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 flex items-center justify-center gap-2 disabled:opacity-50"
-                    >
-                      {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                      <span>{submitting ? 'Kaydediliyor...' : 'Yorumu Kaydet'}</span>
-                    </button>
-                  </form>
-                )
-              )}
-
-              {!showReviewForm && error && (
-                <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
-                  {error}
-                </p>
-              )}
+              {!isWishlist && showReviewForm && renderReviewFormPanel()}
 
               {loadingReviews ? (
                 <div className="py-6 flex justify-center text-slate-400 dark:text-zinc-400">

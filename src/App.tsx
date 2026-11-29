@@ -2136,7 +2136,10 @@ export default function App() {
                     isMarkedWishlist={isMarkedWishlist}
                     isHidden={isHidden}
                     isTogglingWishlist={togglingWishlistId === place.id}
-                    onOpenDetail={(targetPlace) => setDetailPlace(targetPlace)}
+                    onOpenDetail={(targetPlace, options) => {
+                      setDetailDraftOptions(options?.openReviewForm ? { openReviewForm: true } : null);
+                      setDetailPlace(targetPlace);
+                    }}
                     onToggleWishlist={(targetPlace) => void handleTogglePlaceWishlist(targetPlace)}
                     onToggleHidden={(placeId, hide) => void handleToggleHiddenWishlist(placeId, hide)}
                     onShare={(targetPlace) => void handleSharePlace(targetPlace)}

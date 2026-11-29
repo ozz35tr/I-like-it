@@ -2038,7 +2038,10 @@ export async function addReviewToPlace(
         typeof wishData.name === 'string' && wishData.name.trim().length >= STORAGE_LIMITS.NAME_MIN
           ? wishData.name.trim().slice(0, STORAGE_LIMITS.NAME_MAX)
           : 'Mekan';
-      const existingCover = typeof wishData.coverImage === 'string' ? wishData.coverImage : '';
+      const existingCover =
+        typeof wishData.coverImage === 'string' && wishData.coverImage.length <= 160000
+          ? wishData.coverImage
+          : '';
       const nextCover = existingCover || cleanPhotos[0] || '';
       const placeAuthor = resolveSafeAuthorName(
         typeof wishData.authorName === 'string' ? wishData.authorName : cleanAuthor
@@ -2363,6 +2366,8 @@ export async function deleteReviewFromPlace(
 
     const aggs = computeReviewAggregates(remaining, sharedPlace?.amenities);
 
+    const nextVisitStatus: VisitStatus = remaining.length > 0 ? 'visited' : 'wishlist';
+
     const batch = writeBatch(db);
     batch.delete(doc(db, reviewPath));
     batch.update(doc(db, placePath), {
@@ -2380,6 +2385,7 @@ export async function deleteReviewFromPlace(
       serviceRatingsSums: aggs.serviceRatingsSums,
       latestComment: aggs.latestComment,
       coverImage: aggs.coverImage || sharedPlace?.coverImage || '',
+      visitStatus: nextVisitStatus,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
@@ -2406,6 +2412,7 @@ export async function deleteReviewFromPlace(
       serviceRatingsSums: aggs.serviceRatingsSums,
       latestComment: aggs.latestComment,
       coverImage: aggs.coverImage || sharedPlace?.coverImage || '',
+      visitStatus: nextVisitStatus,
     });
     const uid = auth.currentUser?.uid;
     if (uid) {

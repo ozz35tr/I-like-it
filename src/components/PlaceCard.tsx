@@ -37,7 +37,7 @@ export interface PlaceCardProps {
   isMarkedWishlist: boolean;
   isHidden: boolean;
   isTogglingWishlist: boolean;
-  onOpenDetail: (place: PlaceItem) => void;
+  onOpenDetail: (place: PlaceItem, options?: { openReviewForm?: boolean }) => void;
   onToggleWishlist: (place: PlaceItem) => void;
   onToggleHidden: (placeId: string, hide: boolean) => void;
   onShare: (place: PlaceItem) => void;
@@ -340,7 +340,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             actor ? (
               <button
                 type="button"
-                onClick={() => onOpenDetail(place)}
+                onClick={() => onOpenDetail(place, { openReviewForm: true })}
                 className={`text-xs font-medium hover:underline text-left ${
                   visualTone === 'wishlist'
                     ? 'text-orange-800 dark:text-orange-300'
