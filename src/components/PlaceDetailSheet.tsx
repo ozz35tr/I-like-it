@@ -21,7 +21,6 @@ import {
   Receipt,
   RotateCcw,
   Share2,
-  Sparkles,
   Star,
   Trash2,
   Users,
@@ -54,26 +53,17 @@ import {
 import {
   BUILT_IN_CATEGORY_KEYS,
   PRODUCT_TYPE_PRESETS,
-  SERVICE_RATING_CRITERIA,
   STORAGE_LIMITS,
   getCategoryLabel,
-  type PlaceAmenities,
   type PlaceCategory,
   type PlaceItem,
   type ReviewItem,
-  type ServiceRatings,
 } from '../types/place';
 import { LinkifiedText } from './LinkifiedText';
 import { PhotoUploader } from './PhotoUploader';
 import { PRICE_RATING_LABELS, PriceRatingDisplay, PriceRatingInput } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
 import { ReceiptUploader } from './ReceiptUploader';
-import {
-  AmenitiesDisplay,
-  AmenitiesInput,
-  ServiceRatingsDisplay,
-  ServiceRatingsInput,
-} from './ServiceRatings';
 import { StarRatingDisplay, StarRatingInput } from './StarRating';
 
 interface PlaceDetailSheetProps {
@@ -134,8 +124,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [photos, setPhotos] = useState<string[]>([]);
   const [receiptImage, setReceiptImage] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
-  const [reviewAmenities, setReviewAmenities] = useState<PlaceAmenities>({});
-  const [serviceRatings, setServiceRatings] = useState<ServiceRatings>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -152,8 +140,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [editReviewPhotos, setEditReviewPhotos] = useState<string[]>([]);
   const [editReviewReceiptImage, setEditReviewReceiptImage] = useState('');
   const [editReviewReceiptNote, setEditReviewReceiptNote] = useState('');
-  const [editReviewAmenities, setEditReviewAmenities] = useState<PlaceAmenities>({});
-  const [editReviewServiceRatings, setEditReviewServiceRatings] = useState<ServiceRatings>({});
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
 
   const [editingLink, setEditingLink] = useState(false);
@@ -170,11 +156,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [editingExtraInfo, setEditingExtraInfo] = useState(false);
   const [extraInfoDraft, setExtraInfoDraft] = useState(place.extraInfo || '');
   const [savingExtraInfo, setSavingExtraInfo] = useState(false);
-
-  // Mekân Detayları (WC / Personel) editing
-  const [editingAmenities, setEditingAmenities] = useState(false);
-  const [amenitiesDraft, setAmenitiesDraft] = useState<PlaceAmenities>(place.amenities || {});
-  const [savingAmenities, setSavingAmenities] = useState(false);
 
   // Multi-product, location & category metadata editing
   const [editingMeta, setEditingMeta] = useState(false);
@@ -203,14 +184,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const hasAnyReceipt = Boolean(
     place.hasReceipt || reviews.some((r) => Boolean(r.receiptImage || r.receiptNote))
   );
-  const hasServiceRatings = Boolean(
-    place.serviceRatingsAvg &&
-      SERVICE_RATING_CRITERIA.some(
-        ({ key }) =>
-          typeof place.serviceRatingsAvg?.[key] === 'number' &&
-          (place.serviceRatingsAvg[key] || 0) >= 1
-      )
-  );
 
   useEffect(() => {
     setLinkDraft(place.mapsUrl || '');
@@ -223,10 +196,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   useEffect(() => {
     setExtraInfoDraft(place.extraInfo || '');
   }, [place.extraInfo]);
-
-  useEffect(() => {
-    setAmenitiesDraft(place.amenities || {});
-  }, [place.amenities]);
 
   useEffect(() => {
     setSelectedCuisines(place.cuisineTypes || []);
@@ -294,15 +263,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         photos,
         receiptImage,
         receiptNote: receiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX),
-        amenities: reviewAmenities,
-        serviceRatings,
       });
       setComment('');
       setPhotos([]);
       setReceiptImage('');
       setReceiptNote('');
-      setReviewAmenities({});
-      setServiceRatings({});
       setRating(5);
       setPriceRating(3);
       setNewReviewRatingTab('venue');
@@ -324,8 +289,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setEditReviewPhotos(rev.photos || []);
     setEditReviewReceiptImage(rev.receiptImage || '');
     setEditReviewReceiptNote(rev.receiptNote || '');
-    setEditReviewAmenities(rev.amenities || {});
-    setEditReviewServiceRatings(rev.serviceRatings || {});
   };
 
   const handleSaveReviewEdit = async (e: React.FormEvent, rev: ReviewItem) => {
@@ -351,8 +314,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         photos: editReviewPhotos,
         receiptImage: editReviewReceiptImage,
         receiptNote: editReviewReceiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX),
-        amenities: editReviewAmenities,
-        serviceRatings: editReviewServiceRatings,
       });
       setEditingReviewId(null);
     } catch (err) {
@@ -496,19 +457,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       setError(formatFriendlyFirestoreError(err, 'Ek bilgiler kaydedilemedi.'));
     } finally {
       setSavingExtraInfo(false);
-    }
-  };
-
-  const handleSaveAmenities = async () => {
-    setSavingAmenities(true);
-    setError(null);
-    try {
-      await updatePlaceDetails(actor, place.id, { amenities: amenitiesDraft }, isWishlist);
-      setEditingAmenities(false);
-    } catch (err) {
-      setError(formatFriendlyFirestoreError(err, 'Mekân detayları kaydedilemedi.'));
-    } finally {
-      setSavingAmenities(false);
     }
   };
 
@@ -725,10 +673,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           </div>
 
           <PhotoUploader photos={photos} onChange={setPhotos} />
-
-          <ServiceRatingsInput value={serviceRatings} onChange={setServiceRatings} />
-
-          <AmenitiesInput value={reviewAmenities} onChange={setReviewAmenities} />
 
           <ReceiptUploader
             receiptImage={receiptImage}
@@ -1648,87 +1592,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   </div>
                 </div>
               )}
-
-              {/* Mekân Detayları (WC & Personel) */}
-              {editingAmenities && canWritePlaceOrReview ? (
-                <div className="space-y-2">
-                  <AmenitiesInput value={amenitiesDraft} onChange={setAmenitiesDraft} />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingAmenities(false);
-                        setAmenitiesDraft(place.amenities || {});
-                      }}
-                      className="min-h-[36px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
-                    >
-                      İptal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingAmenities}
-                      onClick={() => void handleSaveAmenities()}
-                      className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
-                    >
-                      {savingAmenities && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Kaydet</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200">
-                      <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                      <span>Mekân Detayları</span>
-                    </span>
-                    {canWritePlaceOrReview ? (
-                      <button
-                        type="button"
-                        onClick={() => setEditingAmenities(true)}
-                        className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
-                      >
-                        {place.amenities &&
-                        Object.values(place.amenities).some((v) => typeof v === 'boolean')
-                          ? 'Güncelle'
-                          : 'Ekle'}
-                      </button>
-                    ) : (
-                      onRequestSignIn && (
-                        <button
-                          type="button"
-                          onClick={onRequestSignIn}
-                          className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
-                        >
-                          Düzenlemek için giriş yap
-                        </button>
-                      )
-                    )}
-                  </div>
-                  {place.amenities &&
-                  Object.values(place.amenities).some((v) => typeof v === 'boolean') ? (
-                    <AmenitiesDisplay amenities={place.amenities} />
-                  ) : (
-                    <p className="text-xs text-slate-500 dark:text-zinc-400">
-                      WC ve personel bilgileri henüz eklenmemiş
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Hizmet Değerlendirme Özeti (Renk Geçişli Çubuk) */}
-              {hasServiceRatings && (
-                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-2.5">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    <span>Hizmet Değerlendirme Ortalaması</span>
-                  </span>
-                  <ServiceRatingsDisplay
-                    ratings={place.serviceRatingsAvg}
-                    counts={place.serviceRatingsCounts}
-                  />
-                </div>
-              )}
             </div>
 
             <div className="space-y-4">
@@ -1843,14 +1706,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                               className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <PhotoUploader photos={editReviewPhotos} onChange={setEditReviewPhotos} />
-                            <ServiceRatingsInput
-                              value={editReviewServiceRatings}
-                              onChange={setEditReviewServiceRatings}
-                            />
-                            <AmenitiesInput
-                              value={editReviewAmenities}
-                              onChange={setEditReviewAmenities}
-                            />
                             <ReceiptUploader
                               receiptImage={editReviewReceiptImage}
                               receiptNote={editReviewReceiptNote}
@@ -1933,18 +1788,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <p className="text-sm text-slate-700 dark:text-zinc-200 leading-relaxed whitespace-pre-line">
                           {rev.comment}
                         </p>
-
-                        {rev.serviceRatings &&
-                          Object.keys(rev.serviceRatings).length > 0 && (
-                            <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5">
-                              <ServiceRatingsDisplay ratings={rev.serviceRatings} compact />
-                            </div>
-                          )}
-
-                        {rev.amenities &&
-                          Object.values(rev.amenities).some((v) => typeof v === 'boolean') && (
-                            <AmenitiesDisplay amenities={rev.amenities} />
-                          )}
 
                         {(rev.receiptImage || rev.receiptNote) && (
                           <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5 flex items-center gap-3">

@@ -26,22 +26,6 @@ export type SortField =
   | 'date';
 export type SortDirection = 'asc' | 'desc';
 
-export type ServiceRatingKey =
-  | 'serviceQuality'
-  | 'productQuality'
-  | 'pricePerformance'
-  | 'cleanliness'
-  | 'atmosphere';
-
-export type ServiceRatings = Partial<Record<ServiceRatingKey, number>>;
-
-export interface PlaceAmenities {
-  hasWc?: boolean | null;
-  wcClean?: boolean | null;
-  staffFriendly?: boolean | null;
-  staffAttentive?: boolean | null;
-}
-
 export interface PlaceItem {
   id: string;
   ownerId: string;
@@ -68,10 +52,6 @@ export interface PlaceItem {
   visitorCount?: number;
   hiddenByCount?: number;
   hasReceipt?: boolean;
-  amenities?: PlaceAmenities;
-  serviceRatingsAvg?: ServiceRatings;
-  serviceRatingsCounts?: ServiceRatings;
-  serviceRatingsSums?: ServiceRatings;
   createdAt: number;
   updatedAt: number;
 }
@@ -87,8 +67,6 @@ export interface ReviewItem {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
-  amenities?: PlaceAmenities;
-  serviceRatings?: ServiceRatings;
   createdAt: number;
   updatedAt: number;
 }
@@ -130,72 +108,6 @@ export function getCategoryLabel(category: string | null | undefined): string {
   }
   return clean;
 }
-
-export const SERVICE_RATING_CRITERIA: ReadonlyArray<{
-  key: ServiceRatingKey;
-  label: string;
-}> = [
-  { key: 'serviceQuality', label: 'Hizmet Kalitesi' },
-  { key: 'productQuality', label: 'Ürün Kalitesi' },
-  { key: 'pricePerformance', label: 'Fiyat / Performans' },
-  { key: 'cleanliness', label: 'Temizlik' },
-  { key: 'atmosphere', label: 'Atmosfer' },
-];
-
-export const SERVICE_RATING_LEVELS: ReadonlyArray<{
-  score: 1 | 2 | 3 | 4 | 5;
-  label: string;
-  colorName: string;
-  hex: string;
-  badgeClass: string;
-  dotClass: string;
-}> = [
-  {
-    score: 5,
-    label: 'Mükemmel',
-    colorName: 'Mavi',
-    hex: '#2563eb',
-    badgeClass:
-      'bg-blue-500/15 text-blue-800 border-blue-400/60 dark:bg-blue-500/20 dark:text-blue-200 dark:border-blue-400/50',
-    dotClass: 'bg-blue-600 ring-blue-300 dark:ring-blue-400',
-  },
-  {
-    score: 4,
-    label: 'İyi',
-    colorName: 'Yeşil',
-    hex: '#16a34a',
-    badgeClass:
-      'bg-emerald-500/15 text-emerald-800 border-emerald-400/60 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/50',
-    dotClass: 'bg-emerald-600 ring-emerald-300 dark:ring-emerald-400',
-  },
-  {
-    score: 3,
-    label: 'Orta',
-    colorName: 'Sarı',
-    hex: '#eab308',
-    badgeClass:
-      'bg-yellow-400/20 text-amber-900 border-yellow-500/60 dark:bg-yellow-400/20 dark:text-yellow-200 dark:border-yellow-400/50',
-    dotClass: 'bg-yellow-400 ring-yellow-200 dark:ring-yellow-300',
-  },
-  {
-    score: 2,
-    label: 'Zayıf',
-    colorName: 'Turuncu',
-    hex: '#f97316',
-    badgeClass:
-      'bg-orange-500/15 text-orange-800 border-orange-400/60 dark:bg-orange-500/20 dark:text-orange-200 dark:border-orange-400/50',
-    dotClass: 'bg-orange-500 ring-orange-300 dark:ring-orange-400',
-  },
-  {
-    score: 1,
-    label: 'Çok Kötü',
-    colorName: 'Siyah',
-    hex: '#09090b',
-    badgeClass:
-      'bg-zinc-900 text-white border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:border-zinc-500',
-    dotClass: 'bg-zinc-950 ring-zinc-400 dark:ring-zinc-300',
-  },
-];
 
 export const PRODUCT_TYPE_PRESETS: readonly string[] = [
   'Kebap',

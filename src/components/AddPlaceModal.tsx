@@ -36,17 +36,14 @@ import {
   PRODUCT_TYPE_PRESETS,
   STORAGE_LIMITS,
   getCategoryLabel,
-  type PlaceAmenities,
   type PlaceCategory,
   type PlaceItem,
-  type ServiceRatings,
   type VisitStatus,
 } from '../types/place';
 import { PhotoUploader } from './PhotoUploader';
 import { PriceRatingInput } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
 import { ReceiptUploader } from './ReceiptUploader';
-import { AmenitiesInput, ServiceRatingsInput } from './ServiceRatings';
 import { StarRatingInput } from './StarRating';
 
 export interface SelectExistingPlaceOptions {
@@ -141,8 +138,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [photos, setPhotos] = useState<string[]>([]);
   const [receiptImage, setReceiptImage] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
-  const [amenities, setAmenities] = useState<PlaceAmenities>({});
-  const [serviceRatings, setServiceRatings] = useState<ServiceRatings>({});
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [addedCustomCategories, setAddedCustomCategories] = useState<string[]>([]);
 
@@ -790,8 +785,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         photos,
         receiptImage: effectiveVisitStatus === 'visited' ? receiptImage : undefined,
         receiptNote: effectiveVisitStatus === 'visited' ? receiptNote : undefined,
-        amenities: effectiveVisitStatus === 'visited' ? amenities : undefined,
-        serviceRatings: effectiveVisitStatus === 'visited' ? serviceRatings : undefined,
       });
       onCreated(
         placeId,
@@ -1676,16 +1669,12 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           />
 
           {effectiveVisitStatus === 'visited' && (
-            <>
-              <ServiceRatingsInput value={serviceRatings} onChange={setServiceRatings} />
-              <AmenitiesInput value={amenities} onChange={setAmenities} />
-              <ReceiptUploader
-                receiptImage={receiptImage}
-                receiptNote={receiptNote}
-                onImageChange={setReceiptImage}
-                onNoteChange={setReceiptNote}
-              />
-            </>
+            <ReceiptUploader
+              receiptImage={receiptImage}
+              receiptNote={receiptNote}
+              onImageChange={setReceiptImage}
+              onNoteChange={setReceiptNote}
+            />
           )}
 
           {hasStrongOrExactMatch && (
