@@ -1465,7 +1465,7 @@ export default function App() {
                       : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-white/60 dark:hover:bg-white/5'
                   }`}
                 >
-                  <span className="truncate sm:hidden">Gidecekler</span>
+                  <span className="truncate sm:hidden">Gidilecek</span>
                   <span className="hidden sm:inline">Gitmek İstiyorum</span>
                   <span
                     className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums shrink-0 ${
@@ -2261,7 +2261,7 @@ export default function App() {
               }`}
             >
               <Bookmark className="w-4 h-4 shrink-0" />
-              <span>Gidecekler</span>
+              <span>Gidilecek</span>
             </button>
 
             <button
