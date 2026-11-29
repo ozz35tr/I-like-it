@@ -89,6 +89,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
   const [mapsInput, setMapsInput] = useState('');
   const [cleanMapsUrl, setCleanMapsUrl] = useState('');
+  const [resolvedMapsUrl, setResolvedMapsUrl] = useState('');
   const [resolvingLink, setResolvingLink] = useState(false);
   const [linkStatus, setLinkStatus] = useState<'idle' | 'valid' | 'invalid'>('idle');
   const [pasteHint, setPasteHint] = useState<string | null>(null);
@@ -187,6 +188,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [addingWishlistPlaceId, setAddingWishlistPlaceId] = useState<string | null>(null);
+  const [overrideStrongDuplicate, setOverrideStrongDuplicate] = useState(false);
   const duplicateAlertRef = useRef<HTMLDivElement | null>(null);
 
   const trimmedPromoInput = promoInput.trim();
@@ -205,16 +207,31 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         name,
         locationArea,
         mapsUrl: cleanMapsUrl,
+        resolvedMapsUrl,
         promoUrl: parsedPromo.url || '',
         lat: coords.lat,
         lng: coords.lng,
       }),
-    [existingPlaces, name, locationArea, cleanMapsUrl, parsedPromo.url, coords.lat, coords.lng]
+    [
+      existingPlaces,
+      name,
+      locationArea,
+      cleanMapsUrl,
+      resolvedMapsUrl,
+      parsedPromo.url,
+      coords.lat,
+      coords.lng,
+    ]
   );
 
-  const hasStrongOrExactMatch = duplicateCandidates.some(
-    (c) => c.strength === 'exact' || c.strength === 'strong'
-  );
+  const hasExactMatch = duplicateCandidates.some((c) => c.strength === 'exact');
+  const hasStrongMatch = duplicateCandidates.some((c) => c.strength === 'strong');
+  const hasStrongOrExactMatch = hasExactMatch || hasStrongMatch;
+  const isDuplicateBlocked = hasExactMatch || (hasStrongMatch && !overrideStrongDuplicate);
+
+  useEffect(() => {
+    setOverrideStrongDuplicate(false);
+  }, [name, locationArea, cleanMapsUrl, resolvedMapsUrl, parsedPromo.url]);
 
   const latestFormRef = useRef({
     name,
@@ -435,6 +452,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     const trimmed = mapsInput.trim();
     if (!trimmed) {
       setCleanMapsUrl('');
+      setResolvedMapsUrl('');
       setLinkStatus('idle');
       setResolvingLink(false);
       setCoords({ lat: null, lng: null });
@@ -444,12 +462,16 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     const { url, sharedLabel } = extractSharedMapsInput(trimmed);
     if (!url) {
       setCleanMapsUrl('');
+      setResolvedMapsUrl('');
       setLinkStatus('invalid');
       setResolvingLink(false);
+      setCoords({ lat: null, lng: null });
       return;
     }
 
     setCleanMapsUrl(url);
+    setResolvedMapsUrl('');
+    setCoords({ lat: null, lng: null });
     setLinkStatus('valid');
     setPasteHint(null);
 
@@ -465,6 +487,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       try {
         const resolved = await resolveGoogleMapsLink(trimmed, controller.signal);
         if (controller.signal.aborted) return;
+
+        if (resolved?.resolvedUrl) {
+          setResolvedMapsUrl(resolved.resolvedUrl);
+        }
 
         const resolvedName = (resolved?.name || sharedLabel || '').trim();
         const resolvedArea = (resolved?.locationArea || '').trim();
@@ -751,9 +777,11 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       setError('Lütfen mekan hakkında kısa bir yorum yazın.');
       return;
     }
-    if (hasStrongOrExactMatch) {
+    if (isDuplicateBlocked) {
       setError(
-        'Bu mekân daha önce eklenmiş. Aşağıdaki veya yukarıdaki mevcut kayda puan/yorum ekleyebilir ya da Gitmek İstiyorum listenize alabilirsiniz.'
+        hasExactMatch
+          ? 'Bu mekân daha önce eklenmiş. Mevcut kayda puan/yorum ekleyebilir veya Gitmek İstiyorum listenize alabilirsiniz.'
+          : 'Benzer isimli bir kayıt bulundu. Farklı bir işletmeyse aşağıdaki onay kutusunu işaretleyebilir veya mevcut kayda devam edebilirsiniz.'
       );
       duplicateAlertRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
@@ -990,7 +1018,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 role="region"
                 aria-label="Benzer mekan uyarısı"
                 className={`rounded-2xl border p-3.5 space-y-2.5 ${
-                  hasStrongOrExactMatch
+                  hasExactMatch
                     ? 'bg-rose-500/10 dark:bg-rose-500/15 border-rose-300/80 dark:border-rose-400/40'
                     : 'bg-amber-50/75 dark:bg-amber-500/12 border-amber-200/80 dark:border-amber-400/35'
                 }`}
@@ -998,7 +1026,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 <div className="flex items-start gap-2">
                   <AlertTriangle
                     className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      hasStrongOrExactMatch
+                      hasExactMatch
                         ? 'text-rose-600 dark:text-rose-400'
                         : 'text-amber-500 dark:text-amber-400'
                     }`}
@@ -1006,25 +1034,29 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   <div className="min-w-0">
                     <p
                       className={`text-xs font-semibold ${
-                        hasStrongOrExactMatch
+                        hasExactMatch
                           ? 'text-rose-950 dark:text-rose-200'
                           : 'text-amber-950 dark:text-amber-200'
                       }`}
                     >
-                      {hasStrongOrExactMatch
+                      {hasExactMatch
                         ? 'Bu mekân daha önce eklenmiş!'
-                        : 'Benzer isimde mevcut kayıt(lar) bulundu'}
+                        : hasStrongMatch
+                          ? 'Benzer isimli bir mekân bulundu'
+                          : 'Benzer isimde veya farklı konumda mevcut kayıt(lar) bulundu'}
                     </p>
                     <p
                       className={`text-[11px] leading-relaxed mt-0.5 ${
-                        hasStrongOrExactMatch
+                        hasExactMatch
                           ? 'text-rose-900/90 dark:text-rose-200/85'
                           : 'text-amber-900/90 dark:text-amber-200/85'
                       }`}
                     >
-                      {hasStrongOrExactMatch
+                      {hasExactMatch
                         ? 'Aynı mekânın tekrar eklenmesini önlemek için yeni kayıt engellendi. Mevcut kayda puan/yorum ekleyebilir veya listenize alabilirsiniz.'
-                        : 'Farklı bir şubeyse yeni kayıt olarak ekleyebilir ya da mevcut kayda puan/yorum bırakabilirsiniz.'}
+                        : hasStrongMatch
+                          ? 'Mevcut kayda puan/yorum ekleyebilirsiniz. Eğer tamamen farklı bir işletme veya şubeyse aşağıdan onaylayıp yeni kayıt olarak ekleyebilirsiniz.'
+                          : 'Farklı bir şube veya işletmeyse yeni kayıt olarak ekleyebilir ya da mevcut kayda puan/yorum bırakabilirsiniz.'}
                     </p>
                   </div>
                 </div>
@@ -1677,19 +1709,59 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             />
           )}
 
-          {hasStrongOrExactMatch && (
+          {!hasExactMatch && hasStrongMatch && (
+            <label className="flex items-start gap-2.5 rounded-xl border border-amber-200/90 dark:border-amber-400/35 bg-amber-50/80 dark:bg-amber-500/12 px-3.5 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={overrideStrongDuplicate}
+                onChange={(e) => setOverrideStrongDuplicate(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-amber-400 text-emerald-700 focus:ring-emerald-600 shrink-0"
+              />
+              <span className="text-xs font-medium text-amber-950 dark:text-amber-100 leading-snug">
+                Yukarıdaki kayıttan farklı bir işletme / şube olduğunu onaylıyorum, yeni kayıt olarak ekle
+              </span>
+            </label>
+          )}
+
+          {isDuplicateBlocked && (
             <div
               role="status"
-              className="rounded-xl bg-rose-500/10 dark:bg-rose-500/15 border border-rose-300/80 dark:border-rose-400/40 p-3.5 space-y-2"
+              className={`rounded-xl border p-3.5 space-y-2 ${
+                hasExactMatch
+                  ? 'bg-rose-500/10 dark:bg-rose-500/15 border-rose-300/80 dark:border-rose-400/40'
+                  : 'bg-amber-50/80 dark:bg-amber-500/12 border-amber-200/80 dark:border-amber-400/35'
+              }`}
             >
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    hasExactMatch
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                />
                 <div className="space-y-1">
-                  <p className="text-xs font-semibold text-rose-950 dark:text-rose-200">
-                    Bu mekân daha önce eklenmiş.
+                  <p
+                    className={`text-xs font-semibold ${
+                      hasExactMatch
+                        ? 'text-rose-950 dark:text-rose-200'
+                        : 'text-amber-950 dark:text-amber-200'
+                    }`}
+                  >
+                    {hasExactMatch
+                      ? 'Bu mekân daha önce eklenmiş.'
+                      : 'Benzer isimli mevcut bir kayıt tespit edildi.'}
                   </p>
-                  <p className="text-[11px] text-rose-900/90 dark:text-rose-200/85 leading-relaxed">
-                    Aynı mekânın tekrar kaydedilmemesi için ekleme işlemi kapatıldı. Mevcut kayda puan/yorum ekleyebilir veya Gitmek İstiyorum listenize alabilirsiniz.
+                  <p
+                    className={`text-[11px] leading-relaxed ${
+                      hasExactMatch
+                        ? 'text-rose-900/90 dark:text-rose-200/85'
+                        : 'text-amber-900/90 dark:text-amber-200/85'
+                    }`}
+                  >
+                    {hasExactMatch
+                      ? 'Aynı mekânın tekrar kaydedilmemesi için ekleme işlemi kapatıldı. Mevcut kayda puan/yorum ekleyebilir veya Gitmek İstiyorum listenize alabilirsiniz.'
+                      : 'Farklı bir işletmeyse yukarıdaki onay kutusunu işaretleyerek kaydedebilir veya mevcut kayda puan/yorum ekleyebilirsiniz.'}
                   </p>
                 </div>
               </div>
@@ -1698,7 +1770,11 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 onClick={() =>
                   duplicateAlertRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
                 }
-                className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:underline"
+                className={`text-[11px] font-semibold hover:underline ${
+                  hasExactMatch
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : 'text-amber-800 dark:text-amber-300'
+                }`}
               >
                 Eşleşen mevcut kaydı incele ↑
               </button>
@@ -1724,18 +1800,20 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting || hasStrongOrExactMatch}
+              disabled={submitting || isDuplicateBlocked}
               className="flex-1 min-h-[46px] rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-emerald-700"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>
                 {submitting
                   ? 'Kaydediliyor...'
-                  : hasStrongOrExactMatch
+                  : hasExactMatch
                     ? 'Bu Mekân Zaten Kayıtlı'
-                    : effectiveVisitStatus === 'wishlist'
-                      ? 'Gitmek İstiyorum Listesine Ekle'
-                      : 'Listeye Ekle'}
+                    : isDuplicateBlocked
+                      ? 'Önce Benzer Kaydı Onaylayın'
+                      : effectiveVisitStatus === 'wishlist'
+                        ? 'Gitmek İstiyorum Listesine Ekle'
+                        : 'Listeye Ekle'}
               </span>
             </button>
           </div>

@@ -1593,27 +1593,33 @@ export default function App() {
 
           {/* Çoklu Kelime Akıllı Arama + Ürün & Bölge Seçimi + Konumum & Bölgenin En İyileri */}
           <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5">
-            <div className="relative col-span-2 lg:col-span-12">
-              <Search className="w-5 h-5 text-orange-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                enterKeyHint="search"
-                aria-label="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
-                className="w-full min-h-[50px] sm:min-h-[54px] pl-11 pr-11 py-2.5 rounded-2xl border-2 border-orange-500 dark:border-orange-500 theme-gray:border-orange-500 bg-[var(--app-surface)] text-base font-medium text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 shadow-[0_0_0_3px_rgba(249,115,22,0.18)] focus:outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-500/25 transition-shadow"
+            <div className="relative group col-span-2 lg:col-span-12">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1.5 rounded-[22px] bg-gradient-to-r from-orange-200/70 via-amber-100/65 to-emerald-200/65 dark:from-orange-400/20 dark:via-amber-300/14 dark:to-emerald-400/18 theme-gray:from-orange-400/22 theme-gray:via-amber-300/16 theme-gray:to-emerald-400/20 blur-md opacity-85 group-focus-within:opacity-100 transition-opacity duration-200"
               />
-              {searchText && (
-                <button
-                  type="button"
-                  onClick={() => setSearchText('')}
-                  aria-label="Aramayı temizle"
-                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-orange-500 hover:bg-orange-500/10 absolute right-2 top-1/2 -translate-y-1/2 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
+              <div className="relative z-10">
+                <Search className="w-5 h-5 text-orange-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  enterKeyHint="search"
+                  aria-label="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder="Canın ne çekiyor?, Nerdesin?, Hangi Mekan?"
+                  className="w-full min-h-[50px] sm:min-h-[54px] pl-11 pr-11 py-2.5 rounded-2xl border-2 border-orange-500 dark:border-orange-500 theme-gray:border-orange-500 bg-[var(--app-surface)] text-base font-medium text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 shadow-[0_6px_22px_-6px_rgba(249,115,22,0.34),0_4px_14px_-6px_rgba(16,185,129,0.22)] focus:outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-500/20 transition-shadow"
+                />
+                {searchText && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchText('')}
+                    aria-label="Aramayı temizle"
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-orange-500 hover:bg-orange-500/10 absolute right-2 top-1/2 -translate-y-1/2 transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="col-span-1 lg:col-span-3 min-w-0">

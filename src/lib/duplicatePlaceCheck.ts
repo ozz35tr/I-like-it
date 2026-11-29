@@ -10,7 +10,9 @@ export interface DuplicatePlaceCandidate {
 }
 
 const GENERIC_PLACE_WORDS = new Set([
+  // Mekân / işletme türleri ve sıfatları
   'restoran',
+  'restorani',
   'restaurant',
   'lokanta',
   'lokantasi',
@@ -18,15 +20,120 @@ const GENERIC_PLACE_WORDS = new Set([
   'kafe',
   'bistro',
   'pastane',
+  'pastanesi',
   'firin',
+  'firini',
   'bufe',
+  'bufesi',
   'bar',
+  'pub',
   'mekan',
+  'mekani',
   'usta',
+  'ustasi',
   'yeri',
   'evi',
   'mutfak',
   'mutfagi',
+  'isletme',
+  'isletmesi',
+  'salonu',
+  'dunyasi',
+  'sarayi',
+  'diyari',
+  'merkezi',
+  'bahcesi',
+  'kosesi',
+  'duragi',
+  'fabrikasi',
+  'kulubu',
+  'atolyesi',
+  'house',
+  'kitchen',
+  'corner',
+  'express',
+  'meshur',
+  'tarihi',
+  'yoresel',
+  'meshur',
+  'yemek',
+  'yemekleri',
+  'sofra',
+  'sofrasi',
+  'ocakbasi',
+  'mangal',
+  'izgara',
+  'kasap',
+  'kasabi',
+  'sarkuteri',
+  'gida',
+  'ticaret',
+  'sube',
+  'subesi',
+  // Yemek / ürün / mutfak tanımlayıcıları (aynı semtte birden fazla bağımsız işletme paylaşabilir)
+  'cig',
+  'kofte',
+  'kofteci',
+  'koftecisi',
+  'doner',
+  'donerci',
+  'donercisi',
+  'iskender',
+  'kebap',
+  'kebapci',
+  'kebapcisi',
+  'pide',
+  'pideci',
+  'pidecisi',
+  'lahmacun',
+  'kokorec',
+  'kokorecci',
+  'kokoreccisi',
+  'tantuni',
+  'midye',
+  'midyeci',
+  'kumpir',
+  'borek',
+  'borekci',
+  'borekcisi',
+  'corba',
+  'corbaci',
+  'corbacisi',
+  'pilav',
+  'pilavci',
+  'tost',
+  'tostcu',
+  'burger',
+  'hamburger',
+  'pizza',
+  'pizzaci',
+  'balik',
+  'balikci',
+  'balikcisi',
+  'tavuk',
+  'tavukcu',
+  'tatli',
+  'tatlici',
+  'tatlicisi',
+  'baklava',
+  'baklavaci',
+  'kunefe',
+  'kadayif',
+  'dondurma',
+  'dondurmaci',
+  'kahve',
+  'kahveci',
+  'kahvecisi',
+  'kahvalti',
+  'simit',
+  'simitci',
+  'durum',
+  'durumcu',
+  'sucuk',
+  'mantı',
+  'manti',
+  'steak',
+  'sushi',
 ]);
 
 function normalizeNameForComparison(value: string): string {
@@ -36,10 +143,16 @@ function normalizeNameForComparison(value: string): string {
     .trim();
 }
 
-function tokenizeSignificantWords(normalized: string): string[] {
+function tokenizeWords(normalized: string): string[] {
   return normalized
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !GENERIC_PLACE_WORDS.has(w));
+    .filter((w) => w.length >= 2);
+}
+
+function tokenizeBrandWords(normalized: string, areaTokens: Set<string>): string[] {
+  return tokenizeWords(normalized).filter(
+    (w) => w.length >= 3 && !GENERIC_PLACE_WORDS.has(w) && !areaTokens.has(w)
+  );
 }
 
 function normalizeUrlForComparison(rawUrl?: string | null): string {
@@ -80,10 +193,22 @@ function areasOverlap(areaA?: string | null, areaB?: string | null): 'same' | 'd
   return 'different';
 }
 
+function collectNormalizedUrls(primary?: string | null, secondary?: string | null): string[] {
+  const list: string[] = [];
+  for (const raw of [primary, secondary]) {
+    const norm = normalizeUrlForComparison(raw);
+    if (norm && !list.includes(norm)) {
+      list.push(norm);
+    }
+  }
+  return list;
+}
+
 export interface DuplicateCheckInput {
   name: string;
   locationArea?: string;
   mapsUrl?: string;
+  resolvedMapsUrl?: string;
   promoUrl?: string;
   lat?: number | null;
   lng?: number | null;
@@ -101,8 +226,7 @@ export function findPotentialDuplicatePlaces(
   maxResults = 3
 ): DuplicatePlaceCandidate[] {
   const cleanInputName = normalizeNameForComparison(input.name);
-  const sigInputWords = tokenizeSignificantWords(cleanInputName);
-  const cleanInputUrl = normalizeUrlForComparison(input.mapsUrl);
+  const inputUrls = collectNormalizedUrls(input.mapsUrl, input.resolvedMapsUrl);
   const cleanInputPromoUrl = normalizeUrlForComparison(input.promoUrl);
   const hasInputCoords =
     typeof input.lat === 'number' &&
@@ -110,10 +234,11 @@ export function findPotentialDuplicatePlaces(
     Number.isFinite(input.lat) &&
     Number.isFinite(input.lng);
 
-  if (cleanInputName.length < 3 && !cleanInputUrl && !cleanInputPromoUrl && !hasInputCoords) {
+  if (cleanInputName.length < 3 && inputUrls.length === 0 && !cleanInputPromoUrl && !hasInputCoords) {
     return [];
   }
 
+  const inputAreaTokens = tokenizeArea(input.locationArea);
   const matches: DuplicatePlaceCandidate[] = [];
 
   for (const place of existingPlaces) {
@@ -127,23 +252,23 @@ export function findPotentialDuplicatePlaces(
       }
     };
 
-    // 1. Google Maps URL match
-    if (cleanInputUrl && place.mapsUrl) {
-      const placeUrlNorm = normalizeUrlForComparison(place.mapsUrl);
-      if (placeUrlNorm && cleanInputUrl === placeUrlNorm) {
-        setMatch('exact', 'Aynı Google Haritalar bağlantısı');
-      }
-    }
+    // --- Signal 1: Google Maps URL relation ---
+    const placeUrlNorm = normalizeUrlForComparison(place.mapsUrl);
+    const mapsRelation: 'same' | 'different' | 'unknown' =
+      inputUrls.length > 0 && placeUrlNorm
+        ? inputUrls.some((u) => u === placeUrlNorm)
+          ? 'same'
+          : 'different'
+        : 'unknown';
 
-    // 1b. Instagram / Social Media URL match
-    if (cleanInputPromoUrl && place.promoUrl) {
-      const placePromoNorm = normalizeUrlForComparison(place.promoUrl);
-      if (placePromoNorm && cleanInputPromoUrl.toLowerCase() === placePromoNorm.toLowerCase()) {
-        setMatch('exact', 'Aynı sosyal medya / Instagram bağlantısı');
-      }
-    }
+    // --- Signal 2: Social / Promo URL relation ---
+    const placePromoNorm = normalizeUrlForComparison(place.promoUrl);
+    const promoSame =
+      Boolean(cleanInputPromoUrl && placePromoNorm) &&
+      cleanInputPromoUrl.toLowerCase() === placePromoNorm.toLowerCase();
 
-    // 2. Coordinate proximity match
+    // --- Signal 3: Coordinate proximity ---
+    let distKm: number | null = null;
     if (
       hasInputCoords &&
       typeof place.lat === 'number' &&
@@ -151,66 +276,135 @@ export function findPotentialDuplicatePlaces(
       Number.isFinite(place.lat) &&
       Number.isFinite(place.lng)
     ) {
-      const distKm = haversineDistanceKm(
+      distKm = haversineDistanceKm(
         input.lat as number,
         input.lng as number,
         place.lat,
         place.lng
       );
-      if (distKm <= 0.08) {
-        setMatch('exact', 'Aynı konum (~80 m içinde)');
-      } else if (distKm <= 0.2) {
-        setMatch('strong', 'Çok yakın konum (~200 m içinde)');
+    }
+
+    const coordsFarApart = distKm !== null && distKm > 0.25;
+    const coordsSameSpot = distKm !== null && distKm <= 0.08;
+    const coordsVeryClose = distKm !== null && distKm > 0.08 && distKm <= 0.2;
+
+    // --- Signal 4: Area relation ---
+    const areaRelation = areasOverlap(input.locationArea, place.locationArea);
+
+    // --- Signal 5: Name & distinctive brand comparison ---
+    const cleanPlaceName = normalizeNameForComparison(place.name);
+    let nameRelation: 'identical' | 'brand_match' | 'none' = 'none';
+
+    if (cleanInputName.length >= 3 && cleanPlaceName.length >= 3) {
+      if (cleanInputName === cleanPlaceName) {
+        nameRelation = 'identical';
+      } else {
+        const combinedAreaSet = new Set<string>([
+          ...inputAreaTokens,
+          ...tokenizeArea(place.locationArea),
+        ]);
+        const brandInputWords = tokenizeBrandWords(cleanInputName, combinedAreaSet);
+        const brandPlaceWords = tokenizeBrandWords(cleanPlaceName, combinedAreaSet);
+        const brandShared = brandInputWords.filter((w) => brandPlaceWords.includes(w));
+
+        if (brandInputWords.length > 0 && brandPlaceWords.length > 0) {
+          // Both names have distinctive non-generic brand words:
+          // They only match if their distinctive brand words actually align.
+          const allInputBrandsInPlace = brandInputWords.every((w) => brandPlaceWords.includes(w));
+          const allPlaceBrandsInInput = brandPlaceWords.every((w) => brandInputWords.includes(w));
+          const hasMultiBrandOverlap = brandShared.length >= 2;
+          const hasSingleStrongBrandMatch =
+            brandShared.length === 1 &&
+            brandShared[0].length >= 4 &&
+            (allInputBrandsInPlace || allPlaceBrandsInInput);
+
+          if (hasMultiBrandOverlap || hasSingleStrongBrandMatch) {
+            nameRelation = 'brand_match';
+          }
+        } else if (brandInputWords.length === 0 && brandPlaceWords.length === 0) {
+          // Both names consist purely of generic words (e.g. "Çiğ Köfte Evi" vs "Çiğ Köfte"):
+          // Compare full normalized tokens only when neither introduces a unique brand word.
+          const allInput = tokenizeWords(cleanInputName).filter((w) => !combinedAreaSet.has(w));
+          const allPlace = tokenizeWords(cleanPlaceName).filter((w) => !combinedAreaSet.has(w));
+          const sharedAll = allInput.filter((w) => allPlace.includes(w));
+          if (
+            allInput.length > 0 &&
+            allPlace.length > 0 &&
+            sharedAll.length === Math.min(allInput.length, allPlace.length)
+          ) {
+            nameRelation = 'brand_match';
+          }
+        }
       }
     }
 
-    // 3. Name + area similarity
-    if (cleanInputName.length >= 3) {
-      const cleanPlaceName = normalizeNameForComparison(place.name);
-      if (cleanPlaceName.length >= 3) {
-        const areaRelation = areasOverlap(input.locationArea, place.locationArea);
+    // --- Holistic multi-signal decision ---
+    const locationConfirmedDifferent =
+      coordsFarApart || (mapsRelation === 'different' && !coordsSameSpot && !coordsVeryClose);
 
-        if (cleanInputName === cleanPlaceName) {
-          if (areaRelation === 'same') {
-            setMatch('exact', 'Aynı mekân adı ve aynı bölge');
-          } else if (areaRelation === 'unknown') {
-            setMatch('strong', 'Aynı mekân adı sistemde kayıtlı');
-          } else {
-            setMatch(
-              'branch_or_similar',
-              `Aynı isim, farklı bölge (${place.locationArea || 'diğer şube olabilir'})`
-            );
-          }
-        } else {
-          const isSubstringMatch =
-            cleanInputName.length >= 4 &&
-            cleanPlaceName.length >= 4 &&
-            (cleanPlaceName.includes(cleanInputName) || cleanInputName.includes(cleanPlaceName));
+    // 1. Exact Google Maps link
+    if (mapsRelation === 'same') {
+      setMatch('exact', 'Aynı Google Haritalar bağlantısı');
+    }
 
-          const placeWords = tokenizeSignificantWords(cleanPlaceName);
-          const sharedWords = sigInputWords.filter((w) => placeWords.includes(w));
-          const hasMeaningfulWordMatch =
-            sigInputWords.length > 0 &&
-            placeWords.length > 0 &&
-            (sharedWords.length >= 2 ||
-              (sharedWords.length === 1 &&
-                sigInputWords.length === 1 &&
-                placeWords.length === 1 &&
-                sharedWords[0].length >= 4));
+    // 2. Exact Social / Instagram link (unless coordinates prove they are far apart branches)
+    if (promoSame) {
+      if (coordsFarApart) {
+        setMatch('branch_or_similar', 'Aynı sosyal medya bağlantısı, farklı konum (şube olabilir)');
+      } else {
+        setMatch('exact', 'Aynı sosyal medya / Instagram bağlantısı');
+      }
+    }
 
-          if (isSubstringMatch || hasMeaningfulWordMatch) {
-            if (areaRelation === 'same') {
-              setMatch('strong', 'Benzer mekân adı ve aynı bölge');
-            } else if (areaRelation === 'different') {
-              setMatch(
-                'branch_or_similar',
-                `Benzer isim, farklı bölge (${place.locationArea || 'şube olabilir'})`
-              );
-            } else {
-              setMatch('branch_or_similar', 'Benzer isimde mevcut kayıt');
-            }
-          }
-        }
+    // 3. Coordinate proximity cross-checked with name and Maps link
+    if (coordsSameSpot) {
+      if (mapsRelation === 'different' && nameRelation === 'none') {
+        setMatch(
+          'branch_or_similar',
+          'Çok yakın konum (~80 m içinde) farklı isimli ve farklı linkli bir kayıt var'
+        );
+      } else {
+        setMatch('exact', 'Aynı konum (~80 m içinde)');
+      }
+    } else if (coordsVeryClose && nameRelation !== 'none') {
+      setMatch(
+        nameRelation === 'identical' ? 'strong' : 'branch_or_similar',
+        'Çok yakın konum (~200 m içinde) ve benzer mekân adı'
+      );
+    }
+
+    // 4. Name + Area evaluated together with Google Maps / Coordinate signals
+    if (nameRelation === 'identical') {
+      if (locationConfirmedDifferent) {
+        setMatch(
+          'branch_or_similar',
+          `Aynı mekân adı, ancak farklı harita konumu (${place.locationArea || 'farklı şube olabilir'})`
+        );
+      } else if (areaRelation === 'same') {
+        setMatch('exact', 'Aynı mekân adı ve aynı bölge');
+      } else if (areaRelation === 'unknown') {
+        setMatch('strong', 'Aynı mekân adı sistemde kayıtlı');
+      } else {
+        setMatch(
+          'branch_or_similar',
+          `Aynı isim, farklı bölge (${place.locationArea || 'diğer şube olabilir'})`
+        );
+      }
+    } else if (nameRelation === 'brand_match') {
+      if (locationConfirmedDifferent) {
+        setMatch(
+          'branch_or_similar',
+          `Benzer marka adı, ancak farklı harita konumu (${place.locationArea || 'şube olabilir'})`
+        );
+      } else if (areaRelation === 'same') {
+        setMatch('strong', 'Benzer mekân adı ve aynı bölge');
+      } else if (areaRelation === 'different') {
+        setMatch(
+          'branch_or_similar',
+          `Benzer isim, farklı bölge (${place.locationArea || 'şube olabilir'})`
+        );
+      } else {
+        setMatch('branch_or_similar', 'Benzer isimde mevcut kayıt');
       }
     }
 
