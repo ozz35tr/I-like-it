@@ -1,4 +1,4 @@
-import { CATEGORY_LABELS, type PlaceItem } from '../types/place';
+import { getCategoryLabel, type PlaceItem } from '../types/place';
 
 export type SharePlaceResult = 'shared' | 'copied' | 'cancelled' | 'unsupported';
 
@@ -13,7 +13,7 @@ export function buildPlaceShareUrl(placeId: string): string {
 
 export function buildPlaceShareText(place: PlaceItem): string {
   const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
-  const headerParts = [CATEGORY_LABELS[place.category]];
+  const headerParts = [getCategoryLabel(place.category)];
   if (place.locationArea) {
     headerParts.push(place.locationArea);
   }
@@ -40,6 +40,13 @@ export function buildPlaceShareText(place: PlaceItem): string {
     const snippet =
       trimmedComment.length > 220 ? `${trimmedComment.slice(0, 217)}...` : trimmedComment;
     lines.push(`💬 "${snippet}"`);
+  }
+
+  const trimmedExtra = (place.extraInfo || '').trim();
+  if (trimmedExtra) {
+    const extraSnippet =
+      trimmedExtra.length > 180 ? `${trimmedExtra.slice(0, 177)}...` : trimmedExtra;
+    lines.push(`ℹ️ Ek Bilgi: ${extraSnippet}`);
   }
 
   if (place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl)) {

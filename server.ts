@@ -350,6 +350,10 @@ const ALLOWED_PLACE_CATEGORIES = new Set([
   'bufe',
   'bar',
   'pastane',
+  'hamburger',
+  'kasap',
+  'sarkuteri',
+  'isletme',
 ]);
 
 async function reverseGeocodeAreaFromCoords(lat: number, lng: number): Promise<{ area: string; city: string }> {
@@ -698,7 +702,7 @@ async function startServer() {
         knownRegions.length > 0 ? `- Kullanıcının sık kullandığı bölgeler: ${knownRegions.join(', ')}` : '',
         '',
         'İzin verilen category değerleri (sadece birini seç veya boş bırak):',
-        'restaurant (Restoran), esnaf (Lokanta/Esnaf), cafe (Kafe), pastane (Pastane/Tatlıcı), bufe (Büfe/Sokak Lezzeti/Kokoreç/Kumru), bar (Bar/Pub), bakery (Tatlı & Fırın), bistro (Bistro/Meyhane/Ocakbaşı).',
+        'restaurant (Restoran), esnaf (Lokanta/Esnaf), cafe (Kafe), pastane (Pastane/Tatlıcı), bufe (Büfe/Sokak Lezzeti/Kokoreç/Kumru), bar (Bar/Pub), bakery (Tatlı & Fırın), bistro (Bistro/Meyhane/Ocakbaşı), hamburger (Hamburger Restoranı/Burgerci), kasap (Kasap/Et Satış & Izgara), sarkuteri (Şarküteri/Kahvaltılık/Meze), isletme (Genel İşletme).',
         '',
         'Öncelikli cuisineTypes etiketleri (uygunsa bunlardan 1-4 tane seç, gerekirse kısa Türkçe yemek adı ekle):',
         'Kebap, Köfte, Et, Tavuk, Çiğ Köfte, Kokoreç, Hamburger, Balık & Deniz Ürünleri, Döner & İskender, Lahmacun & Pide, Pizza, Ev Yemeği, Kahve & Tatlı, Kahvaltı, Sokak Lezzetleri.',
@@ -707,7 +711,7 @@ async function startServer() {
         '{',
         '  "found": true veya false,',
         '  "name": "Mekânın gerçek resmi adı (en fazla 100 karakter)",',
-        '  "category": "restaurant|esnaf|cafe|bakery|bistro|bufe|bar|pastane veya boş string",',
+        '  "category": "restaurant|esnaf|cafe|bakery|bistro|bufe|bar|pastane|hamburger|kasap|sarkuteri|isletme veya boş string",',
         '  "locationArea": "Semt/İlçe, Şehir (ör. Bostanlı, Karşıyaka veya Kadıköy, İstanbul)",',
         '  "cuisineTypes": ["Etiket1", "Etiket2"],',
         '  "mapsUrl": "Bulunan gerçek Google Haritalar linki veya boş string",',

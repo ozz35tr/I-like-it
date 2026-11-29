@@ -32,15 +32,21 @@ import { inferPlaceMetadataFromText, resolveSocialLink } from '../lib/socialLink
 import { createPlace, type CloudActor } from '../lib/placeRepository';
 import {
   CATEGORY_LABELS,
+  BUILT_IN_CATEGORY_KEYS,
   PRODUCT_TYPE_PRESETS,
   STORAGE_LIMITS,
+  getCategoryLabel,
+  type PlaceAmenities,
   type PlaceCategory,
   type PlaceItem,
+  type ServiceRatings,
   type VisitStatus,
 } from '../types/place';
 import { PhotoUploader } from './PhotoUploader';
 import { PriceRatingInput } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
+import { ReceiptUploader } from './ReceiptUploader';
+import { AmenitiesInput, ServiceRatingsInput } from './ServiceRatings';
 import { StarRatingInput } from './StarRating';
 
 export interface SelectExistingPlaceOptions {
@@ -131,7 +137,57 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [priceRating, setPriceRating] = useState<1 | 2 | 3 | 4 | 5>(3);
   const [ratingTab, setRatingTab] = useState<'venue' | 'price'>('venue');
   const [comment, setComment] = useState('');
+  const [extraInfo, setExtraInfo] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
+  const [receiptImage, setReceiptImage] = useState('');
+  const [receiptNote, setReceiptNote] = useState('');
+  const [amenities, setAmenities] = useState<PlaceAmenities>({});
+  const [serviceRatings, setServiceRatings] = useState<ServiceRatings>({});
+  const [customCategoryInput, setCustomCategoryInput] = useState('');
+  const [addedCustomCategories, setAddedCustomCategories] = useState<string[]>([]);
+
+  const availableCategories = useMemo(() => {
+    const builtInLower = new Set<string>();
+    for (const k of BUILT_IN_CATEGORY_KEYS) {
+      builtInLower.add(k.toLocaleLowerCase('tr'));
+      builtInLower.add(CATEGORY_LABELS[k].toLocaleLowerCase('tr'));
+    }
+    const customMap = new Map<string, string>();
+    const consider = (rawCat: string | null | undefined) => {
+      const label = getCategoryLabel(rawCat).trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+      if (!label) return;
+      const lower = label.toLocaleLowerCase('tr');
+      if (builtInLower.has(lower)) return;
+      if (!customMap.has(lower)) {
+        customMap.set(lower, label);
+      }
+    };
+    for (const p of existingPlaces) consider(p.category);
+    for (const c of addedCustomCategories) consider(c);
+    consider(category);
+    return [...BUILT_IN_CATEGORY_KEYS, ...Array.from(customMap.values())];
+  }, [existingPlaces, addedCustomCategories, category]);
+
+  const handleAddCustomCategory = () => {
+    const clean = customCategoryInput.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+    if (!clean) return;
+    categoryTouchedRef.current = true;
+    const lower = clean.toLocaleLowerCase('tr');
+    const matchedBuiltIn = BUILT_IN_CATEGORY_KEYS.find(
+      (k) =>
+        k.toLocaleLowerCase('tr') === lower ||
+        CATEGORY_LABELS[k].toLocaleLowerCase('tr') === lower
+    );
+    if (matchedBuiltIn) {
+      setCategory(matchedBuiltIn);
+    } else {
+      setAddedCustomCategories((prev) =>
+        prev.some((c) => c.toLocaleLowerCase('tr') === lower) ? prev : [...prev, clean]
+      );
+      setCategory(clean);
+    }
+    setCustomCategoryInput('');
+  };
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -712,10 +768,14 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     setError(null);
 
     try {
+      const pendingCat = customCategoryInput.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+      const finalCategory = pendingCat || category;
+
       const placeId = await createPlace(actor, {
         name: trimmedName,
-        category,
+        category: finalCategory,
         visitStatus: effectiveVisitStatus,
+        hideInWishlist: effectiveVisitStatus === 'wishlist' ? hideInWishlist : false,
         cuisineTypes: finalCuisines,
         cuisineType: finalCuisines.join(', '),
         locationArea: locationArea.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX),
@@ -723,10 +783,15 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         lng: coords.lng,
         mapsUrl: finalUrl,
         promoUrl: parsedPromo.url || '',
+        extraInfo: extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX),
         initialRating: effectiveVisitStatus === 'visited' ? rating : undefined,
         initialPriceRating: effectiveVisitStatus === 'visited' ? priceRating : undefined,
         initialComment: trimmedComment,
         photos,
+        receiptImage: effectiveVisitStatus === 'visited' ? receiptImage : undefined,
+        receiptNote: effectiveVisitStatus === 'visited' ? receiptNote : undefined,
+        amenities: effectiveVisitStatus === 'visited' ? amenities : undefined,
+        serviceRatings: effectiveVisitStatus === 'visited' ? serviceRatings : undefined,
       });
       onCreated(
         placeId,
@@ -824,7 +889,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           <div className="space-y-3">
             <div>
               <label htmlFor="place-name" className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1.5">
-                Restoran / Mekan Adı *
+                Restoran / İşletme / Mekan Adı *
               </label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
@@ -997,7 +1062,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                               {place.name}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                              {CATEGORY_LABELS[place.category]}
+                              {getCategoryLabel(place.category)}
                               {place.locationArea ? ` · ${place.locationArea}` : ''}
                               {' · '}Ekleyen: {place.authorName}
                             </p>
@@ -1292,11 +1357,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             )}
           </div>
 
-          {/* İşletme Türü */}
-          <div>
-            <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1.5">Mekan Türü</span>
+          {/* İşletme / Mekân Türü */}
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">
+              Mekân Türü
+            </span>
             <div className="flex flex-wrap gap-1.5 p-1 bg-[var(--app-surface-subtle)] rounded-xl">
-              {(Object.keys(CATEGORY_LABELS) as PlaceCategory[]).map((cat) => (
+              {availableCategories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
@@ -1305,14 +1372,39 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     setCategory(cat);
                   }}
                   className={`min-h-[38px] flex-1 min-w-[92px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                    category === cat
-                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-sm'
+                    category.toLocaleLowerCase('tr') === cat.toLocaleLowerCase('tr')
+                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-sm ring-1 ring-emerald-500/35'
                       : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
                   }`}
                 >
-                  {CATEGORY_LABELS[cat]}
+                  {getCategoryLabel(cat)}
                 </button>
               ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                maxLength={STORAGE_LIMITS.CATEGORY_MAX}
+                value={customCategoryInput}
+                onChange={(e) => setCustomCategoryInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomCategory();
+                  }
+                }}
+                placeholder="Özel mekân türü ekleyin (ör. Ocakbaşı, Kahvaltıcı)"
+                className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomCategory}
+                disabled={!customCategoryInput.trim()}
+                className="min-h-[40px] shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-40"
+              >
+                <Plus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>Tür Ekle</span>
+              </button>
             </div>
           </div>
 
@@ -1551,7 +1643,50 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             />
           </div>
 
-          {effectiveVisitStatus === 'visited' && <PhotoUploader photos={photos} onChange={setPhotos} />}
+          {/* Ek Bilgiler / Linkler */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="place-extra-info" className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                Ek Bilgiler / Linkler{' '}
+                <span className="font-normal text-slate-500 dark:text-zinc-400">(İsteğe Bağlı)</span>
+              </label>
+              <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-400 tabular-nums">
+                {extraInfo.length}/{STORAGE_LIMITS.EXTRA_INFO_MAX}
+              </span>
+            </div>
+            <textarea
+              id="place-extra-info"
+              rows={2}
+              maxLength={STORAGE_LIMITS.EXTRA_INFO_MAX}
+              value={extraInfo}
+              onChange={(e) => setExtraInfo(e.target.value)}
+              placeholder="Menü linki, web sayfası, rezervasyon bağlantısı veya ek notlar (Linkler tıklanabilir olur)"
+              className="w-full px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600 resize-y"
+            />
+          </div>
+
+          <PhotoUploader
+            photos={photos}
+            onChange={setPhotos}
+            label={
+              effectiveVisitStatus === 'wishlist'
+                ? `Mekân Fotoğrafı (İsteğe Bağlı · en fazla ${STORAGE_LIMITS.MAX_PHOTOS})`
+                : undefined
+            }
+          />
+
+          {effectiveVisitStatus === 'visited' && (
+            <>
+              <ServiceRatingsInput value={serviceRatings} onChange={setServiceRatings} />
+              <AmenitiesInput value={amenities} onChange={setAmenities} />
+              <ReceiptUploader
+                receiptImage={receiptImage}
+                receiptNote={receiptNote}
+                onImageChange={setReceiptImage}
+                onNoteChange={setReceiptNote}
+              />
+            </>
+          )}
 
           {hasStrongOrExactMatch && (
             <div

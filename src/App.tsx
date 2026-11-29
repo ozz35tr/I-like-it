@@ -56,6 +56,7 @@ import {
   clearFirestoreReadCaches,
   exportBackup,
   importBackup,
+  migrateLegacyHamburgerCategories,
   removePlace,
   subscribeHiddenWishlistIds,
   subscribeUserOrLocalPlaces,
@@ -74,8 +75,8 @@ import {
   type UserReviewLookupCacheEntry,
 } from './lib/placesService';
 import {
-  CATEGORY_LABELS,
   PRODUCT_TYPE_PRESETS,
+  getCategoryLabel,
   type PlaceItem,
   type SortDirection,
   type SortField,
@@ -351,6 +352,7 @@ export default function App() {
 
     if (actor) {
       void syncUserWishlistToShared(actor.uid, actor.authorName);
+      void migrateLegacyHamburgerCategories(actor.uid);
 
       void listLocalIndexedDbPlaces()
         .then((localItems) => {
@@ -426,12 +428,14 @@ export default function App() {
       deepLinkHandledRef.current = true;
       return;
     }
-    const matched = allPlaces.find((p) => p.id === sharedPlaceId);
+    const matched = allPlaces.find(
+      (p) => p.id === sharedPlaceId && (actor || (p.hiddenByCount ?? 0) === 0)
+    );
     if (matched) {
       deepLinkHandledRef.current = true;
       setDetailPlace(matched);
     }
-  }, [allPlaces, loadingPlaces]);
+  }, [allPlaces, loadingPlaces, actor]);
 
   const handleCloseDetailPlace = () => {
     setDetailPlace(null);
@@ -730,6 +734,11 @@ export default function App() {
 
   const totalCatalogCount = allPlaces.length;
 
+  const guestVisibleCount = useMemo(
+    () => allPlaces.filter((p) => (p.hiddenByCount ?? 0) === 0).length,
+    [allPlaces]
+  );
+
   const visitedCount = useMemo(
     () =>
       allPlaces.filter((p) => !(p.visitStatus === 'wishlist' && p.reviewCount === 0)).length,
@@ -770,10 +779,10 @@ export default function App() {
     return allPlaces.filter((p) => {
       const isCatalogWish = p.visitStatus === 'wishlist' && p.reviewCount === 0;
 
-      // Giriş yapmamış kullanıcılar sadece geçmiş kullanıcı deneyimlerini görür;
+      // Giriş yapmamış kullanıcılar gizli olarak işaretlenmiş kartlar hariç tüm kartları nötr renkte görür;
       // diğer kullanıcıların gidilecek / gizli seçimlerini görmez.
       if (!actor) {
-        return !isCatalogWish;
+        return (p.hiddenByCount ?? 0) === 0;
       }
 
       switch (statusFilter) {
@@ -812,7 +821,7 @@ export default function App() {
   const knownRegions = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of allPlaces) {
-      if (!actor && p.visitStatus === 'wishlist' && p.reviewCount === 0) continue;
+      if (!actor && (p.hiddenByCount ?? 0) > 0) continue;
       const area = (p.locationArea || '').trim();
       if (!area) continue;
       const key = normalizeTurkishSearchText(area);
@@ -993,8 +1002,9 @@ export default function App() {
           p.cuisineType,
           ...p.cuisineTypes,
           p.latestComment,
+          p.extraInfo,
           p.authorName,
-          CATEGORY_LABELS[p.category],
+          getCategoryLabel(p.category),
           p.mapsUrl,
           p.promoUrl,
         ],
@@ -1044,8 +1054,8 @@ export default function App() {
         case 'name':
           return a.name.localeCompare(b.name, 'tr') * factor;
         case 'product': {
-          const prodA = a.cuisineType || CATEGORY_LABELS[a.category];
-          const prodB = b.cuisineType || CATEGORY_LABELS[b.category];
+          const prodA = a.cuisineType || getCategoryLabel(a.category);
+          const prodB = b.cuisineType || getCategoryLabel(b.category);
           return (prodA.localeCompare(prodB, 'tr') || a.name.localeCompare(b.name, 'tr')) * factor;
         }
         case 'rating': {
@@ -1423,7 +1433,7 @@ export default function App() {
             ) : (
               <div className="inline-flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
-                  Lezzet Noktaları ({visitedCount})
+                  Mekânlar ({guestVisibleCount})
                 </span>
                 <span className="text-xs text-slate-500 dark:text-zinc-400">
                   Kendi kartlarınızı, değerlendirmelerinizi ve Gitmek İstiyorum listenizi görmek için giriş yapabilirsiniz
@@ -2205,6 +2215,10 @@ export default function App() {
           initialReviewComment={detailDraftOptions?.comment ?? ''}
           onToggleHiddenWishlist={actor ? handleToggleHiddenWishlist : undefined}
           onToggleUserWishlist={actor ? handleTogglePlaceWishlist : undefined}
+          onRevertedToWishlist={(revertedPlace) => {
+            setNotice(`${revertedPlace.name} Gitmek İstiyorum olarak güncellendi.`);
+            window.setTimeout(() => setNotice(null), 2800);
+          }}
           onRequestSignIn={() => void handleSignIn()}
           onClose={handleCloseDetailPlace}
           onDeleted={handleCloseDetailPlace}

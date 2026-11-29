@@ -500,7 +500,13 @@ export function inferPlaceMetadataFromText(
 
   // 2. Infer category
   let category: PlaceCategory | null = null;
-  if (['pastane', 'baklava', 'kunefe', 'kadayif', 'waffle', 'dondurma', 'gelato', 'cikolata', 'profiterol', 'tatli'].some(hasKeyword)) {
+  if (['hamburger', 'burger', 'cheeseburger', 'smash burger'].some(hasKeyword)) {
+    category = 'hamburger';
+  } else if (['kasap', 'kasap et', 'et market'].some(hasKeyword)) {
+    category = 'kasap';
+  } else if (['sarkuteri', 'peynirci', 'zeytinci', 'gurme market'].some(hasKeyword)) {
+    category = 'sarkuteri';
+  } else if (['pastane', 'baklava', 'kunefe', 'kadayif', 'waffle', 'dondurma', 'gelato', 'cikolata', 'profiterol', 'tatli'].some(hasKeyword)) {
     category = 'pastane';
   } else if (['kahve', 'coffee', 'espresso', 'roastery', 'matcha', 'kafe', 'cafe'].some(hasKeyword)) {
     category = 'cafe';
@@ -514,7 +520,7 @@ export function inferPlaceMetadataFromText(
     category = 'bar';
   } else if (['bistro', 'brasserie', 'meyhane', 'ocakbasi', 'steakhouse'].some(hasKeyword)) {
     category = 'bistro';
-  } else if (['restoran', 'restaurant', 'kebap', 'pide', 'lahmacun', 'balik', 'doner', 'pizza', 'burger', 'sushi'].some(hasKeyword)) {
+  } else if (['restoran', 'restaurant', 'kebap', 'pide', 'lahmacun', 'balik', 'doner', 'pizza', 'sushi'].some(hasKeyword)) {
     category = 'restaurant';
   }
 

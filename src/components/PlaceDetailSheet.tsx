@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   Link2,
   Loader2,
@@ -17,7 +18,10 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
+  Receipt,
+  RotateCcw,
   Share2,
+  Sparkles,
   Star,
   Trash2,
   Users,
@@ -37,25 +41,39 @@ import {
   addReview,
   deleteReview,
   isLocalDeviceRecord,
+  markPlaceAsWishlist,
   removePlace,
   subscribeUserOrLocalPlaceReviews,
   updateMapsUrl,
+  updatePlaceDetails,
   updatePlaceMetadata,
   updatePromoUrl,
   updateReview,
   type CloudActor,
 } from '../lib/placeRepository';
 import {
-  CATEGORY_LABELS,
+  BUILT_IN_CATEGORY_KEYS,
   PRODUCT_TYPE_PRESETS,
+  SERVICE_RATING_CRITERIA,
   STORAGE_LIMITS,
+  getCategoryLabel,
+  type PlaceAmenities,
   type PlaceCategory,
   type PlaceItem,
   type ReviewItem,
+  type ServiceRatings,
 } from '../types/place';
+import { LinkifiedText } from './LinkifiedText';
 import { PhotoUploader } from './PhotoUploader';
 import { PRICE_RATING_LABELS, PriceRatingDisplay, PriceRatingInput } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
+import { ReceiptUploader } from './ReceiptUploader';
+import {
+  AmenitiesDisplay,
+  AmenitiesInput,
+  ServiceRatingsDisplay,
+  ServiceRatingsInput,
+} from './ServiceRatings';
 import { StarRatingDisplay, StarRatingInput } from './StarRating';
 
 interface PlaceDetailSheetProps {
@@ -69,6 +87,7 @@ interface PlaceDetailSheetProps {
   initialReviewComment?: string;
   onToggleHiddenWishlist?: (placeId: string, hide: boolean) => Promise<void> | void;
   onToggleUserWishlist?: (place: PlaceItem) => Promise<void> | void;
+  onRevertedToWishlist?: (place: PlaceItem) => void;
   onRequestSignIn?: () => void;
   onClose: () => void;
   onDeleted: () => void;
@@ -94,6 +113,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   initialReviewComment = '',
   onToggleHiddenWishlist,
   onToggleUserWishlist,
+  onRevertedToWishlist,
   onRequestSignIn,
   onClose,
   onDeleted,
@@ -102,12 +122,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [loadingReviews, setLoadingReviews] = useState(true);
   const [showReviewForm, setShowReviewForm] = useState(initialShowReviewForm);
   const [togglingUserWishlist, setTogglingUserWishlist] = useState(false);
+  const [confirmRevertWishlist, setConfirmRevertWishlist] = useState(false);
+  const [revertingToWishlist, setRevertingToWishlist] = useState(false);
 
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(initialReviewRating);
   const [priceRating, setPriceRating] = useState<1 | 2 | 3 | 4 | 5>(initialReviewPriceRating);
   const [newReviewRatingTab, setNewReviewRatingTab] = useState<'venue' | 'price'>('venue');
   const [comment, setComment] = useState(initialReviewComment);
   const [photos, setPhotos] = useState<string[]>([]);
+  const [receiptImage, setReceiptImage] = useState('');
+  const [receiptNote, setReceiptNote] = useState('');
+  const [reviewAmenities, setReviewAmenities] = useState<PlaceAmenities>({});
+  const [serviceRatings, setServiceRatings] = useState<ServiceRatings>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -122,6 +148,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [editReviewRatingTab, setEditReviewRatingTab] = useState<'venue' | 'price'>('venue');
   const [editReviewComment, setEditReviewComment] = useState('');
   const [editReviewPhotos, setEditReviewPhotos] = useState<string[]>([]);
+  const [editReviewReceiptImage, setEditReviewReceiptImage] = useState('');
+  const [editReviewReceiptNote, setEditReviewReceiptNote] = useState('');
+  const [editReviewAmenities, setEditReviewAmenities] = useState<PlaceAmenities>({});
+  const [editReviewServiceRatings, setEditReviewServiceRatings] = useState<ServiceRatings>({});
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
 
   const [editingLink, setEditingLink] = useState(false);
@@ -134,12 +164,23 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [savingPromo, setSavingPromo] = useState(false);
   const [copiedPromoLink, setCopiedPromoLink] = useState(false);
 
-  // Multi-product & location metadata editing (available for updating existing records too)
+  // Ek Bilgiler / Linkler editing
+  const [editingExtraInfo, setEditingExtraInfo] = useState(false);
+  const [extraInfoDraft, setExtraInfoDraft] = useState(place.extraInfo || '');
+  const [savingExtraInfo, setSavingExtraInfo] = useState(false);
+
+  // Mekân Detayları (WC / Personel) editing
+  const [editingAmenities, setEditingAmenities] = useState(false);
+  const [amenitiesDraft, setAmenitiesDraft] = useState<PlaceAmenities>(place.amenities || {});
+  const [savingAmenities, setSavingAmenities] = useState(false);
+
+  // Multi-product, location & category metadata editing
   const [editingMeta, setEditingMeta] = useState(false);
   const [selectedCuisines, setSelectedCuisines] = useState<string[]>(place.cuisineTypes || []);
   const [customCuisineInput, setCustomCuisineInput] = useState('');
   const [locationDraft, setLocationDraft] = useState(place.locationArea || '');
   const [categoryDraft, setCategoryDraft] = useState<PlaceCategory>(place.category);
+  const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
 
   const isLocalPlace = isLocalDeviceRecord(place.ownerId);
@@ -149,6 +190,25 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const hasUserVisited = Boolean(
     actor && (place.ownerId === actor.uid || reviews.some((r) => r.ownerId === actor.uid))
   );
+  const canRevertToWishlist = !isWishlist && (actor ? hasUserVisited : isLocalPlace);
+
+  const distinctReviewerCount = new Set(reviews.map((r) => r.ownerId).filter(Boolean)).size;
+  const visitorCount =
+    !loadingReviews && reviews.length > 0
+      ? Math.max(place.visitorCount ?? 0, distinctReviewerCount)
+      : place.visitorCount ?? (isWishlist ? 0 : place.reviewCount > 0 ? 1 : 0);
+
+  const hasAnyReceipt = Boolean(
+    place.hasReceipt || reviews.some((r) => Boolean(r.receiptImage || r.receiptNote))
+  );
+  const hasServiceRatings = Boolean(
+    place.serviceRatingsAvg &&
+      SERVICE_RATING_CRITERIA.some(
+        ({ key }) =>
+          typeof place.serviceRatingsAvg?.[key] === 'number' &&
+          (place.serviceRatingsAvg[key] || 0) >= 1
+      )
+  );
 
   useEffect(() => {
     setLinkDraft(place.mapsUrl || '');
@@ -157,6 +217,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   useEffect(() => {
     setPromoDraft(place.promoUrl || '');
   }, [place.promoUrl]);
+
+  useEffect(() => {
+    setExtraInfoDraft(place.extraInfo || '');
+  }, [place.extraInfo]);
+
+  useEffect(() => {
+    setAmenitiesDraft(place.amenities || {});
+  }, [place.amenities]);
 
   useEffect(() => {
     setSelectedCuisines(place.cuisineTypes || []);
@@ -202,9 +270,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         priceRating,
         comment: trimmed,
         photos,
+        receiptImage,
+        receiptNote: receiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX),
+        amenities: reviewAmenities,
+        serviceRatings,
       });
       setComment('');
       setPhotos([]);
+      setReceiptImage('');
+      setReceiptNote('');
+      setReviewAmenities({});
+      setServiceRatings({});
       setRating(5);
       setPriceRating(3);
       setNewReviewRatingTab('venue');
@@ -224,6 +300,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setEditReviewRatingTab('venue');
     setEditReviewComment(rev.comment);
     setEditReviewPhotos(rev.photos || []);
+    setEditReviewReceiptImage(rev.receiptImage || '');
+    setEditReviewReceiptNote(rev.receiptNote || '');
+    setEditReviewAmenities(rev.amenities || {});
+    setEditReviewServiceRatings(rev.serviceRatings || {});
   };
 
   const handleSaveReviewEdit = async (e: React.FormEvent, rev: ReviewItem) => {
@@ -247,6 +327,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         priceRating: editReviewPriceRating,
         comment: trimmed,
         photos: editReviewPhotos,
+        receiptImage: editReviewReceiptImage,
+        receiptNote: editReviewReceiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX),
+        amenities: editReviewAmenities,
+        serviceRatings: editReviewServiceRatings,
       });
       setEditingReviewId(null);
     } catch (err) {
@@ -370,6 +454,58 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setCustomCuisineInput('');
   };
 
+  const handleAddCustomCategory = () => {
+    const clean = customCategoryInput.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+    if (!clean) return;
+    setCategoryDraft(clean);
+    setCustomCategoryInput('');
+  };
+
+  const handleSaveExtraInfo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingExtraInfo(true);
+    setError(null);
+    try {
+      const clean = extraInfoDraft.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX);
+      await updatePlaceDetails(actor, place.id, { extraInfo: clean }, isWishlist);
+      setExtraInfoDraft(clean);
+      setEditingExtraInfo(false);
+    } catch (err) {
+      setError(formatFriendlyFirestoreError(err, 'Ek bilgiler kaydedilemedi.'));
+    } finally {
+      setSavingExtraInfo(false);
+    }
+  };
+
+  const handleSaveAmenities = async () => {
+    setSavingAmenities(true);
+    setError(null);
+    try {
+      await updatePlaceDetails(actor, place.id, { amenities: amenitiesDraft }, isWishlist);
+      setEditingAmenities(false);
+    } catch (err) {
+      setError(formatFriendlyFirestoreError(err, 'Mekân detayları kaydedilemedi.'));
+    } finally {
+      setSavingAmenities(false);
+    }
+  };
+
+  const handleRevertToWishlist = async () => {
+    if (revertingToWishlist) return;
+    setRevertingToWishlist(true);
+    setError(null);
+    try {
+      await markPlaceAsWishlist(actor, place);
+      setConfirmRevertWishlist(false);
+      setEditingReviewId(null);
+      onRevertedToWishlist?.(place);
+    } catch (err) {
+      setError(formatFriendlyFirestoreError(err, 'Mekân durumu Gidilecek olarak güncellenemedi.'));
+    } finally {
+      setRevertingToWishlist(false);
+    }
+  };
+
   const handleSaveMeta = async () => {
     setSavingMeta(true);
     setError(null);
@@ -386,6 +522,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         }
       }
 
+      const pendingCategory = customCategoryInput.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+      const nextCategory = pendingCategory || categoryDraft;
+
       await updatePlaceMetadata(
         actor,
         place.id,
@@ -393,12 +532,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           cuisineTypes: nextCuisines,
           cuisineType: nextCuisines.join(', '),
           locationArea: locationDraft.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX),
-          category: categoryDraft,
+          category: nextCategory,
         },
         isWishlist
       );
       setSelectedCuisines(nextCuisines);
+      setCategoryDraft(nextCategory);
       setCustomCuisineInput('');
+      setCustomCategoryInput('');
       setEditingMeta(false);
     } catch (err) {
       setError(formatFriendlyFirestoreError(err, 'Ürün çeşidi ve bölge kaydedilemedi.'));
@@ -476,7 +617,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           <div className="px-5 py-3 border-b border-[var(--app-border)] flex items-center justify-between gap-3 shrink-0">
             <div className="min-w-0 flex-1">
               <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                {CATEGORY_LABELS[place.category]}
+                {getCategoryLabel(place.category)}
                 {place.locationArea ? ` · ${place.locationArea}` : ''}
                 {place.cuisineType ? ` · ${place.cuisineType}` : ''}
                 {' · '}Ekleyen: <span className="font-medium text-slate-700 dark:text-zinc-200">{place.authorName}</span>
@@ -706,6 +847,72 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   </a>
                 )}
               </div>
+
+              {!isWishlist && visitorCount > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-50/75 dark:bg-sky-500/12 border border-sky-200/80 dark:border-sky-400/35 px-3 py-2">
+                  <div className="inline-flex items-center gap-2 text-xs font-medium text-sky-950 dark:text-sky-100">
+                    <Users className="w-4 h-4 text-sky-700 dark:text-sky-300 shrink-0" />
+                    <span>
+                      Bu mekân{' '}
+                      <span className="font-semibold tabular-nums">{visitorCount}</span>{' '}
+                      kullanıcı tarafından tercih edildi.
+                    </span>
+                  </div>
+                  {hasAnyReceipt && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 border border-emerald-300/60 dark:border-emerald-400/35 text-[11px] font-semibold">
+                      <Receipt className="w-3 h-3 shrink-0" />
+                      <span>Adisyon / Fiş mevcut</span>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {canRevertToWishlist && (
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  {!confirmRevertWishlist ? (
+                    <>
+                      <span className="text-xs text-slate-600 dark:text-zinc-300">
+                        Bu mekânı tekrar planladığınız yerlere mi taşımak istiyorsunuz?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRevertWishlist(true)}
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-amber-300 dark:border-orange-400/45 bg-amber-50/75 dark:bg-orange-500/15 text-amber-900 dark:text-orange-200 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-orange-500/25 transition-colors shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                        <span>Gidilecek Olarak Güncelle</span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="w-full space-y-2">
+                      <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
+                        {actor && reviews.some((r) => r.ownerId !== actor.uid)
+                          ? 'Kendi değerlendirmeniz kaldırılacak ve bu mekân kişisel Gitmek İstiyorum listenize taşınacaktır.'
+                          : 'Ziyaret kaydı Gitmek İstiyorum durumuna güncellenecektir.'}
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={revertingToWishlist}
+                          onClick={() => setConfirmRevertWishlist(false)}
+                          className="min-h-[34px] px-3 py-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                        >
+                          Vazgeç
+                        </button>
+                        <button
+                          type="button"
+                          disabled={revertingToWishlist}
+                          onClick={() => void handleRevertToWishlist()}
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-orange-600 text-white text-xs font-semibold hover:bg-orange-700 disabled:opacity-50"
+                        >
+                          {revertingToWishlist && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Evet, Gidilecek Yap</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {actor && !isWishlist && !hasUserVisited && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/60 dark:bg-orange-500/12 border border-amber-200/80 dark:border-orange-400/35 px-3 py-2">
@@ -945,6 +1152,89 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </div>
               )}
 
+              {/* Ek Bilgiler / Linkler */}
+              {editingExtraInfo && canWritePlaceOrReview ? (
+                <form
+                  onSubmit={(e) => void handleSaveExtraInfo(e)}
+                  className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-3 space-y-2"
+                >
+                  <label
+                    htmlFor="detail-extra-info"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                    <span>Ek Bilgiler / Linkler</span>
+                  </label>
+                  <textarea
+                    id="detail-extra-info"
+                    rows={3}
+                    maxLength={STORAGE_LIMITS.EXTRA_INFO_MAX}
+                    value={extraInfoDraft}
+                    onChange={(e) => setExtraInfoDraft(e.target.value)}
+                    placeholder="Menü linki, rezervasyon adresi, çalışma saatleri veya ekstra notlar..."
+                    className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingExtraInfo(false);
+                        setExtraInfoDraft(place.extraInfo || '');
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                    >
+                      İptal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingExtraInfo}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                    >
+                      {savingExtraInfo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Kaydet</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                      <FileText className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <span>Ek Bilgiler / Linkler</span>
+                    </span>
+                    {canWritePlaceOrReview ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingExtraInfo(true)}
+                        className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
+                      >
+                        {place.extraInfo ? 'Düzenle' : 'Ekle'}
+                      </button>
+                    ) : (
+                      onRequestSignIn && (
+                        <button
+                          type="button"
+                          onClick={onRequestSignIn}
+                          className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
+                        >
+                          Düzenlemek için giriş yap
+                        </button>
+                      )
+                    )}
+                  </div>
+                  {place.extraInfo ? (
+                    <LinkifiedText
+                      text={place.extraInfo}
+                      className="text-xs text-slate-700 dark:text-zinc-200"
+                    />
+                  ) : (
+                    <p className="text-xs text-slate-500 dark:text-zinc-400">
+                      Ek bilgi veya bağlantı eklenmemiş
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Ürün Çeşidi (Çoklu), Bölge ve Mekan Türü Güncelleme */}
               {!editingMeta ? (
                 <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-1.5">
@@ -993,22 +1283,61 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               ) : (
                 <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-3.5 space-y-3">
                   <div className="space-y-1.5">
-                    <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">Mekan Türü</span>
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">Mekân Türü</span>
                     <div className="flex flex-wrap gap-1.5">
-                      {(Object.keys(CATEGORY_LABELS) as PlaceCategory[]).map((cat) => (
+                      {BUILT_IN_CATEGORY_KEYS.map((cat) => (
                         <button
                           key={cat}
                           type="button"
                           onClick={() => setCategoryDraft(cat)}
                           className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                            categoryDraft === cat
+                            getCategoryLabel(categoryDraft) === getCategoryLabel(cat)
                               ? 'bg-slate-900 dark:bg-emerald-700 text-white border-slate-900 dark:border-emerald-700'
                               : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
                           }`}
                         >
-                          {CATEGORY_LABELS[cat]}
+                          {getCategoryLabel(cat)}
                         </button>
                       ))}
+                      {!BUILT_IN_CATEGORY_KEYS.some(
+                        (k) =>
+                          k.toLocaleLowerCase('tr') === categoryDraft.toLocaleLowerCase('tr') ||
+                          getCategoryLabel(k).toLocaleLowerCase('tr') ===
+                            getCategoryLabel(categoryDraft).toLocaleLowerCase('tr')
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => setCategoryDraft(categoryDraft)}
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border bg-slate-900 dark:bg-emerald-700 text-white border-slate-900 dark:border-emerald-700 whitespace-nowrap"
+                        >
+                          {getCategoryLabel(categoryDraft)}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <input
+                        type="text"
+                        maxLength={STORAGE_LIMITS.CATEGORY_MAX}
+                        value={customCategoryInput}
+                        onChange={(e) => setCustomCategoryInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomCategory();
+                          }
+                        }}
+                        placeholder="Yeni mekân türü ekle..."
+                        className="flex-1 min-h-[38px] px-3 py-1 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-sm sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomCategory}
+                        disabled={!customCategoryInput.trim()}
+                        className="min-h-[38px] inline-flex items-center gap-1 px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-40"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                        <span>Ekle</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1115,6 +1444,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         setLocationDraft(place.locationArea || '');
                         setCategoryDraft(place.category);
                         setCustomCuisineInput('');
+                        setCustomCategoryInput('');
                       }}
                       className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
                     >
@@ -1130,6 +1460,87 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <span>Değişiklikleri Kaydet</span>
                     </button>
                   </div>
+                </div>
+              )}
+
+              {/* Mekân Detayları (WC & Personel) */}
+              {editingAmenities && canWritePlaceOrReview ? (
+                <div className="space-y-2">
+                  <AmenitiesInput value={amenitiesDraft} onChange={setAmenitiesDraft} />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAmenities(false);
+                        setAmenitiesDraft(place.amenities || {});
+                      }}
+                      className="min-h-[36px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                    >
+                      İptal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingAmenities}
+                      onClick={() => void handleSaveAmenities()}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                    >
+                      {savingAmenities && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Kaydet</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                      <Users className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <span>Mekân Detayları</span>
+                    </span>
+                    {canWritePlaceOrReview ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingAmenities(true)}
+                        className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
+                      >
+                        {place.amenities &&
+                        Object.values(place.amenities).some((v) => typeof v === 'boolean')
+                          ? 'Güncelle'
+                          : 'Ekle'}
+                      </button>
+                    ) : (
+                      onRequestSignIn && (
+                        <button
+                          type="button"
+                          onClick={onRequestSignIn}
+                          className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
+                        >
+                          Düzenlemek için giriş yap
+                        </button>
+                      )
+                    )}
+                  </div>
+                  {place.amenities &&
+                  Object.values(place.amenities).some((v) => typeof v === 'boolean') ? (
+                    <AmenitiesDisplay amenities={place.amenities} />
+                  ) : (
+                    <p className="text-xs text-slate-500 dark:text-zinc-400">
+                      WC ve personel bilgileri henüz eklenmemiş
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Hizmet Değerlendirme Özeti (Renk Geçişli Çubuk) */}
+              {hasServiceRatings && (
+                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2.5 space-y-2.5">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    <span>Hizmet Değerlendirme Ortalaması</span>
+                  </span>
+                  <ServiceRatingsDisplay
+                    ratings={place.serviceRatingsAvg}
+                    counts={place.serviceRatingsCounts}
+                  />
                 </div>
               )}
             </div>
@@ -1230,6 +1641,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     </div>
 
                     <PhotoUploader photos={photos} onChange={setPhotos} />
+
+                    <ServiceRatingsInput value={serviceRatings} onChange={setServiceRatings} />
+
+                    <AmenitiesInput value={reviewAmenities} onChange={setReviewAmenities} />
+
+                    <ReceiptUploader
+                      receiptImage={receiptImage}
+                      receiptNote={receiptNote}
+                      onImageChange={setReceiptImage}
+                      onNoteChange={setReceiptNote}
+                    />
 
                     {error && (
                       <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
@@ -1344,6 +1766,20 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                               className="w-full px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <PhotoUploader photos={editReviewPhotos} onChange={setEditReviewPhotos} />
+                            <ServiceRatingsInput
+                              value={editReviewServiceRatings}
+                              onChange={setEditReviewServiceRatings}
+                            />
+                            <AmenitiesInput
+                              value={editReviewAmenities}
+                              onChange={setEditReviewAmenities}
+                            />
+                            <ReceiptUploader
+                              receiptImage={editReviewReceiptImage}
+                              receiptNote={editReviewReceiptNote}
+                              onImageChange={setEditReviewReceiptImage}
+                              onNoteChange={setEditReviewReceiptNote}
+                            />
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
@@ -1420,6 +1856,48 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <p className="text-sm text-slate-700 dark:text-zinc-200 leading-relaxed whitespace-pre-line">
                           {rev.comment}
                         </p>
+
+                        {rev.serviceRatings &&
+                          Object.keys(rev.serviceRatings).length > 0 && (
+                            <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5">
+                              <ServiceRatingsDisplay ratings={rev.serviceRatings} compact />
+                            </div>
+                          )}
+
+                        {rev.amenities &&
+                          Object.values(rev.amenities).some((v) => typeof v === 'boolean') && (
+                            <AmenitiesDisplay amenities={rev.amenities} />
+                          )}
+
+                        {(rev.receiptImage || rev.receiptNote) && (
+                          <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5 flex items-center gap-3">
+                            {rev.receiptImage && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImage(rev.receiptImage || null)}
+                                className="w-16 aspect-[4/3] rounded-lg overflow-hidden border border-[var(--app-border)] bg-[var(--app-surface)] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                              >
+                                <img
+                                  src={rev.receiptImage}
+                                  alt="Adisyon veya ödeme belgesi"
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                <Receipt className="w-3.5 h-3.5 shrink-0" />
+                                <span>Adisyon / Fiş / Ödeme Belgesi</span>
+                              </span>
+                              {rev.receiptNote && (
+                                <p className="text-xs text-slate-600 dark:text-zinc-300 break-words">
+                                  {rev.receiptNote}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
 
                         {rev.photos && rev.photos.length > 0 && (
                           <div className="grid grid-cols-3 gap-2 pt-1">

@@ -23,7 +23,7 @@ export interface AutoFillPlaceResult {
   error?: string;
 }
 
-const VALID_CATEGORIES = new Set<PlaceCategory>([
+const VALID_CATEGORIES = new Set<string>([
   'restaurant',
   'esnaf',
   'cafe',
@@ -32,6 +32,10 @@ const VALID_CATEGORIES = new Set<PlaceCategory>([
   'bufe',
   'bar',
   'pastane',
+  'hamburger',
+  'kasap',
+  'sarkuteri',
+  'isletme',
 ]);
 
 export async function fetchPlaceAutoFill(
@@ -96,11 +100,14 @@ export async function fetchPlaceAutoFill(
       return empty;
     }
 
-    const category =
-      typeof payload.category === 'string' &&
-      VALID_CATEGORIES.has(payload.category as PlaceCategory)
-        ? (payload.category as PlaceCategory)
-        : null;
+    const rawCategory = typeof payload.category === 'string' ? payload.category.trim() : '';
+    const lowerCategory = rawCategory.toLocaleLowerCase('tr');
+    const category: PlaceCategory | null =
+      lowerCategory === 'hamburger' || lowerCategory === 'hamburger restoranı'
+        ? 'hamburger'
+        : VALID_CATEGORIES.has(lowerCategory)
+          ? (lowerCategory as PlaceCategory)
+          : null;
 
     const cuisineTypes = Array.isArray(payload.cuisineTypes)
       ? payload.cuisineTypes

@@ -13,10 +13,12 @@ import {
   Flame,
   Loader2,
   MapPin,
+  Receipt,
   Share2,
   Star,
   Store,
   Trash2,
+  Users,
   Utensils,
   Wine,
 } from 'lucide-react';
@@ -24,7 +26,7 @@ import { PriceRatingDisplay } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
 import { formatDistanceLabel, getPromoPlatformLabel } from '../lib/mapsLink';
 import { isLocalDeviceRecord, type CloudActor } from '../lib/placeRepository';
-import { CATEGORY_LABELS, type PlaceCategory, type PlaceItem } from '../types/place';
+import { getCategoryLabel, type PlaceCategory, type PlaceItem } from '../types/place';
 
 export interface PlaceCardProps {
   place: PlaceItem;
@@ -75,23 +77,30 @@ function CategoryIllustration({
   category: PlaceCategory;
   className?: string;
 }) {
-  switch (category) {
-    case 'cafe':
-      return <Coffee className={className} />;
-    case 'pastane':
-    case 'bakery':
-      return <Croissant className={className} />;
-    case 'bar':
-      return <Wine className={className} />;
-    case 'bufe':
-      return <Flame className={className} />;
-    case 'esnaf':
-      return <Store className={className} />;
-    case 'restaurant':
-    case 'bistro':
-    default:
-      return <Utensils className={className} />;
+  const lower = (category || '').toLocaleLowerCase('tr');
+  if (lower === 'cafe') {
+    return <Coffee className={className} />;
   }
+  if (lower === 'pastane' || lower === 'bakery') {
+    return <Croissant className={className} />;
+  }
+  if (lower === 'bar') {
+    return <Wine className={className} />;
+  }
+  if (lower === 'bufe' || lower === 'hamburger' || lower.includes('hamburger')) {
+    return <Flame className={className} />;
+  }
+  if (
+    lower === 'esnaf' ||
+    lower === 'kasap' ||
+    lower === 'sarkuteri' ||
+    lower === 'şarküteri' ||
+    lower === 'isletme' ||
+    lower === 'işletme'
+  ) {
+    return <Store className={className} />;
+  }
+  return <Utensils className={className} />;
 }
 
 export const PlaceCard: React.FC<PlaceCardProps> = ({
@@ -116,6 +125,9 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   }, [place.coverImage]);
 
   const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
+  const visitorCount = !isWishlist
+    ? place.visitorCount ?? (place.reviewCount > 0 ? 1 : 0)
+    : 0;
   const canToggleAsWishlist = Boolean(actor) && !isMyReviewed;
   const canDeletePlace = actor
     ? place.ownerId === actor.uid
@@ -127,6 +139,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
     hasPromoLink && place.promoUrl ? getPromoPlatformLabel(place.promoUrl) : null;
 
   const hasPhoto = Boolean(place.coverImage && !imgError);
+  const categoryLabel = getCategoryLabel(place.category);
 
   // Neutral stone/slate surface when logged out OR when logged-in user has not claimed the place yet.
   // Personal transparent pastel tones only appear when logged in for the user's own statuses:
@@ -238,7 +251,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             />
             <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-[11px] font-medium text-white/95">
               <span className="truncate drop-shadow-xs">
-                {place.locationArea || CATEGORY_LABELS[place.category]}
+                {place.locationArea || categoryLabel}
               </span>
               {distanceKm !== null && (
                 <span className="font-mono tabular-nums shrink-0 drop-shadow-xs">
@@ -259,7 +272,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
-                  {CATEGORY_LABELS[place.category]}
+                  {categoryLabel}
                 </p>
                 <p className="text-[11px] text-slate-600/90 dark:text-zinc-300/90 flex items-center gap-1 mt-0.5 min-w-0">
                   <Camera className="w-3 h-3 shrink-0" />
@@ -296,12 +309,12 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                   ·
                 </span>
                 <span className="text-slate-600 dark:text-zinc-300 font-medium truncate">
-                  {CATEGORY_LABELS[place.category]}
+                  {categoryLabel}
                 </span>
               </>
             ) : (
               <span className="font-medium truncate">
-                {CATEGORY_LABELS[place.category]}
+                {categoryLabel}
               </span>
             )}
           </div>
@@ -405,17 +418,41 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           </p>
         </button>
 
-        {/* Author */}
-        <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-          Ekleyen: {place.authorName}
-          {actor && place.ownerId === actor.uid ? ' (Siz)' : ''}
-          {actor && place.ownerId !== actor.uid && isMyReviewed && (
-            <span className="text-emerald-800 dark:text-emerald-400 font-semibold">
-              {' '}
-              · Değerlendirdiniz
-            </span>
+        {/* Author & Visitor Count */}
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+          <p className="truncate min-w-0">
+            Ekleyen: {place.authorName}
+            {actor && place.ownerId === actor.uid ? ' (Siz)' : ''}
+            {actor && place.ownerId !== actor.uid && isMyReviewed && (
+              <span className="text-emerald-800 dark:text-emerald-400 font-semibold">
+                {' '}
+                · Değerlendirdiniz
+              </span>
+            )}
+          </p>
+          {!isWishlist && (visitorCount > 0 || place.hasReceipt) && (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              {visitorCount > 0 && (
+                <span
+                  title={`Bu mekân ${visitorCount} kullanıcı tarafından tercih edildi.`}
+                  className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-zinc-300 tabular-nums whitespace-nowrap"
+                >
+                  <Users className="w-3 h-3 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <span>{visitorCount} tercih</span>
+                </span>
+              )}
+              {place.hasReceipt && (
+                <span
+                  title="Adisyon / Fiş / Ödeme Belgesi mevcut"
+                  aria-label="Adisyon / Fiş mevcut"
+                  className="inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400"
+                >
+                  <Receipt className="w-3.5 h-3.5 shrink-0" />
+                </span>
+              )}
+            </div>
           )}
-        </p>
+        </div>
 
         {/* Action Bar */}
         <div className="pt-2.5 mt-auto border-t border-slate-900/10 dark:border-white/10 flex flex-col gap-2">

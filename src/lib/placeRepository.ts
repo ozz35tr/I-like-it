@@ -6,9 +6,11 @@ import {
   deleteLocalReviewFromPlace,
   exportDatabaseBackup,
   importBackupToLocal,
+  markLocalVisitedAsWishlist,
   readLocalHiddenWishlistIds,
   subscribeLocalPlaceReviews,
   subscribeLocalPlaces,
+  updateLocalPlaceDetails,
   updateLocalPlaceMapsUrl,
   updateLocalPlacePromoUrl,
   updateLocalPlaceTagsAndLocation,
@@ -23,6 +25,8 @@ import {
   deleteReviewFromPlace,
   exportFirestoreBackup,
   importBackupToFirestore,
+  markVisitedPlaceAsWishlist,
+  migrateLegacyHamburgerCategories,
   removeFromUserWishlist,
   subscribeFirestoreHiddenWishlistIds,
   subscribePlaceReviews,
@@ -30,17 +34,19 @@ import {
   subscribeUserWishlistPlaces,
   syncUserWishlistToShared,
   toggleFirestoreWishlistPlaceHidden,
+  updatePlaceDetails as updateFirestorePlaceDetails,
   updatePlaceMapsUrl,
   updatePlacePromoUrl,
   updatePlaceTagsAndLocation,
   updateReviewInPlace,
   type AddReviewInput,
   type CreatePlaceInput,
+  type UpdatePlaceDetailsInput,
   type UpdatePlaceTagsAndLocationInput,
   type UpdateReviewInput,
 } from './placesService';
 
-export { clearFirestoreReadCaches, syncUserWishlistToShared };
+export { clearFirestoreReadCaches, migrateLegacyHamburgerCategories, syncUserWishlistToShared };
 
 export interface CloudActor {
   uid: string;
@@ -334,6 +340,18 @@ export async function updatePlaceMetadata(
   return updateLocalPlaceTagsAndLocation(placeId, input);
 }
 
+export async function updatePlaceDetails(
+  actor: CloudActor | null | undefined,
+  placeId: string,
+  input: UpdatePlaceDetailsInput,
+  isWishlist?: boolean
+): Promise<void> {
+  if (actor) {
+    return updateFirestorePlaceDetails(placeId, input, actor.uid, isWishlist);
+  }
+  return updateLocalPlaceDetails(placeId, input);
+}
+
 export async function addReview(
   actor: CloudActor | null | undefined,
   input: AddReviewInput
@@ -374,6 +392,16 @@ export async function toggleExistingPlaceWishlist(
     return addExistingPlaceToWishlist(actor.uid, actor.authorName, sourcePlace);
   }
   return removeFromUserWishlist(actor.uid, sourcePlace.id);
+}
+
+export async function markPlaceAsWishlist(
+  actor: CloudActor | null | undefined,
+  sourcePlace: PlaceItem
+): Promise<void> {
+  if (actor) {
+    return markVisitedPlaceAsWishlist(actor.uid, actor.authorName, sourcePlace);
+  }
+  return markLocalVisitedAsWishlist(sourcePlace.id);
 }
 
 export async function removePlace(

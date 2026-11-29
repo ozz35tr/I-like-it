@@ -7,12 +7,14 @@ interface PhotoUploaderProps {
   photos: string[];
   onChange: (photos: string[]) => void;
   maxPhotos?: number;
+  label?: string;
 }
 
 export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
   photos,
   onChange,
   maxPhotos = STORAGE_LIMITS.MAX_PHOTOS,
+  label,
 }) => {
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -54,7 +56,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">
-          Fotoğraflar (en fazla {maxPhotos})
+          {label || `Fotoğraflar (en fazla ${maxPhotos})`}
         </span>
         <span className="font-mono text-xs text-slate-400 dark:text-zinc-400 tabular-nums">
           {photos.length}/{maxPhotos}

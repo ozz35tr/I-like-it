@@ -17,10 +17,17 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
+  BUILT_IN_CATEGORY_KEYS,
+  CATEGORY_LABELS,
+  SERVICE_RATING_CRITERIA,
   STORAGE_LIMITS,
+  type BuiltInPlaceCategory,
+  type PlaceAmenities,
   type PlaceCategory,
   type PlaceItem,
   type ReviewItem,
+  type ServiceRatingKey,
+  type ServiceRatings,
   type VisitStatus,
 } from '../types/place';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -38,8 +45,8 @@ const CACHE_KEY_SHARED_PLACES = 'gourmand_cache_shared_places_v1';
 const CACHE_KEY_WISHLIST_PREFIX = 'gourmand_cache_wishlist_v1_';
 const CACHE_KEY_HIDDEN_IDS_PREFIX = 'gourmand_cache_hidden_ids_v1_';
 const CACHE_KEY_REVIEW_LOOKUP_PREFIX = 'gourmand_cache_review_lookup_v1_';
-const FLAG_KEY_LEGACY_WISHLIST_DONE_PREFIX = 'gourmand_flag_legacy_wish_done_v1_';
 const FLAG_KEY_LEGACY_PERSONAL_ZERO_PREFIX = 'gourmand_flag_legacy_personal_zero_v1_';
+const FLAG_KEY_HAMBURGER_MIGRATED_PREFIX = 'gourmand_flag_hamburger_cat_v1_';
 
 function readStorageJson<T>(key: string): T | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
@@ -103,19 +110,182 @@ export function resolveSafeAuthorName(
 }
 
 export function normalizeCategory(raw: unknown): PlaceCategory {
+  if (typeof raw !== 'string') return 'restaurant';
+  const clean = raw.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+  if (!clean) return 'restaurant';
+
+  const lower = clean.toLocaleLowerCase('tr');
   if (
-    raw === 'restaurant' ||
-    raw === 'esnaf' ||
-    raw === 'cafe' ||
-    raw === 'bakery' ||
-    raw === 'bistro' ||
-    raw === 'bufe' ||
-    raw === 'bar' ||
-    raw === 'pastane'
+    lower === 'hamburger' ||
+    lower === 'hamburger restoranı' ||
+    lower === 'hamburger restorani'
   ) {
-    return raw;
+    return 'hamburger';
   }
-  return 'restaurant';
+  if (lower === 'kasap') return 'kasap';
+  if (lower === 'şarküteri' || lower === 'sarkuteri') return 'sarkuteri';
+  if (lower === 'işletme' || lower === 'isletme') return 'isletme';
+
+  for (const key of BUILT_IN_CATEGORY_KEYS) {
+    if (key.toLocaleLowerCase('tr') === lower) {
+      return key;
+    }
+    const label = CATEGORY_LABELS[key as BuiltInPlaceCategory];
+    if (label.toLocaleLowerCase('tr') === lower) {
+      return key;
+    }
+  }
+
+  return clean;
+}
+
+export function normalizeAmenities(raw: unknown): PlaceAmenities | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: PlaceAmenities = {};
+  let hasAny = false;
+  for (const key of ['hasWc', 'wcClean', 'staffFriendly', 'staffAttentive'] as const) {
+    const val = obj[key];
+    if (typeof val === 'boolean') {
+      out[key] = val;
+      hasAny = true;
+    } else if (val === null) {
+      out[key] = null;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+export function normalizeAmenitiesForSave(raw: unknown): PlaceAmenities | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: PlaceAmenities = {};
+  let hasKey = false;
+  for (const key of ['hasWc', 'wcClean', 'staffFriendly', 'staffAttentive'] as const) {
+    const val = obj[key];
+    if (typeof val === 'boolean' || val === null) {
+      out[key] = val;
+      hasKey = true;
+    }
+  }
+  return hasKey ? out : undefined;
+}
+
+export function normalizeServiceRatings(raw: unknown): ServiceRatings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: ServiceRatings = {};
+  let hasAny = false;
+  for (const { key } of SERVICE_RATING_CRITERIA) {
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 1 && val <= 5) {
+      out[key] = Math.round(val);
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+function normalizeServiceRatingsNumericMap(raw: unknown, maxVal: number): ServiceRatings {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  const out: ServiceRatings = {};
+  for (const { key } of SERVICE_RATING_CRITERIA) {
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= maxVal) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export function computeReviewAggregates(
+  reviews: ReviewItem[],
+  existingAmenities?: PlaceAmenities,
+  fallbackCover = ''
+): {
+  avgRating: number;
+  reviewCount: number;
+  ratingSum: number;
+  avgPriceRating: number;
+  priceRatingCount: number;
+  priceRatingSum: number;
+  visitorCount: number;
+  hasReceipt: boolean;
+  amenities: PlaceAmenities;
+  serviceRatingsAvg: ServiceRatings;
+  serviceRatingsCounts: ServiceRatings;
+  serviceRatingsSums: ServiceRatings;
+  latestComment: string;
+  coverImage: string;
+} {
+  const sorted = [...reviews].sort((a, b) => b.createdAt - a.createdAt);
+  const reviewCount = sorted.length;
+  const ratingSum = sorted.reduce((acc, r) => acc + r.rating, 0);
+  const avgRating = reviewCount > 0 ? Math.round((ratingSum / reviewCount) * 100) / 100 : 0;
+
+  const priceReviews = sorted.filter((r) => typeof r.priceRating === 'number');
+  const priceRatingCount = priceReviews.length;
+  const priceRatingSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
+  const avgPriceRating =
+    priceRatingCount > 0 ? Math.round((priceRatingSum / priceRatingCount) * 100) / 100 : 0;
+
+  const visitorIds = new Set(sorted.map((r) => r.ownerId).filter(Boolean));
+  const visitorCount = visitorIds.size;
+  const hasReceipt = sorted.some((r) => Boolean(r.receiptImage || r.receiptNote));
+
+  const sums: ServiceRatings = {};
+  const counts: ServiceRatings = {};
+  const avg: ServiceRatings = {};
+
+  for (const { key } of SERVICE_RATING_CRITERIA) {
+    let s = 0;
+    let c = 0;
+    for (const r of sorted) {
+      const val = r.serviceRatings?.[key as ServiceRatingKey];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 1 && val <= 5) {
+        s += val;
+        c += 1;
+      }
+    }
+    if (c > 0) {
+      sums[key] = s;
+      counts[key] = c;
+      avg[key] = Math.round((s / c) * 100) / 100;
+    }
+  }
+
+  const mergedAmenities: PlaceAmenities = { ...(existingAmenities || {}) };
+  // Apply from oldest to newest so latest explicit boolean answers take precedence
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const revAm = sorted[i].amenities;
+    if (!revAm) continue;
+    for (const key of ['hasWc', 'wcClean', 'staffFriendly', 'staffAttentive'] as const) {
+      if (typeof revAm[key] === 'boolean') {
+        mergedAmenities[key] = revAm[key];
+      }
+    }
+  }
+
+  const latestComment = sorted[0]?.comment ?? '';
+  const coverImage = sorted.find((r) => r.photos.length > 0)?.photos[0] ?? fallbackCover;
+
+  return {
+    avgRating,
+    reviewCount,
+    ratingSum,
+    avgPriceRating,
+    priceRatingCount,
+    priceRatingSum,
+    visitorCount,
+    hasReceipt,
+    amenities: mergedAmenities,
+    serviceRatingsAvg: avg,
+    serviceRatingsCounts: counts,
+    serviceRatingsSums: sums,
+    latestComment,
+    coverImage,
+  };
 }
 
 export function normalizeCuisineTags(
@@ -178,6 +348,19 @@ function normalizePriceRating(raw: unknown): 1 | 2 | 3 | 4 | 5 | undefined {
 
 function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(data.cuisineTypes, data.cuisineType);
+  const reviewCount = typeof data.reviewCount === 'number' ? data.reviewCount : 0;
+  const visitStatus: VisitStatus = data.visitStatus === 'wishlist' ? 'wishlist' : 'visited';
+  const visitorCount =
+    typeof data.visitorCount === 'number' && Number.isFinite(data.visitorCount)
+      ? data.visitorCount
+      : visitStatus === 'visited' && reviewCount > 0
+        ? 1
+        : 0;
+  const hiddenByCount =
+    typeof data.hiddenByCount === 'number' && Number.isFinite(data.hiddenByCount)
+      ? data.hiddenByCount
+      : 0;
+
   return {
     id,
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
@@ -187,7 +370,7 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
         : 'Kullanıcı',
     name: typeof data.name === 'string' ? data.name : 'Mekan',
     category: normalizeCategory(data.category),
-    visitStatus: data.visitStatus === 'wishlist' ? 'wishlist' : 'visited',
+    visitStatus,
     cuisineType,
     cuisineTypes,
     locationArea:
@@ -198,14 +381,25 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
     lng: normalizeCoord(data.lng, -180, 180),
     mapsUrl: typeof data.mapsUrl === 'string' ? data.mapsUrl : '',
     promoUrl: typeof data.promoUrl === 'string' ? data.promoUrl : '',
+    extraInfo:
+      typeof data.extraInfo === 'string'
+        ? data.extraInfo.slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX)
+        : '',
     coverImage: typeof data.coverImage === 'string' ? data.coverImage : '',
     latestComment: typeof data.latestComment === 'string' ? data.latestComment : '',
     avgRating: typeof data.avgRating === 'number' ? data.avgRating : 0,
-    reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 0,
+    reviewCount,
     ratingSum: typeof data.ratingSum === 'number' ? data.ratingSum : 0,
     avgPriceRating: typeof data.avgPriceRating === 'number' ? data.avgPriceRating : 0,
     priceRatingCount: typeof data.priceRatingCount === 'number' ? data.priceRatingCount : 0,
     priceRatingSum: typeof data.priceRatingSum === 'number' ? data.priceRatingSum : 0,
+    visitorCount,
+    hiddenByCount,
+    hasReceipt: Boolean(data.hasReceipt),
+    amenities: normalizeAmenities(data.amenities),
+    serviceRatingsAvg: normalizeServiceRatingsNumericMap(data.serviceRatingsAvg, 5),
+    serviceRatingsCounts: normalizeServiceRatingsNumericMap(data.serviceRatingsCounts, 10000),
+    serviceRatingsSums: normalizeServiceRatingsNumericMap(data.serviceRatingsSums, 50000),
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -213,6 +407,17 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
 
 function mapReviewDoc(id: string, data: DocumentData): ReviewItem {
   const priceRating = normalizePriceRating(data.priceRating);
+  const receiptImage =
+    typeof data.receiptImage === 'string' && data.receiptImage.length <= 160000
+      ? data.receiptImage
+      : '';
+  const receiptNote =
+    typeof data.receiptNote === 'string'
+      ? data.receiptNote.slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX)
+      : '';
+  const amenities = normalizeAmenities(data.amenities);
+  const serviceRatings = normalizeServiceRatings(data.serviceRatings);
+
   return {
     id,
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
@@ -230,6 +435,10 @@ function mapReviewDoc(id: string, data: DocumentData): ReviewItem {
     photos: Array.isArray(data.photos)
       ? data.photos.filter((x): x is string => typeof x === 'string').slice(0, STORAGE_LIMITS.MAX_PHOTOS)
       : [],
+    ...(receiptImage ? { receiptImage } : {}),
+    ...(receiptNote ? { receiptNote } : {}),
+    ...(amenities ? { amenities } : {}),
+    ...(serviceRatings ? { serviceRatings } : {}),
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -261,9 +470,6 @@ const sharedPlacesState: CachedListState<PlaceItem> = {
 };
 let sharedPlacesInFlight: Promise<PlaceItem[]> | null = null;
 const sharedPlacesListeners = new Set<(places: PlaceItem[]) => void>();
-
-// Holds any legacy shared wishlist docs detected during fetchSharedPlacesOnce so migration needs 0 extra reads
-let detectedLegacySharedWishlistDocs: QueryDocumentSnapshot<DocumentData>[] | null = null;
 
 const wishlistStates = new Map<string, CachedListState<PlaceItem>>();
 const wishlistInFlight = new Map<string, Promise<PlaceItem[]>>();
@@ -439,7 +645,6 @@ export function clearFirestoreReadCaches(): void {
   sharedPlacesState.items = null;
   sharedPlacesState.fetchedAt = 0;
   sharedPlacesInFlight = null;
-  detectedLegacySharedWishlistDocs = null;
   wishlistStates.clear();
   wishlistInFlight.clear();
   hiddenIdsStates.clear();
@@ -490,7 +695,6 @@ async function fetchSharedPlacesOnce(force = false): Promise<PlaceItem[]> {
   sharedPlacesInFlight = (async () => {
     try {
       const snap = await getDocs(q);
-      const legacyDocs: QueryDocumentSnapshot<DocumentData>[] = [];
       const items: PlaceItem[] = [];
 
       for (const d of snap.docs) {
@@ -575,14 +779,7 @@ export async function findUserReviewedPlaceIds(
 
   for (const place of places) {
     const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
-    if (isWishlist) continue;
-
-    if (place.ownerId === userId) {
-      result.add(place.id);
-      continue;
-    }
-
-    if (place.reviewCount <= 0) continue;
+    if (isWishlist || place.reviewCount <= 0) continue;
 
     const signature = placeSignature(place);
     const memReviews = reviewsCache.get(place.id);
@@ -972,10 +1169,16 @@ export interface CreatePlaceInput {
   lng?: number | null;
   mapsUrl?: string;
   promoUrl?: string;
+  extraInfo?: string;
+  hideInWishlist?: boolean;
   initialRating?: 1 | 2 | 3 | 4 | 5;
   initialPriceRating?: 1 | 2 | 3 | 4 | 5;
   initialComment?: string;
   photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  amenities?: PlaceAmenities;
+  serviceRatings?: ServiceRatings;
 }
 
 export async function createPlaceWithInitialReview(
@@ -996,19 +1199,22 @@ export async function createPlaceWithInitialReview(
   const cleanLng = normalizeCoord(input.lng, -180, 180);
   const cleanMapsUrl = (input.mapsUrl || '').trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX);
   const cleanPromoUrl = (input.promoUrl || '').trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
+  const cleanExtraInfo = (input.extraInfo || '').trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX);
   const cleanComment = (input.initialComment || '').trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
   const cleanPhotos = input.photos
     .filter((p) => typeof p === 'string' && p.length <= 160000)
     .slice(0, STORAGE_LIMITS.MAX_PHOTOS);
   const coverImage = cleanPhotos[0] || '';
+  const cleanAmenities = normalizeAmenities(input.amenities);
   const now = Date.now();
 
   if (visitStatus === 'wishlist') {
     const wishlistPath = `users/${userId}/wishlist/${placeId}`;
+    const hiddenByCount = 0;
     try {
       const batch = writeBatch(db);
 
-      // 1. Write to public shared collection so all users can see it on the main list
+      // 1. Write to public shared collection so non-hidden wishlist cards are visible to community/guests
       batch.set(doc(db, placePath), {
         ownerId: userId,
         authorName: cleanAuthor,
@@ -1023,6 +1229,7 @@ export async function createPlaceWithInitialReview(
         lng: cleanLng,
         mapsUrl: cleanMapsUrl,
         promoUrl: cleanPromoUrl,
+        ...(cleanExtraInfo ? { extraInfo: cleanExtraInfo } : {}),
         coverImage,
         latestComment: cleanComment,
         avgRating: 0,
@@ -1031,6 +1238,10 @@ export async function createPlaceWithInitialReview(
         avgPriceRating: 0,
         priceRatingCount: 0,
         priceRatingSum: 0,
+        visitorCount: 0,
+        hiddenByCount,
+        hasReceipt: false,
+        ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1050,6 +1261,7 @@ export async function createPlaceWithInitialReview(
         lng: cleanLng,
         mapsUrl: cleanMapsUrl,
         promoUrl: cleanPromoUrl,
+        ...(cleanExtraInfo ? { extraInfo: cleanExtraInfo } : {}),
         coverImage,
         latestComment: cleanComment,
         avgRating: 0,
@@ -1078,6 +1290,7 @@ export async function createPlaceWithInitialReview(
         lng: cleanLng,
         mapsUrl: cleanMapsUrl,
         promoUrl: cleanPromoUrl,
+        extraInfo: cleanExtraInfo,
         coverImage,
         latestComment: cleanComment,
         avgRating: 0,
@@ -1086,6 +1299,10 @@ export async function createPlaceWithInitialReview(
         avgPriceRating: 0,
         priceRatingCount: 0,
         priceRatingSum: 0,
+        visitorCount: 0,
+        hiddenByCount,
+        hasReceipt: false,
+        ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -1109,6 +1326,27 @@ export async function createPlaceWithInitialReview(
   const rating: 1 | 2 | 3 | 4 | 5 = input.initialRating || 5;
   const priceRating = normalizePriceRating(input.initialPriceRating);
   const finalComment = cleanComment.length >= STORAGE_LIMITS.COMMENT_MIN ? cleanComment : 'Ziyaret notu';
+  const cleanReceiptImage =
+    typeof input.receiptImage === 'string' && input.receiptImage.length <= 160000
+      ? input.receiptImage
+      : '';
+  const cleanReceiptNote = (input.receiptNote || '').trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanServiceRatings = normalizeServiceRatings(input.serviceRatings);
+  const hasReceipt = Boolean(cleanReceiptImage || cleanReceiptNote);
+
+  const serviceCounts: ServiceRatings = {};
+  const serviceSums: ServiceRatings = {};
+  const serviceAvg: ServiceRatings = {};
+  if (cleanServiceRatings) {
+    for (const [k, v] of Object.entries(cleanServiceRatings)) {
+      if (typeof v === 'number') {
+        const key = k as ServiceRatingKey;
+        serviceCounts[key] = 1;
+        serviceSums[key] = v;
+        serviceAvg[key] = v;
+      }
+    }
+  }
 
   const batch = writeBatch(db);
   batch.set(doc(db, placePath), {
@@ -1125,6 +1363,7 @@ export async function createPlaceWithInitialReview(
     lng: cleanLng,
     mapsUrl: cleanMapsUrl,
     promoUrl: cleanPromoUrl,
+    ...(cleanExtraInfo ? { extraInfo: cleanExtraInfo } : {}),
     coverImage,
     latestComment: finalComment,
     avgRating: rating,
@@ -1133,6 +1372,13 @@ export async function createPlaceWithInitialReview(
     avgPriceRating: priceRating ?? 0,
     priceRatingCount: priceRating ? 1 : 0,
     priceRatingSum: priceRating ?? 0,
+    visitorCount: 1,
+    hiddenByCount: 0,
+    hasReceipt,
+    ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+    serviceRatingsAvg: serviceAvg,
+    serviceRatingsCounts: serviceCounts,
+    serviceRatingsSums: serviceSums,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1146,6 +1392,10 @@ export async function createPlaceWithInitialReview(
     ...(priceRating ? { priceRating } : {}),
     comment: finalComment,
     photos: cleanPhotos,
+    ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+    ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+    ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1167,6 +1417,7 @@ export async function createPlaceWithInitialReview(
       lng: cleanLng,
       mapsUrl: cleanMapsUrl,
       promoUrl: cleanPromoUrl,
+      extraInfo: cleanExtraInfo,
       coverImage,
       latestComment: finalComment,
       avgRating: rating,
@@ -1175,6 +1426,13 @@ export async function createPlaceWithInitialReview(
       avgPriceRating: priceRating ?? 0,
       priceRatingCount: priceRating ? 1 : 0,
       priceRatingSum: priceRating ?? 0,
+      visitorCount: 1,
+      hiddenByCount: 0,
+      hasReceipt,
+      ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+      serviceRatingsAvg: serviceAvg,
+      serviceRatingsCounts: serviceCounts,
+      serviceRatingsSums: serviceSums,
       createdAt: now,
       updatedAt: now,
     };
@@ -1188,6 +1446,10 @@ export async function createPlaceWithInitialReview(
       ...(priceRating ? { priceRating } : {}),
       comment: finalComment,
       photos: cleanPhotos,
+      ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+      ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+      ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+      ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -1539,12 +1801,85 @@ export async function updatePlaceTagsAndLocation(
   }
 }
 
+export interface UpdatePlaceDetailsInput {
+  extraInfo?: string;
+  amenities?: PlaceAmenities;
+}
+
+export async function updatePlaceDetails(
+  placeId: string,
+  input: UpdatePlaceDetailsInput,
+  userId?: string,
+  _isWishlist?: boolean
+): Promise<void> {
+  const sharedPath = `places/${placeId}`;
+  const wishPath = userId ? `users/${userId}/wishlist/${placeId}` : null;
+  let activePath = sharedPath;
+
+  const sharedPayload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  const wishPayload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  const localPatch: Partial<PlaceItem> = {};
+  let hasWishUpdates = false;
+
+  if (input.extraInfo !== undefined) {
+    const cleanExtra = input.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX);
+    sharedPayload.extraInfo = cleanExtra;
+    wishPayload.extraInfo = cleanExtra;
+    localPatch.extraInfo = cleanExtra;
+    hasWishUpdates = true;
+  }
+
+  if (input.amenities !== undefined) {
+    const cleanAmenities = normalizeAmenitiesForSave(input.amenities);
+    if (cleanAmenities) {
+      sharedPayload.amenities = cleanAmenities;
+      localPatch.amenities = cleanAmenities;
+    }
+  }
+
+  try {
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    if (wishPath && hasWishUpdates) {
+      activePath = wishPath;
+      const wishSnap = await getDoc(doc(db, wishPath));
+      if (wishSnap.exists()) {
+        batch.update(doc(db, wishPath), wishPayload);
+        writeCount += 1;
+      }
+    }
+
+    activePath = sharedPath;
+    const sharedSnap = await getDoc(doc(db, sharedPath));
+    if (sharedSnap.exists()) {
+      batch.update(doc(db, sharedPath), sharedPayload);
+      writeCount += 1;
+    }
+
+    if (writeCount > 0) {
+      await batch.commit();
+    }
+    patchPlaceInLocalStores(placeId, localPatch, userId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, activePath);
+  }
+}
+
 export interface AddReviewInput {
   placeId: string;
   rating: 1 | 2 | 3 | 4 | 5;
   priceRating?: 1 | 2 | 3 | 4 | 5;
   comment: string;
   photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  amenities?: PlaceAmenities;
+  serviceRatings?: ServiceRatings;
 }
 
 export async function addReviewToPlace(
@@ -1563,9 +1898,41 @@ export async function addReviewToPlace(
   const cleanPhotos = input.photos
     .filter((p) => typeof p === 'string' && p.length <= 160000)
     .slice(0, STORAGE_LIMITS.MAX_PHOTOS);
+  const cleanReceiptImage =
+    typeof input.receiptImage === 'string' && input.receiptImage.length <= 160000
+      ? input.receiptImage
+      : '';
+  const cleanReceiptNote = (input.receiptNote || '')
+    .trim()
+    .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanAmenities = normalizeAmenitiesForSave(input.amenities);
+  const cleanServiceRatings = normalizeServiceRatings(input.serviceRatings);
   const now = Date.now();
 
+  const newReview: ReviewItem = {
+    id: reviewId,
+    ownerId: userId,
+    authorName: cleanAuthor,
+    placeId: input.placeId,
+    rating: input.rating,
+    ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
+    comment: cleanComment,
+    photos: cleanPhotos,
+    ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+    ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+    ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+
   try {
+    const knownShared = getKnownSharedPlace(input.placeId);
+    const existingReviews = await fetchPlaceReviewsOnce(
+      input.placeId,
+      knownShared ? placeSignature(knownShared) : undefined
+    ).catch(() => [] as ReviewItem[]);
+
     const outcome = await runTransaction(db, async (tx) => {
       const placeRef = doc(db, placePath);
       const wishRef = doc(db, wishPath);
@@ -1574,19 +1941,23 @@ export async function addReviewToPlace(
       if (snap.exists()) {
         const wishSnap = await tx.get(wishRef);
         const data = snap.data();
-        const nextCount = (typeof data.reviewCount === 'number' ? data.reviewCount : 0) + 1;
-        const nextSum = (typeof data.ratingSum === 'number' ? data.ratingSum : 0) + input.rating;
-        const nextAvg = Math.round((nextSum / nextCount) * 100) / 100;
+        const mappedExisting = mapPlaceDoc(input.placeId, data);
+        const combinedReviews = [newReview, ...existingReviews];
+        const aggs = computeReviewAggregates(
+          combinedReviews,
+          mappedExisting.amenities,
+          mappedExisting.coverImage
+        );
 
-        const prevPriceCount = typeof data.priceRatingCount === 'number' ? data.priceRatingCount : 0;
-        const prevPriceSum = typeof data.priceRatingSum === 'number' ? data.priceRatingSum : 0;
-        const nextPriceCount = prevPriceCount + (cleanPriceRating ? 1 : 0);
-        const nextPriceSum = prevPriceSum + (cleanPriceRating ?? 0);
-        const nextAvgPrice =
-          nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-        const existingCover = typeof data.coverImage === 'string' ? data.coverImage : '';
-        const nextCover = existingCover || cleanPhotos[0] || '';
+        const nextReviewCount = Math.max(
+          aggs.reviewCount,
+          (typeof data.reviewCount === 'number' ? data.reviewCount : 0) + 1
+        );
+        const nextVisitorCount = Math.max(
+          aggs.visitorCount,
+          typeof data.visitorCount === 'number' ? data.visitorCount : 0,
+          1
+        );
 
         tx.set(doc(db, reviewPath), {
           ownerId: userId,
@@ -1597,19 +1968,29 @@ export async function addReviewToPlace(
           ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
           comment: cleanComment,
           photos: cleanPhotos,
+          ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+          ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+          ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+          ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
 
         tx.update(placeRef, {
-          avgRating: nextAvg,
-          reviewCount: nextCount,
-          ratingSum: nextSum,
-          avgPriceRating: nextAvgPrice,
-          priceRatingCount: nextPriceCount,
-          priceRatingSum: nextPriceSum,
-          latestComment: cleanComment,
-          coverImage: nextCover,
+          avgRating: aggs.avgRating,
+          reviewCount: nextReviewCount,
+          ratingSum: aggs.ratingSum,
+          avgPriceRating: aggs.avgPriceRating,
+          priceRatingCount: aggs.priceRatingCount,
+          priceRatingSum: aggs.priceRatingSum,
+          visitorCount: nextVisitorCount,
+          hasReceipt: aggs.hasReceipt,
+          amenities: aggs.amenities,
+          serviceRatingsAvg: aggs.serviceRatingsAvg,
+          serviceRatingsCounts: aggs.serviceRatingsCounts,
+          serviceRatingsSums: aggs.serviceRatingsSums,
+          latestComment: cleanComment || aggs.latestComment,
+          coverImage: mappedExisting.coverImage || aggs.coverImage,
           visitStatus: 'visited',
           updatedAt: serverTimestamp(),
         });
@@ -1620,16 +2001,23 @@ export async function addReviewToPlace(
 
         return {
           promotedFromWishlist: wishSnap.exists(),
+          reviewsAfter: combinedReviews,
           updatedPlace: {
-            ...mapPlaceDoc(input.placeId, data),
-            avgRating: nextAvg,
-            reviewCount: nextCount,
-            ratingSum: nextSum,
-            avgPriceRating: nextAvgPrice,
-            priceRatingCount: nextPriceCount,
-            priceRatingSum: nextPriceSum,
-            latestComment: cleanComment,
-            coverImage: nextCover,
+            ...mappedExisting,
+            avgRating: aggs.avgRating,
+            reviewCount: nextReviewCount,
+            ratingSum: aggs.ratingSum,
+            avgPriceRating: aggs.avgPriceRating,
+            priceRatingCount: aggs.priceRatingCount,
+            priceRatingSum: aggs.priceRatingSum,
+            visitorCount: nextVisitorCount,
+            hasReceipt: aggs.hasReceipt,
+            amenities: aggs.amenities,
+            serviceRatingsAvg: aggs.serviceRatingsAvg,
+            serviceRatingsCounts: aggs.serviceRatingsCounts,
+            serviceRatingsSums: aggs.serviceRatingsSums,
+            latestComment: cleanComment || aggs.latestComment,
+            coverImage: mappedExisting.coverImage || aggs.coverImage,
             visitStatus: 'visited' as const,
             updatedAt: now,
           },
@@ -1670,6 +2058,12 @@ export async function addReviewToPlace(
         typeof wishData.promoUrl === 'string'
           ? wishData.promoUrl.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX)
           : '';
+      const placeExtraInfo =
+        typeof wishData.extraInfo === 'string'
+          ? wishData.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX)
+          : '';
+      const wishAmenities = normalizeAmenities(wishData.amenities);
+      const aggs = computeReviewAggregates([newReview], wishAmenities, nextCover);
 
       tx.set(placeRef, {
         ownerId: userId,
@@ -1685,14 +2079,22 @@ export async function addReviewToPlace(
         lng: placeLng,
         mapsUrl: placeMapsUrl,
         promoUrl: placePromoUrl,
+        extraInfo: placeExtraInfo,
         coverImage: nextCover,
         latestComment: cleanComment,
-        avgRating: input.rating,
-        reviewCount: 1,
-        ratingSum: input.rating,
-        avgPriceRating: cleanPriceRating ?? 0,
-        priceRatingCount: cleanPriceRating ? 1 : 0,
-        priceRatingSum: cleanPriceRating ?? 0,
+        avgRating: aggs.avgRating,
+        reviewCount: aggs.reviewCount,
+        ratingSum: aggs.ratingSum,
+        avgPriceRating: aggs.avgPriceRating,
+        priceRatingCount: aggs.priceRatingCount,
+        priceRatingSum: aggs.priceRatingSum,
+        visitorCount: 1,
+        hiddenByCount: 0,
+        hasReceipt: aggs.hasReceipt,
+        amenities: aggs.amenities,
+        serviceRatingsAvg: aggs.serviceRatingsAvg,
+        serviceRatingsCounts: aggs.serviceRatingsCounts,
+        serviceRatingsSums: aggs.serviceRatingsSums,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1706,6 +2108,10 @@ export async function addReviewToPlace(
         ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
         comment: cleanComment,
         photos: cleanPhotos,
+        ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+        ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+        ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+        ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1714,6 +2120,7 @@ export async function addReviewToPlace(
 
       return {
         promotedFromWishlist: true,
+        reviewsAfter: [newReview],
         updatedPlace: {
           id: input.placeId,
           ownerId: userId,
@@ -1728,35 +2135,29 @@ export async function addReviewToPlace(
           lng: placeLng,
           mapsUrl: placeMapsUrl,
           promoUrl: placePromoUrl,
+          extraInfo: placeExtraInfo,
           coverImage: nextCover,
           latestComment: cleanComment,
-          avgRating: input.rating,
-          reviewCount: 1,
-          ratingSum: input.rating,
-          avgPriceRating: cleanPriceRating ?? 0,
-          priceRatingCount: cleanPriceRating ? 1 : 0,
-          priceRatingSum: cleanPriceRating ?? 0,
+          avgRating: aggs.avgRating,
+          reviewCount: aggs.reviewCount,
+          ratingSum: aggs.ratingSum,
+          avgPriceRating: aggs.avgPriceRating,
+          priceRatingCount: aggs.priceRatingCount,
+          priceRatingSum: aggs.priceRatingSum,
+          visitorCount: 1,
+          hiddenByCount: 0,
+          hasReceipt: aggs.hasReceipt,
+          amenities: aggs.amenities,
+          serviceRatingsAvg: aggs.serviceRatingsAvg,
+          serviceRatingsCounts: aggs.serviceRatingsCounts,
+          serviceRatingsSums: aggs.serviceRatingsSums,
           createdAt: toMillis(wishData.createdAt),
           updatedAt: now,
         },
       };
     });
 
-    const newReview: ReviewItem = {
-      id: reviewId,
-      ownerId: userId,
-      authorName: cleanAuthor,
-      placeId: input.placeId,
-      rating: input.rating,
-      ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
-      comment: cleanComment,
-      photos: cleanPhotos,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const existingReviews = reviewsCache.get(input.placeId)?.items || [];
-    const nextReviews = [newReview, ...existingReviews].sort((a, b) => b.createdAt - a.createdAt);
+    const nextReviews = outcome.reviewsAfter.sort((a, b) => b.createdAt - a.createdAt);
     const nextSig = placeSignature(outcome.updatedPlace);
     reviewsCache.set(input.placeId, {
       signature: nextSig,
@@ -1796,6 +2197,10 @@ export interface UpdateReviewInput {
   priceRating?: 1 | 2 | 3 | 4 | 5;
   comment: string;
   photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  amenities?: PlaceAmenities;
+  serviceRatings?: ServiceRatings;
 }
 
 export async function updateReviewInPlace(input: UpdateReviewInput): Promise<void> {
@@ -1808,6 +2213,15 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
   const cleanPhotos = input.photos
     .filter((p) => typeof p === 'string' && p.length <= 160000)
     .slice(0, STORAGE_LIMITS.MAX_PHOTOS);
+  const cleanReceiptImage =
+    typeof input.receiptImage === 'string' && input.receiptImage.length <= 160000
+      ? input.receiptImage
+      : '';
+  const cleanReceiptNote = (input.receiptNote || '')
+    .trim()
+    .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanAmenities = normalizeAmenitiesForSave(input.amenities);
+  const cleanServiceRatings = normalizeServiceRatings(input.serviceRatings);
 
   try {
     const sharedPlace = getKnownSharedPlace(input.placeId);
@@ -1832,24 +2246,33 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
           } else {
             delete updated.priceRating;
           }
+          if (cleanReceiptImage) {
+            updated.receiptImage = cleanReceiptImage;
+          } else {
+            delete updated.receiptImage;
+          }
+          if (cleanReceiptNote) {
+            updated.receiptNote = cleanReceiptNote;
+          } else {
+            delete updated.receiptNote;
+          }
+          if (cleanAmenities) {
+            updated.amenities = cleanAmenities;
+          } else {
+            delete updated.amenities;
+          }
+          if (cleanServiceRatings) {
+            updated.serviceRatings = cleanServiceRatings;
+          } else {
+            delete updated.serviceRatings;
+          }
           return updated;
         }
         return mapped;
       })
       .sort((a, b) => b.createdAt - a.createdAt);
 
-    const nextCount = allReviews.length;
-    const nextSum = allReviews.reduce((acc, r) => acc + r.rating, 0);
-    const nextAvg = nextCount > 0 ? Math.round((nextSum / nextCount) * 100) / 100 : 0;
-
-    const priceReviews = allReviews.filter((r) => typeof r.priceRating === 'number');
-    const nextPriceCount = priceReviews.length;
-    const nextPriceSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
-    const nextAvgPrice =
-      nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-    const nextLatestComment = allReviews[0]?.comment ?? '';
-    const nextCover = allReviews.find((r) => r.photos.length > 0)?.photos[0] ?? '';
+    const aggs = computeReviewAggregates(allReviews, sharedPlace?.amenities);
 
     const batch = writeBatch(db);
     batch.update(doc(db, reviewPath), {
@@ -1857,36 +2280,52 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
       ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
       comment: cleanComment,
       photos: cleanPhotos,
+      receiptImage: cleanReceiptImage,
+      receiptNote: cleanReceiptNote,
+      amenities: cleanAmenities || {},
+      serviceRatings: cleanServiceRatings || {},
       updatedAt: serverTimestamp(),
     });
     batch.update(doc(db, placePath), {
-      avgRating: nextAvg,
-      reviewCount: nextCount,
-      ratingSum: nextSum,
-      avgPriceRating: nextAvgPrice,
-      priceRatingCount: nextPriceCount,
-      priceRatingSum: nextPriceSum,
-      latestComment: nextLatestComment,
-      coverImage: nextCover,
+      avgRating: aggs.avgRating,
+      reviewCount: aggs.reviewCount,
+      ratingSum: aggs.ratingSum,
+      avgPriceRating: aggs.avgPriceRating,
+      priceRatingCount: aggs.priceRatingCount,
+      priceRatingSum: aggs.priceRatingSum,
+      visitorCount: aggs.visitorCount,
+      hasReceipt: aggs.hasReceipt,
+      amenities: aggs.amenities,
+      serviceRatingsAvg: aggs.serviceRatingsAvg,
+      serviceRatingsCounts: aggs.serviceRatingsCounts,
+      serviceRatingsSums: aggs.serviceRatingsSums,
+      latestComment: aggs.latestComment,
+      coverImage: aggs.coverImage,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
 
-    const nextSig = `${nextCount}:${now}`;
+    const nextSig = `${aggs.reviewCount}:${now}`;
     reviewsCache.set(input.placeId, {
       signature: nextSig,
       fetchedAt: now,
       items: allReviews,
     });
     patchPlaceInLocalStores(input.placeId, {
-      avgRating: nextAvg,
-      reviewCount: nextCount,
-      ratingSum: nextSum,
-      avgPriceRating: nextAvgPrice,
-      priceRatingCount: nextPriceCount,
-      priceRatingSum: nextPriceSum,
-      latestComment: nextLatestComment,
-      coverImage: nextCover,
+      avgRating: aggs.avgRating,
+      reviewCount: aggs.reviewCount,
+      ratingSum: aggs.ratingSum,
+      avgPriceRating: aggs.avgPriceRating,
+      priceRatingCount: aggs.priceRatingCount,
+      priceRatingSum: aggs.priceRatingSum,
+      visitorCount: aggs.visitorCount,
+      hasReceipt: aggs.hasReceipt,
+      amenities: aggs.amenities,
+      serviceRatingsAvg: aggs.serviceRatingsAvg,
+      serviceRatingsCounts: aggs.serviceRatingsCounts,
+      serviceRatingsSums: aggs.serviceRatingsSums,
+      latestComment: aggs.latestComment,
+      coverImage: aggs.coverImage,
     });
     const uid = auth.currentUser?.uid;
     if (uid) {
@@ -1922,47 +2361,51 @@ export async function deleteReviewFromPlace(
       .filter((r) => r.id !== reviewId)
       .sort((a, b) => b.createdAt - a.createdAt);
 
-    const nextCount = remaining.length;
-    const nextSum = remaining.reduce((acc, r) => acc + r.rating, 0);
-    const nextAvg = nextCount > 0 ? Math.round((nextSum / nextCount) * 100) / 100 : 0;
-
-    const priceReviews = remaining.filter((r) => typeof r.priceRating === 'number');
-    const nextPriceCount = priceReviews.length;
-    const nextPriceSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
-    const nextAvgPrice =
-      nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-    const nextLatestComment = remaining[0]?.comment ?? '';
+    const aggs = computeReviewAggregates(remaining, sharedPlace?.amenities);
 
     const batch = writeBatch(db);
     batch.delete(doc(db, reviewPath));
     batch.update(doc(db, placePath), {
-      avgRating: nextAvg,
-      reviewCount: nextCount,
-      ratingSum: nextSum,
-      avgPriceRating: nextAvgPrice,
-      priceRatingCount: nextPriceCount,
-      priceRatingSum: nextPriceSum,
-      latestComment: nextLatestComment,
+      avgRating: aggs.avgRating,
+      reviewCount: aggs.reviewCount,
+      ratingSum: aggs.ratingSum,
+      avgPriceRating: aggs.avgPriceRating,
+      priceRatingCount: aggs.priceRatingCount,
+      priceRatingSum: aggs.priceRatingSum,
+      visitorCount: aggs.visitorCount,
+      hasReceipt: aggs.hasReceipt,
+      amenities: aggs.amenities,
+      serviceRatingsAvg: aggs.serviceRatingsAvg,
+      serviceRatingsCounts: aggs.serviceRatingsCounts,
+      serviceRatingsSums: aggs.serviceRatingsSums,
+      latestComment: aggs.latestComment,
+      coverImage: aggs.coverImage || sharedPlace?.coverImage || '',
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
 
     const now = Date.now();
-    const nextSig = `${nextCount}:${now}`;
+    const nextSig = `${aggs.reviewCount}:${now}`;
     reviewsCache.set(placeId, {
       signature: nextSig,
       fetchedAt: now,
       items: remaining,
     });
     patchPlaceInLocalStores(placeId, {
-      avgRating: nextAvg,
-      reviewCount: nextCount,
-      ratingSum: nextSum,
-      avgPriceRating: nextAvgPrice,
-      priceRatingCount: nextPriceCount,
-      priceRatingSum: nextPriceSum,
-      latestComment: nextLatestComment,
+      avgRating: aggs.avgRating,
+      reviewCount: aggs.reviewCount,
+      ratingSum: aggs.ratingSum,
+      avgPriceRating: aggs.avgPriceRating,
+      priceRatingCount: aggs.priceRatingCount,
+      priceRatingSum: aggs.priceRatingSum,
+      visitorCount: aggs.visitorCount,
+      hasReceipt: aggs.hasReceipt,
+      amenities: aggs.amenities,
+      serviceRatingsAvg: aggs.serviceRatingsAvg,
+      serviceRatingsCounts: aggs.serviceRatingsCounts,
+      serviceRatingsSums: aggs.serviceRatingsSums,
+      latestComment: aggs.latestComment,
+      coverImage: aggs.coverImage || sharedPlace?.coverImage || '',
     });
     const uid = auth.currentUser?.uid;
     if (uid) {
@@ -1976,6 +2419,193 @@ export async function deleteReviewFromPlace(
     notifyPlaceReviews(placeId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, reviewPath);
+  }
+}
+
+export async function markVisitedPlaceAsWishlist(
+  userId: string,
+  authorName: string,
+  sourcePlace: PlaceItem
+): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(sourcePlace.id)) {
+    throw new Error('Geçersiz mekan kimliği.');
+  }
+
+  const placePath = `places/${sourcePlace.id}`;
+  const wishPath = `users/${userId}/wishlist/${sourcePlace.id}`;
+  const cleanAuthor = resolveSafeAuthorName(authorName);
+  const rawName = (sourcePlace.name || '').trim();
+  const cleanName = (rawName.length >= STORAGE_LIMITS.NAME_MIN ? rawName : 'Mekan').slice(
+    0,
+    STORAGE_LIMITS.NAME_MAX
+  );
+  const cleanCategory = normalizeCategory(sourcePlace.category);
+  const { cuisineTypes, cuisineType } = normalizeCuisineTags(
+    sourcePlace.cuisineTypes,
+    sourcePlace.cuisineType
+  );
+  const cleanLocationArea = (sourcePlace.locationArea || '')
+    .trim()
+    .slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX);
+  const cleanLat = normalizeCoord(sourcePlace.lat, -90, 90);
+  const cleanLng = normalizeCoord(sourcePlace.lng, -180, 180);
+  const cleanMapsUrl = (sourcePlace.mapsUrl || '').trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX);
+  const cleanPromoUrl = (sourcePlace.promoUrl || '').trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
+  const cleanExtraInfo = (sourcePlace.extraInfo || '').trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX);
+  const cleanCover =
+    typeof sourcePlace.coverImage === 'string' && sourcePlace.coverImage.length <= 160000
+      ? sourcePlace.coverImage
+      : '';
+  const now = Date.now();
+
+  try {
+    const [currentReviews, placeSnap, wishSnap] = await Promise.all([
+      fetchPlaceReviewsOnce(sourcePlace.id, placeSignature(sourcePlace)).catch(() => [] as ReviewItem[]),
+      getDoc(doc(db, placePath)),
+      getDoc(doc(db, wishPath)),
+    ]);
+
+    const myReviews = currentReviews.filter((r) => r.ownerId === userId);
+    const remaining = currentReviews
+      .filter((r) => r.ownerId !== userId)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const aggs = computeReviewAggregates(remaining, sourcePlace.amenities, cleanCover);
+    const nextVisitStatus: VisitStatus = remaining.length > 0 ? 'visited' : 'wishlist';
+
+    const batch = writeBatch(db);
+    for (const r of myReviews) {
+      batch.delete(doc(db, `${placePath}/reviews/${r.id}`));
+    }
+
+    if (wishSnap.exists()) {
+      batch.update(doc(db, wishPath), {
+        name: cleanName,
+        category: cleanCategory,
+        cuisineType,
+        cuisineTypes,
+        locationArea: cleanLocationArea,
+        lat: cleanLat,
+        lng: cleanLng,
+        mapsUrl: cleanMapsUrl,
+        promoUrl: cleanPromoUrl,
+        extraInfo: cleanExtraInfo,
+        coverImage: cleanCover,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, wishPath), {
+        ownerId: userId,
+        authorName: cleanAuthor,
+        visibility: 'private',
+        name: cleanName,
+        category: cleanCategory,
+        visitStatus: 'wishlist',
+        cuisineType,
+        cuisineTypes,
+        locationArea: cleanLocationArea,
+        lat: cleanLat,
+        lng: cleanLng,
+        mapsUrl: cleanMapsUrl,
+        promoUrl: cleanPromoUrl,
+        extraInfo: cleanExtraInfo,
+        coverImage: cleanCover,
+        latestComment: '',
+        avgRating: 0,
+        reviewCount: 0,
+        ratingSum: 0,
+        avgPriceRating: 0,
+        priceRatingCount: 0,
+        priceRatingSum: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (placeSnap.exists()) {
+      batch.update(doc(db, placePath), {
+        avgRating: aggs.avgRating,
+        reviewCount: aggs.reviewCount,
+        ratingSum: aggs.ratingSum,
+        avgPriceRating: aggs.avgPriceRating,
+        priceRatingCount: aggs.priceRatingCount,
+        priceRatingSum: aggs.priceRatingSum,
+        visitorCount: aggs.visitorCount,
+        hasReceipt: aggs.hasReceipt,
+        amenities: aggs.amenities,
+        serviceRatingsAvg: aggs.serviceRatingsAvg,
+        serviceRatingsCounts: aggs.serviceRatingsCounts,
+        serviceRatingsSums: aggs.serviceRatingsSums,
+        latestComment: aggs.latestComment,
+        coverImage: aggs.coverImage || cleanCover,
+        visitStatus: nextVisitStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    const nextSig = `${aggs.reviewCount}:${now}`;
+    reviewsCache.set(sourcePlace.id, {
+      signature: nextSig,
+      fetchedAt: now,
+      items: remaining,
+    });
+    updateUserReviewLookupEntry(userId, sourcePlace.id, nextSig, false);
+
+    if (placeSnap.exists()) {
+      patchPlaceInLocalStores(sourcePlace.id, {
+        avgRating: aggs.avgRating,
+        reviewCount: aggs.reviewCount,
+        ratingSum: aggs.ratingSum,
+        avgPriceRating: aggs.avgPriceRating,
+        priceRatingCount: aggs.priceRatingCount,
+        priceRatingSum: aggs.priceRatingSum,
+        visitorCount: aggs.visitorCount,
+        hasReceipt: aggs.hasReceipt,
+        amenities: aggs.amenities,
+        serviceRatingsAvg: aggs.serviceRatingsAvg,
+        serviceRatingsCounts: aggs.serviceRatingsCounts,
+        serviceRatingsSums: aggs.serviceRatingsSums,
+        latestComment: aggs.latestComment,
+        coverImage: aggs.coverImage || cleanCover,
+        visitStatus: nextVisitStatus,
+      });
+    }
+
+    const newWishPlace: PlaceItem = {
+      id: sourcePlace.id,
+      ownerId: userId,
+      authorName: cleanAuthor,
+      name: cleanName,
+      category: cleanCategory,
+      visitStatus: 'wishlist',
+      cuisineType,
+      cuisineTypes,
+      locationArea: cleanLocationArea,
+      lat: cleanLat,
+      lng: cleanLng,
+      mapsUrl: cleanMapsUrl,
+      promoUrl: cleanPromoUrl,
+      extraInfo: cleanExtraInfo,
+      coverImage: cleanCover,
+      latestComment: '',
+      avgRating: 0,
+      reviewCount: 0,
+      ratingSum: 0,
+      avgPriceRating: 0,
+      priceRatingCount: 0,
+      priceRatingSum: 0,
+      createdAt: sourcePlace.createdAt || now,
+      updatedAt: now,
+    };
+
+    const prevWish = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId) || [];
+    const filteredWish = prevWish.filter((p) => p.id !== sourcePlace.id);
+    persistWishlistPlaces(userId, [newWishPlace, ...filteredWish], now);
+    notifyWishlist(userId);
+    notifyPlaceReviews(sourcePlace.id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, placePath);
   }
 }
 
@@ -2169,7 +2799,7 @@ export async function toggleFirestoreWishlistPlaceHidden(
   const prefRef = doc(db, prefPath);
 
   try {
-    const nextIds = await runTransaction(db, async (tx) => {
+    const result = await runTransaction(db, async (tx) => {
       const snap = await tx.get(prefRef);
       const existingIds =
         snap.exists() && Array.isArray(snap.data().hiddenPlaceIds)
@@ -2179,6 +2809,7 @@ export async function toggleFirestoreWishlistPlaceHidden(
             )
           : [];
 
+      const wasHidden = existingIds.includes(placeId);
       const computed = hide
         ? Array.from(new Set([...existingIds, placeId])).slice(0, 500)
         : existingIds.filter((id) => id !== placeId);
@@ -2196,14 +2827,124 @@ export async function toggleFirestoreWishlistPlaceHidden(
         });
       }
 
-      return computed;
+      return { computed, changed: wasHidden !== hide };
     });
 
-    persistHiddenIds(userId, nextIds, Date.now());
+    if (result.changed) {
+      const sharedRef = doc(db, `places/${placeId}`);
+      const sharedSnap = await getDoc(sharedRef);
+      if (sharedSnap.exists()) {
+        const prevCount =
+          typeof sharedSnap.data().hiddenByCount === 'number'
+            ? sharedSnap.data().hiddenByCount
+            : 0;
+        const nextCount = Math.max(0, prevCount + (hide ? 1 : -1));
+        await updateDoc(sharedRef, {
+          hiddenByCount: nextCount,
+          updatedAt: serverTimestamp(),
+        });
+        patchPlaceInLocalStores(placeId, { hiddenByCount: nextCount });
+      }
+    }
+
+    persistHiddenIds(userId, result.computed, Date.now());
     notifyHiddenIds(userId);
-    return nextIds;
+    return result.computed;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, prefPath);
+  }
+}
+
+export async function migrateLegacyHamburgerCategories(userId: string): Promise<number> {
+  const flagKey = `${FLAG_KEY_HAMBURGER_MIGRATED_PREFIX}${userId}`;
+  if (readStorageFlag(flagKey)) return 0;
+
+  try {
+    const sharedSnap = await getDocs(
+      query(
+        collection(db, 'places'),
+        where('visibility', '==', 'shared'),
+        limit(SHARED_PLACES_QUERY_LIMIT)
+      )
+    );
+
+    const targets = sharedSnap.docs.filter((d) => {
+      const data = d.data();
+      const rawCat = typeof data.category === 'string' ? data.category.trim().toLocaleLowerCase('tr') : '';
+      if (rawCat === 'hamburger' && d.data().category !== 'hamburger') {
+        return true;
+      }
+      if (rawCat === 'hamburger restorani' || rawCat === 'hamburger restoranı') {
+        return true;
+      }
+      if (rawCat === 'restaurant') {
+        const cuisines = Array.isArray(data.cuisineTypes) ? data.cuisineTypes : [];
+        if (
+          cuisines.length === 1 &&
+          typeof cuisines[0] === 'string' &&
+          cuisines[0].trim().toLocaleLowerCase('tr') === 'hamburger'
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (targets.length === 0) {
+      writeStorageFlag(flagKey, true);
+      return 0;
+    }
+
+    let updated = 0;
+    for (let i = 0; i < targets.length; i += 200) {
+      const chunk = targets.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const d of chunk) {
+        batch.update(d.ref, {
+          category: 'hamburger',
+          updatedAt: serverTimestamp(),
+        });
+        patchPlaceInLocalStores(d.id, { category: 'hamburger' }, userId);
+        updated += 1;
+      }
+      await batch.commit();
+    }
+
+    const wishSnap = await getDocs(
+      query(collection(db, `users/${userId}/wishlist`), where('ownerId', '==', userId), limit(WISHLIST_QUERY_LIMIT))
+    );
+    const wishTargets = wishSnap.docs.filter((d) => {
+      const data = d.data();
+      const rawCat = typeof data.category === 'string' ? data.category.trim().toLocaleLowerCase('tr') : '';
+      if ((rawCat === 'hamburger' && data.category !== 'hamburger') || rawCat === 'hamburger restoranı') {
+        return true;
+      }
+      if (rawCat === 'restaurant') {
+        const cuisines = Array.isArray(data.cuisineTypes) ? data.cuisineTypes : [];
+        return (
+          cuisines.length === 1 &&
+          typeof cuisines[0] === 'string' &&
+          cuisines[0].trim().toLocaleLowerCase('tr') === 'hamburger'
+        );
+      }
+      return false;
+    });
+    if (wishTargets.length > 0) {
+      const wBatch = writeBatch(db);
+      for (const d of wishTargets) {
+        wBatch.update(d.ref, {
+          category: 'hamburger',
+          updatedAt: serverTimestamp(),
+        });
+        patchPlaceInLocalStores(d.id, { category: 'hamburger' }, userId);
+      }
+      await wBatch.commit();
+    }
+
+    writeStorageFlag(flagKey, true);
+    return updated;
+  } catch {
+    return 0;
   }
 }
 

@@ -1,11 +1,20 @@
 import {
   STORAGE_LIMITS,
+  type PlaceAmenities,
   type PlaceCategory,
   type PlaceItem,
   type ReviewItem,
+  type ServiceRatings,
   type VisitStatus,
 } from '../types/place';
-import { normalizeCategory, normalizeCuisineTags } from './placesService';
+import {
+  computeReviewAggregates,
+  normalizeAmenities,
+  normalizeAmenitiesForSave,
+  normalizeCategory,
+  normalizeCuisineTags,
+  normalizeServiceRatings,
+} from './placesService';
 
 export interface LegacyLocalPlace {
   id: string;
@@ -197,6 +206,13 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
   const category = normalizeCategory(raw.category);
   const visitStatus: VisitStatus = raw.visitStatus === 'wishlist' ? 'wishlist' : 'visited';
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(raw.cuisineTypes, raw.cuisineType);
+  const amenities = normalizeAmenities(raw.amenities);
+  const reviewCount =
+    typeof raw.reviewCount === 'number' && Number.isFinite(raw.reviewCount)
+      ? raw.reviewCount
+      : visitStatus === 'wishlist'
+        ? 0
+        : 1;
 
   return {
     id: raw.id,
@@ -218,15 +234,14 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
     lng: typeof raw.lng === 'number' && Number.isFinite(raw.lng) ? raw.lng : null,
     mapsUrl: typeof raw.mapsUrl === 'string' ? raw.mapsUrl : '',
     promoUrl: typeof raw.promoUrl === 'string' ? raw.promoUrl : '',
+    extraInfo:
+      typeof raw.extraInfo === 'string'
+        ? raw.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX)
+        : '',
     coverImage: typeof raw.coverImage === 'string' ? raw.coverImage : '',
     latestComment: typeof raw.latestComment === 'string' ? raw.latestComment : '',
     avgRating: typeof raw.avgRating === 'number' && Number.isFinite(raw.avgRating) ? raw.avgRating : 0,
-    reviewCount:
-      typeof raw.reviewCount === 'number' && Number.isFinite(raw.reviewCount)
-        ? raw.reviewCount
-        : visitStatus === 'wishlist'
-          ? 0
-          : 1,
+    reviewCount,
     ratingSum:
       typeof raw.ratingSum === 'number' && Number.isFinite(raw.ratingSum)
         ? raw.ratingSum
@@ -245,6 +260,21 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
       typeof raw.priceRatingSum === 'number' && Number.isFinite(raw.priceRatingSum)
         ? raw.priceRatingSum
         : 0,
+    visitorCount:
+      typeof raw.visitorCount === 'number' && Number.isFinite(raw.visitorCount)
+        ? raw.visitorCount
+        : reviewCount > 0
+          ? 1
+          : 0,
+    hiddenByCount:
+      typeof raw.hiddenByCount === 'number' && Number.isFinite(raw.hiddenByCount)
+        ? raw.hiddenByCount
+        : 0,
+    hasReceipt: raw.hasReceipt === true,
+    ...(amenities ? { amenities } : {}),
+    serviceRatingsAvg: normalizeServiceRatings(raw.serviceRatingsAvg) || {},
+    serviceRatingsCounts: (raw.serviceRatingsCounts as ServiceRatings) || {},
+    serviceRatingsSums: (raw.serviceRatingsSums as ServiceRatings) || {},
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
   };
@@ -257,6 +287,16 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
       ? raw.rating
       : 5;
   const priceRating = normalizePriceRating(raw.priceRating);
+  const amenities = normalizeAmenities(raw.amenities);
+  const serviceRatings = normalizeServiceRatings(raw.serviceRatings);
+  const receiptImage =
+    typeof raw.receiptImage === 'string' && raw.receiptImage.length <= 160000
+      ? raw.receiptImage
+      : '';
+  const receiptNote =
+    typeof raw.receiptNote === 'string'
+      ? raw.receiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX)
+      : '';
 
   return {
     id: raw.id,
@@ -272,6 +312,10 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
     photos: Array.isArray(raw.photos)
       ? raw.photos.filter((x): x is string => typeof x === 'string').slice(0, STORAGE_LIMITS.MAX_PHOTOS)
       : [],
+    ...(receiptImage ? { receiptImage } : {}),
+    ...(receiptNote ? { receiptNote } : {}),
+    ...(amenities ? { amenities } : {}),
+    ...(serviceRatings ? { serviceRatings } : {}),
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
   };
@@ -371,10 +415,15 @@ export async function createLocalPlaceWithInitialReview(input: {
   lng?: number | null;
   mapsUrl?: string;
   promoUrl?: string;
+  extraInfo?: string;
   initialRating?: 1 | 2 | 3 | 4 | 5;
   initialPriceRating?: 1 | 2 | 3 | 4 | 5;
   initialComment?: string;
   photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  amenities?: PlaceAmenities;
+  serviceRatings?: ServiceRatings;
 }): Promise<string> {
   const placeId = generateId();
   const now = Date.now();
@@ -387,10 +436,20 @@ export async function createLocalPlaceWithInitialReview(input: {
   const cleanLng = typeof input.lng === 'number' && Number.isFinite(input.lng) ? input.lng : null;
   const cleanMapsUrl = (input.mapsUrl || '').trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX);
   const cleanPromoUrl = (input.promoUrl || '').trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
+  const cleanExtraInfo = (input.extraInfo || '').trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX);
   const cleanComment = (input.initialComment || '').trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
   const cleanPhotos = input.photos
     .filter((p) => typeof p === 'string' && p.length <= 160000)
     .slice(0, STORAGE_LIMITS.MAX_PHOTOS);
+  const cleanReceiptImage =
+    typeof input.receiptImage === 'string' && input.receiptImage.length <= 160000
+      ? input.receiptImage
+      : '';
+  const cleanReceiptNote = (input.receiptNote || '')
+    .trim()
+    .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanAmenities = normalizeAmenitiesForSave(input.amenities);
+  const cleanServiceRatings = normalizeServiceRatings(input.serviceRatings);
 
   if (visitStatus === 'wishlist') {
     const place: PlaceItem = {
@@ -407,6 +466,7 @@ export async function createLocalPlaceWithInitialReview(input: {
       lng: cleanLng,
       mapsUrl: cleanMapsUrl,
       promoUrl: cleanPromoUrl,
+      extraInfo: cleanExtraInfo,
       coverImage: cleanPhotos[0] || '',
       latestComment: cleanComment,
       avgRating: 0,
@@ -415,6 +475,10 @@ export async function createLocalPlaceWithInitialReview(input: {
       avgPriceRating: 0,
       priceRatingCount: 0,
       priceRatingSum: 0,
+      visitorCount: 0,
+      hiddenByCount: 0,
+      hasReceipt: false,
+      ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -439,6 +503,25 @@ export async function createLocalPlaceWithInitialReview(input: {
   const priceRating = normalizePriceRating(input.initialPriceRating);
   const finalComment = cleanComment.length >= STORAGE_LIMITS.COMMENT_MIN ? cleanComment : 'Ziyaret notu';
 
+  const review: ReviewItem = {
+    id: reviewId,
+    ownerId: LOCAL_OWNER_ID,
+    authorName: 'Bu Cihaz',
+    placeId,
+    rating,
+    ...(priceRating ? { priceRating } : {}),
+    comment: finalComment,
+    photos: cleanPhotos,
+    ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+    ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+    ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const aggs = computeReviewAggregates([review], cleanAmenities);
+
   const place: PlaceItem = {
     id: placeId,
     ownerId: LOCAL_OWNER_ID,
@@ -453,27 +536,22 @@ export async function createLocalPlaceWithInitialReview(input: {
     lng: cleanLng,
     mapsUrl: cleanMapsUrl,
     promoUrl: cleanPromoUrl,
-    coverImage: cleanPhotos[0] || '',
+    extraInfo: cleanExtraInfo,
+    coverImage: aggs.coverImage,
     latestComment: finalComment,
-    avgRating: rating,
-    reviewCount: 1,
-    ratingSum: rating,
-    avgPriceRating: priceRating ?? 0,
-    priceRatingCount: priceRating ? 1 : 0,
-    priceRatingSum: priceRating ?? 0,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  const review: ReviewItem = {
-    id: reviewId,
-    ownerId: LOCAL_OWNER_ID,
-    authorName: 'Bu Cihaz',
-    placeId,
-    rating,
-    ...(priceRating ? { priceRating } : {}),
-    comment: finalComment,
-    photos: cleanPhotos,
+    avgRating: aggs.avgRating,
+    reviewCount: aggs.reviewCount,
+    ratingSum: aggs.ratingSum,
+    avgPriceRating: aggs.avgPriceRating,
+    priceRatingCount: aggs.priceRatingCount,
+    priceRatingSum: aggs.priceRatingSum,
+    visitorCount: 1,
+    hiddenByCount: 0,
+    hasReceipt: aggs.hasReceipt,
+    amenities: aggs.amenities,
+    serviceRatingsAvg: aggs.serviceRatingsAvg,
+    serviceRatingsCounts: aggs.serviceRatingsCounts,
+    serviceRatingsSums: aggs.serviceRatingsSums,
     createdAt: now,
     updatedAt: now,
   };
@@ -637,12 +715,69 @@ export async function updateLocalPlaceTagsAndLocation(
   notifyLocalChange();
 }
 
+export async function updateLocalPlaceDetails(
+  placeId: string,
+  input: {
+    extraInfo?: string;
+    amenities?: PlaceAmenities;
+  }
+): Promise<void> {
+  const now = Date.now();
+  const applyUpdate = (place: PlaceItem): PlaceItem => {
+    const next = { ...place, updatedAt: now };
+    if (input.extraInfo !== undefined) {
+      next.extraInfo = input.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX);
+    }
+    if (input.amenities !== undefined) {
+      const cleanAm = normalizeAmenitiesForSave(input.amenities);
+      if (cleanAm) {
+        next.amenities = cleanAm;
+      }
+    }
+    return next;
+  };
+
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PLACES, 'readwrite');
+      const store = tx.objectStore(STORE_PLACES);
+      const getReq = store.get(placeId);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
+        if (!existing) {
+          reject(new Error('Mekan bulunamadı.'));
+          return;
+        }
+        store.put(applyUpdate(normalizePlace(existing)));
+      };
+      getReq.onerror = () => reject(getReq.error || new Error('Mekan güncellenemedi.'));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Yerel kayıt tamamlanamadı.'));
+      tx.onabort = () => reject(tx.error || new Error('Yerel işlem iptal edildi.'));
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Mekan bulunamadı.') throw err;
+    const data = readFallbackStore();
+    const idx = data.places.findIndex((p) => p.id === placeId);
+    if (idx === -1) throw new Error('Mekan bulunamadı.');
+    data.places[idx] = applyUpdate(normalizePlace(data.places[idx]));
+    writeFallbackStore(data);
+  }
+
+  notifyLocalChange();
+}
+
 export async function addLocalReviewToPlace(input: {
   placeId: string;
   rating: 1 | 2 | 3 | 4 | 5;
   priceRating?: 1 | 2 | 3 | 4 | 5;
   comment: string;
   photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  amenities?: PlaceAmenities;
+  serviceRatings?: ServiceRatings;
 }): Promise<void> {
   const now = Date.now();
   const cleanComment = input.comment.trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
@@ -650,6 +785,15 @@ export async function addLocalReviewToPlace(input: {
   const cleanPhotos = input.photos
     .filter((p) => typeof p === 'string' && p.length <= 160000)
     .slice(0, STORAGE_LIMITS.MAX_PHOTOS);
+  const cleanReceiptImage =
+    typeof input.receiptImage === 'string' && input.receiptImage.length <= 160000
+      ? input.receiptImage
+      : '';
+  const cleanReceiptNote = (input.receiptNote || '')
+    .trim()
+    .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanAmenities = normalizeAmenitiesForSave(input.amenities);
+  const cleanServiceRatings = normalizeServiceRatings(input.serviceRatings);
 
   const review: ReviewItem = {
     id: generateId(),
@@ -660,6 +804,10 @@ export async function addLocalReviewToPlace(input: {
     ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
     comment: cleanComment,
     photos: cleanPhotos,
+    ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
+    ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    ...(cleanAmenities ? { amenities: cleanAmenities } : {}),
+    ...(cleanServiceRatings ? { serviceRatings: cleanServiceRatings } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -672,35 +820,41 @@ export async function addLocalReviewToPlace(input: {
       const reviewStore = tx.objectStore(STORE_REVIEWS);
 
       const getReq = placeStore.get(input.placeId);
+      const listReq = reviewStore.index('placeId').getAll(input.placeId);
+
       getReq.onsuccess = () => {
         const existing = getReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
         if (!existing) {
           reject(new Error('Mekan bulunamadı.'));
           return;
         }
-        const place = normalizePlace(existing);
-        const nextCount = place.reviewCount + 1;
-        const nextSum = place.ratingSum + input.rating;
-        place.reviewCount = nextCount;
-        place.ratingSum = nextSum;
-        place.avgRating = Math.round((nextSum / nextCount) * 100) / 100;
+        listReq.onsuccess = () => {
+          const allRaw = (listReq.result || []) as Array<
+            Partial<ReviewItem> & { id: string; placeId: string }
+          >;
+          const place = normalizePlace(existing);
+          const allReviews = [review, ...allRaw.map(normalizeReview)];
+          const aggs = computeReviewAggregates(allReviews, place.amenities, place.coverImage);
+          place.reviewCount = aggs.reviewCount;
+          place.ratingSum = aggs.ratingSum;
+          place.avgRating = aggs.avgRating;
+          place.priceRatingCount = aggs.priceRatingCount;
+          place.priceRatingSum = aggs.priceRatingSum;
+          place.avgPriceRating = aggs.avgPriceRating;
+          place.visitorCount = aggs.visitorCount;
+          place.hasReceipt = aggs.hasReceipt;
+          place.amenities = aggs.amenities;
+          place.serviceRatingsAvg = aggs.serviceRatingsAvg;
+          place.serviceRatingsCounts = aggs.serviceRatingsCounts;
+          place.serviceRatingsSums = aggs.serviceRatingsSums;
+          place.latestComment = cleanComment || aggs.latestComment;
+          place.coverImage = place.coverImage || aggs.coverImage;
+          place.visitStatus = 'visited';
+          place.updatedAt = now;
 
-        const prevPriceCount = place.priceRatingCount ?? 0;
-        const prevPriceSum = place.priceRatingSum ?? 0;
-        const nextPriceCount = prevPriceCount + (cleanPriceRating ? 1 : 0);
-        const nextPriceSum = prevPriceSum + (cleanPriceRating ?? 0);
-        place.priceRatingCount = nextPriceCount;
-        place.priceRatingSum = nextPriceSum;
-        place.avgPriceRating =
-          nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-        place.latestComment = cleanComment;
-        place.coverImage = place.coverImage || cleanPhotos[0] || '';
-        place.visitStatus = 'visited';
-        place.updatedAt = now;
-
-        placeStore.put(place);
-        reviewStore.put(review);
+          placeStore.put(place);
+          reviewStore.put(review);
+        };
       };
       getReq.onerror = () => reject(getReq.error || new Error('Mekan okunamadı.'));
       tx.oncomplete = () => resolve();
@@ -713,26 +867,18 @@ export async function addLocalReviewToPlace(input: {
     const idx = data.places.findIndex((p) => p.id === input.placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
     const place = normalizePlace(data.places[idx]);
-    const nextCount = place.reviewCount + 1;
-    const nextSum = place.ratingSum + input.rating;
-    place.reviewCount = nextCount;
-    place.ratingSum = nextSum;
-    place.avgRating = Math.round((nextSum / nextCount) * 100) / 100;
-
-    const prevPriceCount = place.priceRatingCount ?? 0;
-    const prevPriceSum = place.priceRatingSum ?? 0;
-    const nextPriceCount = prevPriceCount + (cleanPriceRating ? 1 : 0);
-    const nextPriceSum = prevPriceSum + (cleanPriceRating ?? 0);
-    place.priceRatingCount = nextPriceCount;
-    place.priceRatingSum = nextPriceSum;
-    place.avgPriceRating =
-      nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-    place.latestComment = cleanComment;
-    place.coverImage = place.coverImage || cleanPhotos[0] || '';
-    place.visitStatus = 'visited';
-    place.updatedAt = now;
-    data.places[idx] = place;
+    const existingReviews = data.reviews
+      .filter((r) => r.placeId === input.placeId)
+      .map(normalizeReview);
+    const aggs = computeReviewAggregates([review, ...existingReviews], place.amenities, place.coverImage);
+    data.places[idx] = {
+      ...place,
+      ...aggs,
+      latestComment: cleanComment || aggs.latestComment,
+      coverImage: place.coverImage || aggs.coverImage,
+      visitStatus: 'visited',
+      updatedAt: now,
+    };
     data.reviews.unshift(review);
     writeFallbackStore(data);
   }
@@ -747,6 +893,10 @@ export async function updateLocalReviewInPlace(input: {
   priceRating?: 1 | 2 | 3 | 4 | 5;
   comment: string;
   photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  amenities?: PlaceAmenities;
+  serviceRatings?: ServiceRatings;
 }): Promise<void> {
   const now = Date.now();
   const cleanComment = input.comment.trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
@@ -754,6 +904,36 @@ export async function updateLocalReviewInPlace(input: {
   const cleanPhotos = input.photos
     .filter((p) => typeof p === 'string' && p.length <= 160000)
     .slice(0, STORAGE_LIMITS.MAX_PHOTOS);
+  const cleanReceiptImage =
+    typeof input.receiptImage === 'string' && input.receiptImage.length <= 160000
+      ? input.receiptImage
+      : '';
+  const cleanReceiptNote = (input.receiptNote || '')
+    .trim()
+    .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanAmenities = normalizeAmenitiesForSave(input.amenities);
+  const cleanServiceRatings = normalizeServiceRatings(input.serviceRatings);
+
+  const patchReview = (r: ReviewItem): ReviewItem => {
+    const next: ReviewItem = {
+      ...r,
+      rating: input.rating,
+      comment: cleanComment,
+      photos: cleanPhotos,
+      updatedAt: now,
+    };
+    if (cleanPriceRating) next.priceRating = cleanPriceRating;
+    else delete next.priceRating;
+    if (cleanReceiptImage) next.receiptImage = cleanReceiptImage;
+    else delete next.receiptImage;
+    if (cleanReceiptNote) next.receiptNote = cleanReceiptNote;
+    else delete next.receiptNote;
+    if (cleanAmenities) next.amenities = cleanAmenities;
+    else delete next.amenities;
+    if (cleanServiceRatings) next.serviceRatings = cleanServiceRatings;
+    else delete next.serviceRatings;
+    return next;
+  };
 
   try {
     const db = await openDb();
@@ -769,18 +949,7 @@ export async function updateLocalReviewInPlace(input: {
         >;
         const updatedReviews = allRaw
           .map(normalizeReview)
-          .map((r) =>
-            r.id === input.reviewId
-              ? {
-                  ...r,
-                  rating: input.rating,
-                  ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
-                  comment: cleanComment,
-                  photos: cleanPhotos,
-                  updatedAt: now,
-                }
-              : r
-          )
+          .map((r) => (r.id === input.reviewId ? patchReview(r) : r))
           .sort((a, b) => b.createdAt - a.createdAt);
 
         const edited = updatedReviews.find((r) => r.id === input.reviewId);
@@ -791,24 +960,12 @@ export async function updateLocalReviewInPlace(input: {
           const existing = placeReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
           if (existing) {
             const place = normalizePlace(existing);
-            const nextCount = updatedReviews.length;
-            const nextSum = updatedReviews.reduce((acc, r) => acc + r.rating, 0);
-            place.reviewCount = nextCount;
-            place.ratingSum = nextSum;
-            place.avgRating = nextCount > 0 ? Math.round((nextSum / nextCount) * 100) / 100 : 0;
-
-            const priceReviews = updatedReviews.filter((r) => typeof r.priceRating === 'number');
-            const nextPriceCount = priceReviews.length;
-            const nextPriceSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
-            place.priceRatingCount = nextPriceCount;
-            place.priceRatingSum = nextPriceSum;
-            place.avgPriceRating =
-              nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-            place.latestComment = updatedReviews[0]?.comment ?? '';
-            place.coverImage = updatedReviews.find((r) => r.photos.length > 0)?.photos[0] ?? '';
-            place.updatedAt = now;
-            placeStore.put(place);
+            const aggs = computeReviewAggregates(updatedReviews, place.amenities);
+            placeStore.put({
+              ...place,
+              ...aggs,
+              updatedAt: now,
+            });
           }
         };
       };
@@ -820,16 +977,7 @@ export async function updateLocalReviewInPlace(input: {
   } catch {
     const data = readFallbackStore();
     data.reviews = data.reviews.map((r) =>
-      r.id === input.reviewId
-        ? {
-            ...normalizeReview(r),
-            rating: input.rating,
-            ...(cleanPriceRating ? { priceRating: cleanPriceRating } : {}),
-            comment: cleanComment,
-            photos: cleanPhotos,
-            updatedAt: now,
-          }
-        : r
+      r.id === input.reviewId ? patchReview(normalizeReview(r)) : r
     );
     const updatedReviews = data.reviews
       .filter((r) => r.placeId === input.placeId)
@@ -838,24 +986,8 @@ export async function updateLocalReviewInPlace(input: {
     const idx = data.places.findIndex((p) => p.id === input.placeId);
     if (idx !== -1) {
       const place = normalizePlace(data.places[idx]);
-      const nextCount = updatedReviews.length;
-      const nextSum = updatedReviews.reduce((acc, r) => acc + r.rating, 0);
-      place.reviewCount = nextCount;
-      place.ratingSum = nextSum;
-      place.avgRating = nextCount > 0 ? Math.round((nextSum / nextCount) * 100) / 100 : 0;
-
-      const priceReviews = updatedReviews.filter((r) => typeof r.priceRating === 'number');
-      const nextPriceCount = priceReviews.length;
-      const nextPriceSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
-      place.priceRatingCount = nextPriceCount;
-      place.priceRatingSum = nextPriceSum;
-      place.avgPriceRating =
-        nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-      place.latestComment = updatedReviews[0]?.comment ?? '';
-      place.coverImage = updatedReviews.find((r) => r.photos.length > 0)?.photos[0] ?? '';
-      place.updatedAt = now;
-      data.places[idx] = place;
+      const aggs = computeReviewAggregates(updatedReviews, place.amenities);
+      data.places[idx] = { ...place, ...aggs, updatedAt: now };
     }
     writeFallbackStore(data);
   }
@@ -887,23 +1019,8 @@ export async function deleteLocalReviewFromPlace(placeId: string, reviewId: stri
           const existing = placeReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
           if (existing) {
             const place = normalizePlace(existing);
-            const nextCount = remaining.length;
-            const nextSum = remaining.reduce((acc, r) => acc + r.rating, 0);
-            place.reviewCount = nextCount;
-            place.ratingSum = nextSum;
-            place.avgRating = nextCount > 0 ? Math.round((nextSum / nextCount) * 100) / 100 : 0;
-
-            const priceReviews = remaining.filter((r) => typeof r.priceRating === 'number');
-            const nextPriceCount = priceReviews.length;
-            const nextPriceSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
-            place.priceRatingCount = nextPriceCount;
-            place.priceRatingSum = nextPriceSum;
-            place.avgPriceRating =
-              nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
-
-            place.latestComment = remaining[0]?.comment ?? '';
-            place.updatedAt = Date.now();
-            placeStore.put(place);
+            const aggs = computeReviewAggregates(remaining, place.amenities, place.coverImage);
+            placeStore.put({ ...place, ...aggs, updatedAt: Date.now() });
           }
         };
       };
@@ -922,23 +1039,83 @@ export async function deleteLocalReviewFromPlace(placeId: string, reviewId: stri
     const idx = data.places.findIndex((p) => p.id === placeId);
     if (idx !== -1) {
       const place = normalizePlace(data.places[idx]);
-      const nextCount = remaining.length;
-      const nextSum = remaining.reduce((acc, r) => acc + r.rating, 0);
-      place.reviewCount = nextCount;
-      place.ratingSum = nextSum;
-      place.avgRating = nextCount > 0 ? Math.round((nextSum / nextCount) * 100) / 100 : 0;
+      const aggs = computeReviewAggregates(remaining, place.amenities, place.coverImage);
+      data.places[idx] = { ...place, ...aggs, updatedAt: Date.now() };
+    }
+    writeFallbackStore(data);
+  }
 
-      const priceReviews = remaining.filter((r) => typeof r.priceRating === 'number');
-      const nextPriceCount = priceReviews.length;
-      const nextPriceSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
-      place.priceRatingCount = nextPriceCount;
-      place.priceRatingSum = nextPriceSum;
-      place.avgPriceRating =
-        nextPriceCount > 0 ? Math.round((nextPriceSum / nextPriceCount) * 100) / 100 : 0;
+  notifyLocalChange();
+}
 
-      place.latestComment = remaining[0]?.comment ?? '';
-      place.updatedAt = Date.now();
-      data.places[idx] = place;
+export async function markLocalVisitedAsWishlist(placeId: string): Promise<void> {
+  const now = Date.now();
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_PLACES, STORE_REVIEWS], 'readwrite');
+      const placeStore = tx.objectStore(STORE_PLACES);
+      const reviewStore = tx.objectStore(STORE_REVIEWS);
+
+      const revReq = reviewStore.index('placeId').getAll(placeId);
+      revReq.onsuccess = () => {
+        const reviews = (revReq.result || []) as Array<{ id: string }>;
+        for (const rev of reviews) {
+          reviewStore.delete(rev.id);
+        }
+        const placeReq = placeStore.get(placeId);
+        placeReq.onsuccess = () => {
+          const existing = placeReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
+          if (existing) {
+            const place = normalizePlace(existing);
+            placeStore.put({
+              ...place,
+              visitStatus: 'wishlist',
+              avgRating: 0,
+              reviewCount: 0,
+              ratingSum: 0,
+              avgPriceRating: 0,
+              priceRatingCount: 0,
+              priceRatingSum: 0,
+              visitorCount: 0,
+              hasReceipt: false,
+              serviceRatingsAvg: {},
+              serviceRatingsCounts: {},
+              serviceRatingsSums: {},
+              latestComment: '',
+              updatedAt: now,
+            });
+          }
+        };
+      };
+      revReq.onerror = () => reject(revReq.error || new Error('Mekan güncellenemedi.'));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Yerel kayıt tamamlanamadı.'));
+      tx.onabort = () => reject(tx.error || new Error('Yerel işlem iptal edildi.'));
+    });
+  } catch {
+    const data = readFallbackStore();
+    data.reviews = data.reviews.filter((r) => r.placeId !== placeId);
+    const idx = data.places.findIndex((p) => p.id === placeId);
+    if (idx !== -1) {
+      const place = normalizePlace(data.places[idx]);
+      data.places[idx] = {
+        ...place,
+        visitStatus: 'wishlist',
+        avgRating: 0,
+        reviewCount: 0,
+        ratingSum: 0,
+        avgPriceRating: 0,
+        priceRatingCount: 0,
+        priceRatingSum: 0,
+        visitorCount: 0,
+        hasReceipt: false,
+        serviceRatingsAvg: {},
+        serviceRatingsCounts: {},
+        serviceRatingsSums: {},
+        latestComment: '',
+        updatedAt: now,
+      };
     }
     writeFallbackStore(data);
   }

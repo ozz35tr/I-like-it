@@ -2,7 +2,7 @@
   "entities": {
     "Place": {
       "title": "Place",
-      "description": "A visited or wishlist restaurant, lokanta, cafe, pastane, büfe, bar, bakery, or bistro shared publicly for reading with author attribution, product tags, location area, optional coordinates, and aggregated star/price ratings.",
+      "description": "A visited or wishlist restaurant, business, lokanta, cafe, pastane, büfe, bar, bakery, bistro, burger restaurant, butcher, or delicatessen shared publicly with author attribution, category, product tags, location area, extra info/links, amenities, service ratings, visitor counts, and aggregated star/price ratings.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -20,23 +20,24 @@
         },
         "visibility": {
           "type": "string",
-          "description": "Visibility scope ('shared' for public visited places, 'private' for per-user wishlist).",
+          "description": "Visibility scope ('shared' for community catalog, 'private' for per-user wishlist).",
           "enum": ["shared", "private"]
         },
         "name": {
           "type": "string",
-          "description": "Place or restaurant name.",
+          "description": "Place, restaurant, or business name.",
           "minLength": 2,
           "maxLength": 100
         },
         "category": {
           "type": "string",
-          "description": "Venue category key.",
-          "enum": ["restaurant", "esnaf", "cafe", "bakery", "bistro", "bufe", "bar", "pastane"]
+          "description": "Built-in category key or user-defined custom venue type.",
+          "minLength": 1,
+          "maxLength": 40
         },
         "visitStatus": {
           "type": "string",
-          "description": "Whether the place has been visited (shared) or is on the user's private wishlist.",
+          "description": "Whether the place has been visited or is on a wishlist.",
           "enum": ["visited", "wishlist"]
         },
         "cuisineType": {
@@ -51,7 +52,7 @@
         },
         "locationArea": {
           "type": "string",
-          "description": "District, neighborhood, or region name (e.g., Buca, Kemeraltı, Kadıköy).",
+          "description": "District, neighborhood, or region name.",
           "minLength": 0,
           "maxLength": 80
         },
@@ -71,9 +72,15 @@
         },
         "promoUrl": {
           "type": "string",
-          "description": "Optional promotional or Instagram link URL for the place.",
+          "description": "Optional promotional or social media link URL.",
           "minLength": 0,
           "maxLength": 600
+        },
+        "extraInfo": {
+          "type": "string",
+          "description": "Optional additional notes and clickable links.",
+          "minLength": 0,
+          "maxLength": 1000
         },
         "coverImage": {
           "type": "string",
@@ -111,6 +118,61 @@
           "type": "number",
           "description": "Optional sum of price ratings across reviews."
         },
+        "visitorCount": {
+          "type": "number",
+          "description": "Number of distinct authenticated users who visited/reviewed this place."
+        },
+        "hiddenByCount": {
+          "type": "number",
+          "description": "Number of users who marked this card hidden; cards with > 0 are excluded from unauthenticated views."
+        },
+        "hasReceipt": {
+          "type": "boolean",
+          "description": "Whether at least one review includes a receipt, bill, or payment document."
+        },
+        "amenities": {
+          "type": "object",
+          "description": "Venue details: WC availability/cleanliness and staff friendliness/attentiveness.",
+          "properties": {
+            "hasWc": { "type": "boolean" },
+            "wcClean": { "type": "boolean" },
+            "staffFriendly": { "type": "boolean" },
+            "staffAttentive": { "type": "boolean" }
+          }
+        },
+        "serviceRatingsAvg": {
+          "type": "object",
+          "description": "Averaged 1-5 scores across 5 service evaluation criteria.",
+          "properties": {
+            "serviceQuality": { "type": "number" },
+            "productQuality": { "type": "number" },
+            "pricePerformance": { "type": "number" },
+            "cleanliness": { "type": "number" },
+            "atmosphere": { "type": "number" }
+          }
+        },
+        "serviceRatingsCounts": {
+          "type": "object",
+          "description": "Review count per service evaluation criterion.",
+          "properties": {
+            "serviceQuality": { "type": "number" },
+            "productQuality": { "type": "number" },
+            "pricePerformance": { "type": "number" },
+            "cleanliness": { "type": "number" },
+            "atmosphere": { "type": "number" }
+          }
+        },
+        "serviceRatingsSums": {
+          "type": "object",
+          "description": "Score sum per service evaluation criterion.",
+          "properties": {
+            "serviceQuality": { "type": "number" },
+            "productQuality": { "type": "number" },
+            "pricePerformance": { "type": "number" },
+            "cleanliness": { "type": "number" },
+            "atmosphere": { "type": "number" }
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -140,7 +202,7 @@
     },
     "Review": {
       "title": "Review",
-      "description": "A rating, comment, author attribution, and optional compressed photos for a shared place.",
+      "description": "A rating, comment, receipt/payment document, amenities feedback, service ratings, author attribution, and optional compressed photos for a shared place.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -185,6 +247,39 @@
         "photos": {
           "type": "array",
           "description": "Up to 2 compressed JPEG image data URLs."
+        },
+        "receiptImage": {
+          "type": "string",
+          "description": "Optional compressed JPEG data URL of a receipt, bill, or payment proof.",
+          "minLength": 0,
+          "maxLength": 160000
+        },
+        "receiptNote": {
+          "type": "string",
+          "description": "Optional note, amount, or reference link for the receipt/payment.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "amenities": {
+          "type": "object",
+          "description": "Optional venue amenities feedback submitted with the review.",
+          "properties": {
+            "hasWc": { "type": "boolean" },
+            "wcClean": { "type": "boolean" },
+            "staffFriendly": { "type": "boolean" },
+            "staffAttentive": { "type": "boolean" }
+          }
+        },
+        "serviceRatings": {
+          "type": "object",
+          "description": "Optional 1-5 scores across 5 service evaluation criteria.",
+          "properties": {
+            "serviceQuality": { "type": "number" },
+            "productQuality": { "type": "number" },
+            "pricePerformance": { "type": "number" },
+            "cleanliness": { "type": "number" },
+            "atmosphere": { "type": "number" }
+          }
         },
         "createdAt": {
           "type": "string",
@@ -237,15 +332,15 @@
   "firestore": {
     "/places/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },
-      "description": "Shared community list of places (visited or wishlist) readable by all visitors (including unauthenticated first-time users) and writable by verified signed-in users."
+      "description": "Shared community list of places readable by all visitors and writable by verified signed-in users."
     },
     "/places/{placeId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
-      "description": "Reviews, ratings, author names, and optional compressed photos on a shared place."
+      "description": "Reviews, ratings, receipts, amenities, service ratings, and optional compressed photos on a shared place."
     },
     "/users/{userId}/wishlist/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },
-      "description": "Private per-user wishlist (Gidilecekler) accessible solely by the authenticated owner."
+      "description": "Private per-user wishlist accessible solely by the authenticated owner."
     },
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserPreference" },
@@ -253,11 +348,11 @@
     },
     "/users/{userId}/places/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },
-      "description": "Legacy per-user private places collection retained for one-click migration to the shared list."
+      "description": "Legacy per-user private places collection retained for one-click migration."
     },
     "/users/{userId}/places/{placeId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
-      "description": "Legacy per-user private reviews retained for one-click migration to the shared list."
+      "description": "Legacy per-user private reviews retained for one-click migration."
     }
   }
 }

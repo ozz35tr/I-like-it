@@ -45,6 +45,39 @@ service cloud.firestore {
         (listVal.size() < 6 || isValidCuisineTag(listVal[5]));
     }
 
+    function isValidBoolOrNull(val) {
+      return val == null || val is bool;
+    }
+
+    function isValidAmenities(obj) {
+      return obj is map &&
+        obj.keys().hasOnly(['hasWc', 'wcClean', 'staffFriendly', 'staffAttentive']) &&
+        (!('hasWc' in obj) || isValidBoolOrNull(obj.hasWc)) &&
+        (!('wcClean' in obj) || isValidBoolOrNull(obj.wcClean)) &&
+        (!('staffFriendly' in obj) || isValidBoolOrNull(obj.staffFriendly)) &&
+        (!('staffAttentive' in obj) || isValidBoolOrNull(obj.staffAttentive));
+    }
+
+    function isValidServiceScore(val, maxVal) {
+      return val is number && val >= 0 && val <= maxVal;
+    }
+
+    function isValidServiceRatingsMap(obj, maxVal) {
+      return obj is map &&
+        obj.keys().hasOnly([
+          'serviceQuality',
+          'productQuality',
+          'pricePerformance',
+          'cleanliness',
+          'atmosphere'
+        ]) &&
+        (!('serviceQuality' in obj) || isValidServiceScore(obj.serviceQuality, maxVal)) &&
+        (!('productQuality' in obj) || isValidServiceScore(obj.productQuality, maxVal)) &&
+        (!('pricePerformance' in obj) || isValidServiceScore(obj.pricePerformance, maxVal)) &&
+        (!('cleanliness' in obj) || isValidServiceScore(obj.cleanliness, maxVal)) &&
+        (!('atmosphere' in obj) || isValidServiceScore(obj.atmosphere, maxVal));
+    }
+
     function isValidPlaceFields(data) {
       return data.keys().hasAll([
           'ownerId',
@@ -75,6 +108,7 @@ service cloud.firestore {
           'lng',
           'mapsUrl',
           'promoUrl',
+          'extraInfo',
           'coverImage',
           'latestComment',
           'avgRating',
@@ -83,6 +117,13 @@ service cloud.firestore {
           'avgPriceRating',
           'priceRatingCount',
           'priceRatingSum',
+          'visitorCount',
+          'hiddenByCount',
+          'hasReceipt',
+          'amenities',
+          'serviceRatingsAvg',
+          'serviceRatingsCounts',
+          'serviceRatingsSums',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -94,7 +135,9 @@ service cloud.firestore {
         data.name is string &&
         data.name.size() >= 2 &&
         data.name.size() <= 100 &&
-        data.category in ['restaurant', 'esnaf', 'cafe', 'bakery', 'bistro', 'bufe', 'bar', 'pastane'] &&
+        data.category is string &&
+        data.category.size() >= 1 &&
+        data.category.size() <= 40 &&
         (!('cuisineType' in data) || (data.cuisineType is string && data.cuisineType.size() <= 160)) &&
         (!('cuisineTypes' in data) || isValidCuisineTypesList(data.cuisineTypes)) &&
         (!('locationArea' in data) || (data.locationArea is string && data.locationArea.size() <= 80)) &&
@@ -103,6 +146,7 @@ service cloud.firestore {
         data.mapsUrl is string &&
         data.mapsUrl.size() <= 600 &&
         (!('promoUrl' in data) || (data.promoUrl is string && data.promoUrl.size() <= 600)) &&
+        (!('extraInfo' in data) || (data.extraInfo is string && data.extraInfo.size() <= 1000)) &&
         data.coverImage is string &&
         data.coverImage.size() <= 160000 &&
         data.latestComment is string &&
@@ -119,6 +163,13 @@ service cloud.firestore {
         (!('avgPriceRating' in data) || (data.avgPriceRating is number && data.avgPriceRating >= 0 && data.avgPriceRating <= 5)) &&
         (!('priceRatingCount' in data) || (data.priceRatingCount is number && data.priceRatingCount >= 0 && data.priceRatingCount <= 10000)) &&
         (!('priceRatingSum' in data) || (data.priceRatingSum is number && data.priceRatingSum >= 0 && data.priceRatingSum <= 50000)) &&
+        (!('visitorCount' in data) || (data.visitorCount is number && data.visitorCount >= 0 && data.visitorCount <= 10000)) &&
+        (!('hiddenByCount' in data) || (data.hiddenByCount is number && data.hiddenByCount >= 0 && data.hiddenByCount <= 10000)) &&
+        (!('hasReceipt' in data) || data.hasReceipt is bool) &&
+        (!('amenities' in data) || isValidAmenities(data.amenities)) &&
+        (!('serviceRatingsAvg' in data) || isValidServiceRatingsMap(data.serviceRatingsAvg, 5)) &&
+        (!('serviceRatingsCounts' in data) || isValidServiceRatingsMap(data.serviceRatingsCounts, 10000)) &&
+        (!('serviceRatingsSums' in data) || isValidServiceRatingsMap(data.serviceRatingsSums, 50000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -157,6 +208,10 @@ service cloud.firestore {
           'priceRating',
           'comment',
           'photos',
+          'receiptImage',
+          'receiptNote',
+          'amenities',
+          'serviceRatings',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -181,6 +236,10 @@ service cloud.firestore {
         data.photos.size() <= 2 &&
         (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 160000)) &&
         (data.photos.size() < 2 || (data.photos[1] is string && data.photos[1].size() <= 160000)) &&
+        (!('receiptImage' in data) || (data.receiptImage is string && data.receiptImage.size() <= 160000)) &&
+        (!('receiptNote' in data) || (data.receiptNote is string && data.receiptNote.size() <= 300)) &&
+        (!('amenities' in data) || isValidAmenities(data.amenities)) &&
+        (!('serviceRatings' in data) || isValidServiceRatingsMap(data.serviceRatings, 5)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -226,6 +285,7 @@ service cloud.firestore {
               'category',
               'mapsUrl',
               'promoUrl',
+              'extraInfo',
               'cuisineType',
               'cuisineTypes',
               'locationArea',
@@ -234,6 +294,7 @@ service cloud.firestore {
               'latestComment',
               'coverImage',
               'visitStatus',
+              'amenities',
               'updatedAt'
             ])
           ) ||
@@ -241,11 +302,14 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'category',
               'promoUrl',
+              'extraInfo',
               'cuisineType',
               'cuisineTypes',
               'locationArea',
               'lat',
               'lng',
+              'amenities',
+              'hiddenByCount',
               'updatedAt'
             ])
           ) ||
@@ -257,6 +321,12 @@ service cloud.firestore {
               'avgPriceRating',
               'priceRatingCount',
               'priceRatingSum',
+              'visitorCount',
+              'hasReceipt',
+              'amenities',
+              'serviceRatingsAvg',
+              'serviceRatingsCounts',
+              'serviceRatingsSums',
               'latestComment',
               'coverImage',
               'visitStatus',
@@ -300,6 +370,10 @@ service cloud.firestore {
             'priceRating',
             'comment',
             'photos',
+            'receiptImage',
+            'receiptNote',
+            'amenities',
+            'serviceRatings',
             'updatedAt'
           ]) &&
           getAfter(/databases/$(database)/documents/places/$(placeId)).data.visibility == 'shared';
@@ -342,6 +416,7 @@ service cloud.firestore {
           'category',
           'mapsUrl',
           'promoUrl',
+          'extraInfo',
           'cuisineType',
           'cuisineTypes',
           'locationArea',
