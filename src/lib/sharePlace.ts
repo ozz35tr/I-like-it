@@ -61,7 +61,7 @@ export function buildPlaceShareText(place: PlaceItem): string {
 }
 
 export async function sharePlaceDetails(place: PlaceItem): Promise<SharePlaceResult> {
-  const title = `${place.name} — Gourmand`;
+  const title = `${place.name} — Gurme Log`;
   const text = buildPlaceShareText(place);
   const url = buildPlaceShareUrl(place.id);
 

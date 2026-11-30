@@ -1177,7 +1177,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gourmand-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `gurme-log-yedek-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     setNotice('Yedek dosyası indirildi.');
@@ -1212,12 +1212,12 @@ export default function App() {
                 window.location.reload();
               }}
               title="Sayfayı yenile"
-              aria-label="Gourmand - Sayfayı yenile"
+              aria-label="Gurme Log - Sayfayı yenile"
               className="min-h-[44px] inline-flex items-center gap-2 rounded-xl pr-1 text-left hover:opacity-85 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
             >
               <GourmandLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
               <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap">
-                Gourmand
+                Gurme <span className="text-amber-600 dark:text-amber-400">Log</span>
               </span>
             </button>
           </div>

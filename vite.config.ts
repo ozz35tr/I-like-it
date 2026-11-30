@@ -20,8 +20,8 @@ export default defineConfig(() => {
         manifest: {
           id: basePath,
           lang: 'tr',
-          name: 'Gourmand — Lezzet & Mekan Rehberim',
-          short_name: 'Gourmand',
+          name: 'Gurme Log — Lezzet & Mekan Rehberim',
+          short_name: 'Gurme Log',
           description: 'Gidilen ve gidilecek restoran, esnaf lokantası ve kafeleri ürün çeşidi, bölge ve konumlarıyla kaydedip puanlayabileceğiniz mobil rehber.',
           theme_color: '#047857',
           background_color: '#f8fafc',
