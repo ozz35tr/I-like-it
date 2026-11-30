@@ -5,14 +5,10 @@ interface GourmandLogoProps {
 }
 
 export const GourmandLogo: React.FC<GourmandLogoProps> = ({ className = 'w-8 h-8' }) => (
-  <span
+  <img
+    src={`${import.meta.env.BASE_URL}gurme-log-logo.png`}
+    alt=""
     aria-hidden="true"
-    className={`inline-flex items-center justify-center rounded-xl bg-white border border-slate-200/80 dark:border-white/15 shadow-xs overflow-hidden p-0.5 ${className}`}
-  >
-    <img
-      src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
-      alt=""
-      className="w-full h-full object-contain rounded-[10px]"
-    />
-  </span>
+    className={`object-contain shrink-0 dark:drop-shadow-[0_0_2px_rgba(255,255,255,0.55)] ${className}`}
+  />
 );
