@@ -10,6 +10,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidLikedReviewKey(key) {
+      return key is string &&
+        key.size() >= 3 &&
+        key.size() <= 257 &&
+        key.matches('^[a-zA-Z0-9_\\-]+:[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -28,6 +35,10 @@ service cloud.firestore {
 
     function isVerifiedOwner(userId) {
       return isVerifiedSignedIn() && request.auth.uid == userId;
+    }
+
+    function readLikeCount(data) {
+      return ('likeCount' in data && data.likeCount is number) ? data.likeCount : 0;
     }
 
     function isValidCuisineTag(tag) {
@@ -87,6 +98,7 @@ service cloud.firestore {
           'visitorCount',
           'hiddenByCount',
           'hasReceipt',
+          'likeCount',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -129,6 +141,7 @@ service cloud.firestore {
         (!('visitorCount' in data) || (data.visitorCount is number && data.visitorCount >= 0 && data.visitorCount <= 10000)) &&
         (!('hiddenByCount' in data) || (data.hiddenByCount is number && data.hiddenByCount >= 0 && data.hiddenByCount <= 10000)) &&
         (!('hasReceipt' in data) || data.hasReceipt is bool) &&
+        (!('likeCount' in data) || (data.likeCount is number && data.likeCount >= 0 && data.likeCount <= 100000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -169,12 +182,12 @@ service cloud.firestore {
           'photos',
           'receiptImage',
           'receiptNote',
+          'likeCount',
           'createdAt',
           'updatedAt'
         ]) &&
         data.ownerId is string &&
         isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
         data.authorName is string &&
         data.authorName.size() >= 1 &&
         data.authorName.size() <= 60 &&
@@ -195,11 +208,28 @@ service cloud.firestore {
         (data.photos.size() < 2 || (data.photos[1] is string && data.photos[1].size() <= 160000)) &&
         (!('receiptImage' in data) || (data.receiptImage is string && data.receiptImage.size() <= 160000)) &&
         (!('receiptNote' in data) || (data.receiptNote is string && data.receiptNote.size() <= 300)) &&
+        (!('likeCount' in data) || (data.likeCount is number && data.likeCount >= 0 && data.likeCount <= 100000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
-    function isValidUserPreference(data, userId) {
+    function isValidReviewLike(data, placeId, reviewId, userId) {
+      return data.keys().hasAll(['ownerId', 'placeId', 'reviewId', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'placeId', 'reviewId', 'createdAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.placeId is string &&
+        isValidId(data.placeId) &&
+        data.placeId == placeId &&
+        data.reviewId is string &&
+        isValidId(data.reviewId) &&
+        data.reviewId == reviewId &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWishlistPreference(data, userId) {
       return data.keys().hasAll(['ownerId', 'hiddenPlaceIds', 'updatedAt']) &&
         data.keys().hasOnly(['ownerId', 'hiddenPlaceIds', 'updatedAt']) &&
         data.ownerId is string &&
@@ -209,6 +239,23 @@ service cloud.firestore {
         data.hiddenPlaceIds.size() <= 500 &&
         (data.hiddenPlaceIds.size() == 0 || isValidId(data.hiddenPlaceIds[0])) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidLikesPreference(data, userId) {
+      return data.keys().hasAll(['ownerId', 'likedReviewKeys', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'likedReviewKeys', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.likedReviewKeys is list &&
+        data.likedReviewKeys.size() <= 500 &&
+        (data.likedReviewKeys.size() == 0 || isValidLikedReviewKey(data.likedReviewKeys[0])) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreference(data, userId, prefId) {
+      return (prefId == 'wishlist' && isValidWishlistPreference(data, userId)) ||
+        (prefId == 'likes' && isValidLikesPreference(data, userId));
     }
 
     // Shared Collaborative Visited and Wishlist Places & Reviews (Readable publicly without sign-in; writes require verified auth)
@@ -239,10 +286,10 @@ service cloud.firestore {
             ? incoming().createdAt == existing().createdAt
             : incoming().createdAt == request.time
         ) &&
-        incoming().updatedAt == request.time &&
         (
           (
             existing().ownerId == request.auth.uid &&
+            incoming().updatedAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'authorName',
               'name',
@@ -268,6 +315,7 @@ service cloud.firestore {
               'visitorCount',
               'hiddenByCount',
               'hasReceipt',
+              'likeCount',
               'serviceRatingsAvg',
               'serviceRatingsCounts',
               'serviceRatingsSums',
@@ -276,6 +324,7 @@ service cloud.firestore {
             ])
           ) ||
           (
+            incoming().updatedAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'category',
               'promoUrl',
@@ -294,6 +343,7 @@ service cloud.firestore {
             ])
           ) ||
           (
+            incoming().updatedAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'avgRating',
               'reviewCount',
@@ -303,6 +353,7 @@ service cloud.firestore {
               'priceRatingSum',
               'visitorCount',
               'hasReceipt',
+              'likeCount',
               'amenities',
               'serviceRatingsAvg',
               'serviceRatingsCounts',
@@ -313,6 +364,22 @@ service cloud.firestore {
               'updatedAt'
             ]) &&
             (!('visitStatus' in incoming()) || incoming().visitStatus in ['visited', 'wishlist'])
+          ) ||
+          (
+            incoming().updatedAt == existing().updatedAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'likeCount',
+              'amenities',
+              'serviceRatingsAvg',
+              'serviceRatingsCounts',
+              'serviceRatingsSums'
+            ]) &&
+            incoming().likeCount is number &&
+            (
+              incoming().likeCount == readLikeCount(existing()) + 1 ||
+              (readLikeCount(existing()) >= 1 && incoming().likeCount == readLikeCount(existing()) - 1)
+            ) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/likes).data.updatedAt == request.time
           )
         );
 
@@ -331,6 +398,7 @@ service cloud.firestore {
           isValidId(reviewId) &&
           isVerifiedSignedIn() &&
           isValidSharedReview(incoming(), placeId) &&
+          incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           (
@@ -344,30 +412,97 @@ service cloud.firestore {
         allow update: if isValidId(placeId) &&
           isValidId(reviewId) &&
           isVerifiedSignedIn() &&
-          existing().ownerId == request.auth.uid &&
           isValidSharedReview(incoming(), placeId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().authorName == existing().authorName &&
           incoming().placeId == existing().placeId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'rating',
-            'priceRating',
-            'comment',
-            'photos',
-            'receiptImage',
-            'receiptNote',
-            'amenities',
-            'serviceRatings',
-            'updatedAt'
-          ]) &&
-          getAfter(/databases/$(database)/documents/places/$(placeId)).data.visibility == 'shared';
+          (
+            (
+              existing().ownerId == request.auth.uid &&
+              incoming().updatedAt == request.time &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'rating',
+                'priceRating',
+                'comment',
+                'photos',
+                'receiptImage',
+                'receiptNote',
+                'amenities',
+                'serviceRatings',
+                'updatedAt'
+              ]) &&
+              getAfter(/databases/$(database)/documents/places/$(placeId)).data.visibility == 'shared'
+            ) ||
+            (
+              existing().ownerId != request.auth.uid &&
+              existing().visibility == 'shared' &&
+              incoming().updatedAt == existing().updatedAt &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'likeCount',
+                'amenities',
+                'serviceRatings'
+              ]) &&
+              incoming().likeCount is number &&
+              (
+                (
+                  !exists(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)/likes/$(request.auth.uid)) &&
+                  existsAfter(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)/likes/$(request.auth.uid)) &&
+                  incoming().likeCount == readLikeCount(existing()) + 1 &&
+                  getAfter(/databases/$(database)/documents/places/$(placeId)).data.likeCount ==
+                    readLikeCount(get(/databases/$(database)/documents/places/$(placeId)).data) + 1
+                ) ||
+                (
+                  exists(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)/likes/$(request.auth.uid)) &&
+                  !existsAfter(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)/likes/$(request.auth.uid)) &&
+                  readLikeCount(existing()) >= 1 &&
+                  incoming().likeCount == readLikeCount(existing()) - 1 &&
+                  getAfter(/databases/$(database)/documents/places/$(placeId)).data.likeCount ==
+                    readLikeCount(get(/databases/$(database)/documents/places/$(placeId)).data) - 1
+                )
+              )
+            )
+          );
 
         allow delete: if isValidId(placeId) &&
           isValidId(reviewId) &&
           isVerifiedSignedIn() &&
           existing().ownerId == request.auth.uid;
+
+        // Per-User Review Like Lock (1 like per user per review; no self-likes)
+        match /likes/{userId} {
+          allow get: if isValidId(placeId) &&
+            isValidId(reviewId) &&
+            isValidId(userId) &&
+            isVerifiedOwner(userId) &&
+            (resource == null || existing().ownerId == request.auth.uid);
+
+          allow list: if false;
+
+          allow create: if isValidId(placeId) &&
+            isValidId(reviewId) &&
+            isValidId(userId) &&
+            isVerifiedOwner(userId) &&
+            isValidReviewLike(incoming(), placeId, reviewId, userId) &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)) &&
+            get(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data.visibility == 'shared' &&
+            get(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data.ownerId != request.auth.uid &&
+            getAfter(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data.likeCount ==
+              readLikeCount(get(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data) + 1;
+
+          allow update: if false;
+
+          allow delete: if isValidId(placeId) &&
+            isValidId(reviewId) &&
+            isValidId(userId) &&
+            isVerifiedOwner(userId) &&
+            existing().ownerId == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)) &&
+            readLikeCount(get(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data) >= 1 &&
+            getAfter(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data.likeCount ==
+              readLikeCount(get(/databases/$(database)/documents/places/$(placeId)/reviews/$(reviewId)).data) - 1;
+        }
       }
     }
 
@@ -423,10 +558,11 @@ service cloud.firestore {
         (resource == null || existing().ownerId == request.auth.uid);
     }
 
-    // Per-User Private Preferences (Wishlist hide/show sync)
+    // Per-User Private Preferences (Wishlist hide/show & Liked reviews index)
     match /users/{userId}/preferences/{prefId} {
       allow get: if isValidId(userId) &&
         isValidId(prefId) &&
+        (prefId == 'wishlist' || prefId == 'likes') &&
         isVerifiedOwner(userId) &&
         (resource == null || existing().ownerId == request.auth.uid);
 
@@ -437,19 +573,19 @@ service cloud.firestore {
       allow create: if isValidId(userId) &&
         isValidId(prefId) &&
         isVerifiedOwner(userId) &&
-        isValidUserPreference(incoming(), userId) &&
+        isValidUserPreference(incoming(), userId, prefId) &&
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(userId) &&
         isValidId(prefId) &&
         isVerifiedOwner(userId) &&
-        isValidUserPreference(incoming(), userId) &&
+        isValidUserPreference(incoming(), userId, prefId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'hiddenPlaceIds',
-          'updatedAt'
-        ]);
+        (
+          (prefId == 'wishlist' && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenPlaceIds', 'updatedAt'])) ||
+          (prefId == 'likes' && incoming().diff(existing()).affectedKeys().hasOnly(['likedReviewKeys', 'updatedAt']))
+        );
 
       allow delete: if isValidId(userId) &&
         isValidId(prefId) &&

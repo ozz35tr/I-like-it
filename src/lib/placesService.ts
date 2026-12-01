@@ -32,6 +32,7 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 const SHARED_PLACES_TTL_MS = 5 * 60 * 1000;
 const USER_WISHLIST_TTL_MS = 10 * 60 * 1000;
 const HIDDEN_IDS_TTL_MS = 10 * 60 * 1000;
+const LIKED_KEYS_TTL_MS = 10 * 60 * 1000;
 const REVIEWS_TTL_MS = 10 * 60 * 1000;
 
 const SHARED_PLACES_QUERY_LIMIT = 250;
@@ -41,11 +42,13 @@ const REVIEWS_QUERY_LIMIT = 100;
 const CACHE_KEY_SHARED_PLACES = 'gourmand_cache_shared_places_v1';
 const CACHE_KEY_WISHLIST_PREFIX = 'gourmand_cache_wishlist_v1_';
 const CACHE_KEY_HIDDEN_IDS_PREFIX = 'gourmand_cache_hidden_ids_v1_';
+const CACHE_KEY_LIKED_KEYS_PREFIX = 'gourmand_cache_liked_keys_v1_';
 const CACHE_KEY_REVIEW_LOOKUP_PREFIX = 'gourmand_cache_review_lookup_v1_';
 const FLAG_KEY_LEGACY_PERSONAL_ZERO_PREFIX = 'gourmand_flag_legacy_personal_zero_v1_';
 const FLAG_KEY_HAMBURGER_MIGRATED_PREFIX = 'gourmand_flag_hamburger_cat_v1_';
 
 const VALID_DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const VALID_LIKED_KEY_REGEX = /^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/;
 const MAX_LOCAL_CACHE_CHARS = 1_400_000;
 
 function assertValidId(id: string, label = 'kayıt'): void {
@@ -222,6 +225,7 @@ export function computeReviewAggregates(
   priceRatingSum: number;
   visitorCount: number;
   hasReceipt: boolean;
+  likeCount: number;
   latestComment: string;
   coverImage: string;
 } {
@@ -239,6 +243,11 @@ export function computeReviewAggregates(
   const visitorIds = new Set(sorted.map((r) => r.ownerId).filter(Boolean));
   const visitorCount = visitorIds.size;
   const hasReceipt = sorted.some((r) => Boolean(r.receiptImage || r.receiptNote));
+  const likeCount = sorted.reduce(
+    (acc, r) =>
+      acc + (typeof r.likeCount === 'number' && Number.isFinite(r.likeCount) ? Math.max(0, r.likeCount) : 0),
+    0
+  );
 
   const latestComment = sorted[0]?.comment ?? '';
   const coverImage = sorted.find((r) => r.photos.length > 0)?.photos[0] ?? fallbackCover;
@@ -252,6 +261,7 @@ export function computeReviewAggregates(
     priceRatingSum,
     visitorCount,
     hasReceipt,
+    likeCount,
     latestComment,
     coverImage,
   };
@@ -365,6 +375,10 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
     visitorCount,
     hiddenByCount,
     hasReceipt: Boolean(data.hasReceipt),
+    likeCount:
+      typeof data.likeCount === 'number' && Number.isFinite(data.likeCount)
+        ? Math.max(0, Math.floor(data.likeCount))
+        : 0,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -400,6 +414,10 @@ function mapReviewDoc(id: string, data: DocumentData): ReviewItem {
       : [],
     ...(receiptImage ? { receiptImage } : {}),
     ...(receiptNote ? { receiptNote } : {}),
+    likeCount:
+      typeof data.likeCount === 'number' && Number.isFinite(data.likeCount)
+        ? Math.max(0, Math.floor(data.likeCount))
+        : 0,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -439,6 +457,10 @@ const wishlistListeners = new Map<string, Set<(places: PlaceItem[]) => void>>();
 const hiddenIdsStates = new Map<string, CachedListState<string>>();
 const hiddenIdsInFlight = new Map<string, Promise<string[]>>();
 const hiddenIdsListeners = new Map<string, Set<(ids: string[]) => void>>();
+
+const likedKeysStates = new Map<string, CachedListState<string>>();
+const likedKeysInFlight = new Map<string, Promise<string[]>>();
+const likedKeysListeners = new Map<string, Set<(keys: string[]) => void>>();
 
 const reviewsCache = new Map<string, ReviewCacheEntry>();
 const reviewsInFlight = new Map<string, Promise<ReviewItem[]>>();
@@ -501,6 +523,16 @@ function notifyHiddenIds(userId: string): void {
   }
 }
 
+function notifyLikedKeys(userId: string): void {
+  const state = likedKeysStates.get(userId);
+  const listeners = likedKeysListeners.get(userId);
+  if (!state?.items || !listeners) return;
+  const snapshot = state.items;
+  for (const listener of listeners) {
+    listener(snapshot);
+  }
+}
+
 function notifyPlaceReviews(placeId: string): void {
   const entry = reviewsCache.get(placeId);
   const listeners = reviewListeners.get(placeId);
@@ -530,6 +562,14 @@ function persistHiddenIds(userId: string, ids: string[], fetchedAt: number): voi
   writeStorageJson(
     `${CACHE_KEY_HIDDEN_IDS_PREFIX}${userId}`,
     { fetchedAt, items: ids } satisfies PersistedListCache<string>
+  );
+}
+
+function persistLikedKeys(userId: string, keys: string[], fetchedAt: number): void {
+  likedKeysStates.set(userId, { items: keys, fetchedAt });
+  writeStorageJson(
+    `${CACHE_KEY_LIKED_KEYS_PREFIX}${userId}`,
+    { fetchedAt, items: keys } satisfies PersistedListCache<string>
   );
 }
 
@@ -567,6 +607,19 @@ function hydrateHiddenIdsFromStorage(userId: string): string[] | null {
   const stored = readStorageJson<PersistedListCache<string>>(`${CACHE_KEY_HIDDEN_IDS_PREFIX}${userId}`);
   if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, HIDDEN_IDS_TTL_MS)) {
     hiddenIdsStates.set(userId, { items: stored.items, fetchedAt: stored.fetchedAt });
+    return stored.items;
+  }
+  return null;
+}
+
+function hydrateLikedKeysFromStorage(userId: string): string[] | null {
+  const mem = likedKeysStates.get(userId);
+  if (mem?.items && isFresh(mem.fetchedAt, LIKED_KEYS_TTL_MS)) {
+    return mem.items;
+  }
+  const stored = readStorageJson<PersistedListCache<string>>(`${CACHE_KEY_LIKED_KEYS_PREFIX}${userId}`);
+  if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, LIKED_KEYS_TTL_MS)) {
+    likedKeysStates.set(userId, { items: stored.items, fetchedAt: stored.fetchedAt });
     return stored.items;
   }
   return null;
@@ -623,6 +676,8 @@ export function clearFirestoreReadCaches(): void {
   wishlistInFlight.clear();
   hiddenIdsStates.clear();
   hiddenIdsInFlight.clear();
+  likedKeysStates.clear();
+  likedKeysInFlight.clear();
   reviewsCache.clear();
   reviewsInFlight.clear();
 
@@ -635,7 +690,8 @@ export function clearFirestoreReadCaches(): void {
           key &&
           (key === CACHE_KEY_SHARED_PLACES ||
             key.startsWith(CACHE_KEY_WISHLIST_PREFIX) ||
-            key.startsWith(CACHE_KEY_HIDDEN_IDS_PREFIX))
+            key.startsWith(CACHE_KEY_HIDDEN_IDS_PREFIX) ||
+            key.startsWith(CACHE_KEY_LIKED_KEYS_PREFIX))
         ) {
           keysToRemove.push(key);
         }
@@ -999,6 +1055,7 @@ export async function syncUserWishlistToShared(userId: string, authorName: strin
           visitorCount: 0,
           hiddenByCount: 0,
           hasReceipt: false,
+          likeCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1232,6 +1289,7 @@ export async function createPlaceWithInitialReview(
         visitorCount: 0,
         hiddenByCount,
         hasReceipt: false,
+        likeCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1292,6 +1350,7 @@ export async function createPlaceWithInitialReview(
         visitorCount: 0,
         hiddenByCount,
         hasReceipt: false,
+        likeCount: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -1349,6 +1408,7 @@ export async function createPlaceWithInitialReview(
     visitorCount: 1,
     hiddenByCount: 0,
     hasReceipt,
+    likeCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1364,6 +1424,7 @@ export async function createPlaceWithInitialReview(
     photos: cleanPhotos,
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    likeCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1397,6 +1458,7 @@ export async function createPlaceWithInitialReview(
       visitorCount: 1,
       hiddenByCount: 0,
       hasReceipt,
+      likeCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -1412,6 +1474,7 @@ export async function createPlaceWithInitialReview(
       photos: cleanPhotos,
       ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
       ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+      likeCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -1553,7 +1616,8 @@ export async function addExistingPlaceToWishlist(
 
 function patchPlacesBatchInLocalStores(
   patches: Array<{ placeId: string; patch: Partial<PlaceItem> }>,
-  userId?: string
+  userId?: string,
+  preserveUpdatedAt = false
 ): void {
   if (patches.length === 0) return;
   const now = Date.now();
@@ -1571,7 +1635,7 @@ function patchPlacesBatchInLocalStores(
           const patch = patchMap.get(p.id);
           if (!patch) return p;
           wishChanged = true;
-          return { ...p, ...patch, updatedAt: now };
+          return { ...p, ...patch, updatedAt: preserveUpdatedAt ? p.updatedAt : now };
         })
         .sort((a, b) => b.updatedAt - a.updatedAt);
       if (wishChanged) {
@@ -1589,7 +1653,7 @@ function patchPlacesBatchInLocalStores(
         const patch = patchMap.get(p.id);
         if (!patch) return p;
         changed = true;
-        return { ...p, ...patch, updatedAt: now };
+        return { ...p, ...patch, updatedAt: preserveUpdatedAt ? p.updatedAt : now };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
     if (changed) {
@@ -1602,9 +1666,10 @@ function patchPlacesBatchInLocalStores(
 function patchPlaceInLocalStores(
   placeId: string,
   patch: Partial<PlaceItem>,
-  userId?: string
+  userId?: string,
+  preserveUpdatedAt = false
 ): void {
-  patchPlacesBatchInLocalStores([{ placeId, patch }], userId);
+  patchPlacesBatchInLocalStores([{ placeId, patch }], userId, preserveUpdatedAt);
 }
 
 export async function updatePlaceMapsUrl(
@@ -1907,6 +1972,7 @@ export async function addReviewToPlace(
     photos: cleanPhotos,
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    likeCount: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -1922,6 +1988,7 @@ export async function addReviewToPlace(
     photos: cleanPhotos,
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    likeCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1978,6 +2045,11 @@ export async function addReviewToPlace(
         STORAGE_LIMITS.COMMENT_MAX
       );
 
+      const nextLikeCount =
+        existingReviews.length === 0 && typeof data.likeCount === 'number' && Number.isFinite(data.likeCount)
+          ? Math.max(0, Math.floor(data.likeCount))
+          : aggs.likeCount;
+
       const placeUpdatePayload: Record<string, unknown> = {
         avgRating: aggs.avgRating,
         reviewCount: nextReviewCount,
@@ -1987,6 +2059,7 @@ export async function addReviewToPlace(
         priceRatingSum: aggs.priceRatingSum,
         visitorCount: nextVisitorCount,
         hasReceipt: aggs.hasReceipt,
+        likeCount: nextLikeCount,
         latestComment: nextLatestComment,
         coverImage: nextCover,
         visitStatus: 'visited',
@@ -2159,6 +2232,7 @@ export async function addReviewToPlace(
         priceRatingSum: aggs.priceRatingSum,
         visitorCount: nextVisitorCount,
         hasReceipt: aggs.hasReceipt,
+        likeCount: nextLikeCount,
         latestComment: nextLatestComment,
         coverImage: nextCover,
         visitStatus: 'visited' as const,
@@ -2233,6 +2307,7 @@ export async function addReviewToPlace(
         visitorCount: 1,
         hiddenByCount: 0,
         hasReceipt: aggs.hasReceipt,
+        likeCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -2274,6 +2349,7 @@ export async function addReviewToPlace(
         visitorCount: 1,
         hiddenByCount: 0,
         hasReceipt: aggs.hasReceipt,
+        likeCount: 0,
         createdAt: toMillis(wishData.createdAt),
         updatedAt: now,
       };
@@ -2409,6 +2485,7 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
       priceRatingSum: aggs.priceRatingSum,
       visitorCount: aggs.visitorCount,
       hasReceipt: aggs.hasReceipt,
+      likeCount: aggs.likeCount,
       latestComment: aggs.latestComment,
       coverImage: aggs.coverImage,
       updatedAt: serverTimestamp(),
@@ -2437,6 +2514,7 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
       priceRatingSum: aggs.priceRatingSum,
       visitorCount: aggs.visitorCount,
       hasReceipt: aggs.hasReceipt,
+      likeCount: aggs.likeCount,
       latestComment: aggs.latestComment,
       coverImage: aggs.coverImage,
     });
@@ -2493,6 +2571,7 @@ export async function deleteReviewFromPlace(
       priceRatingSum: aggs.priceRatingSum,
       visitorCount: aggs.visitorCount,
       hasReceipt: aggs.hasReceipt,
+      likeCount: aggs.likeCount,
       latestComment: aggs.latestComment,
       coverImage: aggs.coverImage || fallbackCover,
       visitStatus: nextVisitStatus,
@@ -2523,6 +2602,7 @@ export async function deleteReviewFromPlace(
       priceRatingSum: aggs.priceRatingSum,
       visitorCount: aggs.visitorCount,
       hasReceipt: aggs.hasReceipt,
+      likeCount: aggs.likeCount,
       latestComment: aggs.latestComment,
       coverImage: aggs.coverImage || fallbackCover,
       visitStatus: nextVisitStatus,
@@ -2653,6 +2733,7 @@ export async function markVisitedPlaceAsWishlist(
         priceRatingSum: aggs.priceRatingSum,
         visitorCount: aggs.visitorCount,
         hasReceipt: aggs.hasReceipt,
+        likeCount: aggs.likeCount,
         latestComment: aggs.latestComment,
         coverImage: aggs.coverImage || cleanCover,
         visitStatus: nextVisitStatus,
@@ -2682,6 +2763,7 @@ export async function markVisitedPlaceAsWishlist(
         priceRatingSum: aggs.priceRatingSum,
         visitorCount: aggs.visitorCount,
         hasReceipt: aggs.hasReceipt,
+        likeCount: aggs.likeCount,
         latestComment: aggs.latestComment,
         coverImage: aggs.coverImage || cleanCover,
         visitStatus: nextVisitStatus,
@@ -2987,6 +3069,330 @@ export async function toggleFirestoreWishlistPlaceHidden(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, prefPath);
   }
+}
+
+class ReviewLikeValidationError extends Error {}
+
+function sanitizeLikedKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry === 'string' && VALID_LIKED_KEY_REGEX.test(entry) && !seen.has(entry)) {
+      seen.add(entry);
+      deduped.push(entry);
+      if (deduped.length >= 500) break;
+    }
+  }
+  return deduped;
+}
+
+async function fetchUserLikedReviewKeysOnce(
+  userId: string,
+  force = false
+): Promise<string[]> {
+  assertValidId(userId, 'kullanıcı');
+  if (!force) {
+    const cached = hydrateLikedKeysFromStorage(userId);
+    if (cached) return cached;
+  }
+
+  const pending = likedKeysInFlight.get(userId);
+  if (pending) return pending;
+
+  const prefPath = `users/${userId}/preferences/likes`;
+  const req = (async () => {
+    try {
+      const snap = await getDoc(doc(db, prefPath));
+      if (!snap.exists()) {
+        persistLikedKeys(userId, [], Date.now());
+        return [];
+      }
+      const keys = sanitizeLikedKeys(snap.data().likedReviewKeys);
+      persistLikedKeys(userId, keys, Date.now());
+      return keys;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, prefPath);
+    } finally {
+      likedKeysInFlight.delete(userId);
+    }
+  })();
+
+  likedKeysInFlight.set(userId, req);
+  return req;
+}
+
+export function subscribeUserLikedReviewKeys(
+  userId: string,
+  onData: (keys: string[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  let active = true;
+  let set = likedKeysListeners.get(userId);
+  if (!set) {
+    set = new Set();
+    likedKeysListeners.set(userId, set);
+  }
+  set.add(onData);
+
+  const cached = hydrateLikedKeysFromStorage(userId);
+  if (cached) {
+    onData(cached);
+  } else {
+    void fetchUserLikedReviewKeysOnce(userId)
+      .then((keys) => {
+        if (active) {
+          onData(keys);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          onError?.(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+  }
+
+  return () => {
+    active = false;
+    likedKeysListeners.get(userId)?.delete(onData);
+  };
+}
+
+export interface ToggleReviewLikeResult {
+  liked: boolean;
+  likeCount: number;
+  reviewId: string;
+  reviewLikeCount: number;
+  likedKeys: string[];
+}
+
+export async function toggleReviewLike(
+  userId: string,
+  placeId: string,
+  reviewId: string,
+  desiredLike?: boolean
+): Promise<ToggleReviewLikeResult> {
+  assertValidId(userId, 'kullanıcı');
+  assertValidId(placeId, 'mekân');
+  assertValidId(reviewId, 'yorum');
+
+  const placePath = `places/${placeId}`;
+  const reviewPath = `${placePath}/reviews/${reviewId}`;
+  const likePath = `${reviewPath}/likes/${userId}`;
+  const prefPath = `users/${userId}/preferences/likes`;
+
+  const placeRef = doc(db, placePath);
+  const reviewRef = doc(db, reviewPath);
+  const likeRef = doc(db, likePath);
+  const prefRef = doc(db, prefPath);
+
+  let activePath = reviewPath;
+
+  try {
+    activePath = reviewPath;
+    const [placeSnap, reviewSnap, likeSnap, prefSnap] = await Promise.all([
+      getDoc(placeRef),
+      getDoc(reviewRef),
+      getDoc(likeRef),
+      getDoc(prefRef),
+    ]);
+
+    if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
+      throw new ReviewLikeValidationError('Mekân bulunamadı.');
+    }
+    if (!reviewSnap.exists() || reviewSnap.data().visibility !== 'shared') {
+      throw new ReviewLikeValidationError('Beğenilecek yorum bulunamadı.');
+    }
+
+    const placeData = placeSnap.data();
+    const reviewData = reviewSnap.data();
+
+    if (reviewData.ownerId === userId) {
+      throw new ReviewLikeValidationError('Kendi yorumunuzu beğenemezsiniz.');
+    }
+
+    const currentlyLiked = likeSnap.exists();
+    const shouldLike = desiredLike ?? !currentlyLiked;
+
+    const prevReviewLikes =
+      typeof reviewData.likeCount === 'number' && Number.isFinite(reviewData.likeCount)
+        ? Math.max(0, Math.floor(reviewData.likeCount))
+        : 0;
+    const prevPlaceLikes =
+      typeof placeData.likeCount === 'number' && Number.isFinite(placeData.likeCount)
+        ? Math.max(0, Math.floor(placeData.likeCount))
+        : 0;
+
+    const existingKeys = prefSnap.exists() ? sanitizeLikedKeys(prefSnap.data().likedReviewKeys) : [];
+    const targetKey = `${placeId}:${reviewId}`;
+
+    // Idempotent check if server state already matches desiredLike
+    if (shouldLike === currentlyLiked) {
+      const nextKeys = shouldLike
+        ? Array.from(new Set([targetKey, ...existingKeys])).slice(0, 500)
+        : existingKeys.filter((k) => k !== targetKey);
+      const keysDiffer =
+        nextKeys.length !== existingKeys.length ||
+        nextKeys.some((k, idx) => k !== existingKeys[idx]);
+
+      if (keysDiffer) {
+        activePath = prefPath;
+        if (prefSnap.exists()) {
+          await updateDoc(prefRef, {
+            likedReviewKeys: nextKeys,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(prefRef, {
+            ownerId: userId,
+            likedReviewKeys: nextKeys,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      persistLikedKeys(userId, nextKeys, Date.now());
+      notifyLikedKeys(userId);
+      return {
+        liked: shouldLike,
+        likeCount: prevPlaceLikes,
+        reviewId,
+        reviewLikeCount: prevReviewLikes,
+        likedKeys: nextKeys,
+      };
+    }
+
+    if (!shouldLike && (prevReviewLikes < 1 || prevPlaceLikes < 1)) {
+      throw new ReviewLikeValidationError('Beğeni sayısı senkronize ediliyor, lütfen sayfayı yenileyin.');
+    }
+
+    const nextReviewLikes = shouldLike ? prevReviewLikes + 1 : prevReviewLikes - 1;
+    const nextPlaceLikes = shouldLike ? prevPlaceLikes + 1 : prevPlaceLikes - 1;
+    const nextKeys = shouldLike
+      ? Array.from(new Set([targetKey, ...existingKeys])).slice(0, 500)
+      : existingKeys.filter((k) => k !== targetKey);
+
+    const batch = writeBatch(db);
+
+    if (shouldLike) {
+      batch.set(likeRef, {
+        ownerId: userId,
+        placeId,
+        reviewId,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.delete(likeRef);
+    }
+
+    const reviewUpdate: Record<string, unknown> = {
+      likeCount: nextReviewLikes,
+    };
+    applyLegacyReviewCleanup(reviewUpdate, reviewData);
+    batch.update(reviewRef, reviewUpdate);
+
+    const placeUpdate: Record<string, unknown> = {
+      likeCount: nextPlaceLikes,
+    };
+    applyLegacyPlaceCleanup(placeUpdate, placeData);
+    batch.update(placeRef, placeUpdate);
+
+    if (prefSnap.exists()) {
+      batch.update(prefRef, {
+        likedReviewKeys: nextKeys,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(prefRef, {
+        ownerId: userId,
+        likedReviewKeys: nextKeys,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    activePath = likePath;
+    await batch.commit();
+
+    const now = Date.now();
+    const cachedReviewEntry = reviewsCache.get(placeId);
+    if (cachedReviewEntry) {
+      const updatedItems = cachedReviewEntry.items.map((r) =>
+        r.id === reviewId ? { ...r, likeCount: nextReviewLikes } : r
+      );
+      reviewsCache.set(placeId, {
+        signature: cachedReviewEntry.signature,
+        fetchedAt: now,
+        items: updatedItems,
+      });
+      notifyPlaceReviews(placeId);
+    }
+
+    patchPlaceInLocalStores(placeId, { likeCount: nextPlaceLikes }, undefined, true);
+    persistLikedKeys(userId, nextKeys, now);
+    notifyLikedKeys(userId);
+
+    return {
+      liked: shouldLike,
+      likeCount: nextPlaceLikes,
+      reviewId,
+      reviewLikeCount: nextReviewLikes,
+      likedKeys: nextKeys,
+    };
+  } catch (error) {
+    if (error instanceof ReviewLikeValidationError) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, activePath);
+  }
+}
+
+export async function togglePlaceCardLike(
+  userId: string,
+  place: PlaceItem,
+  currentLikedKeys: string[]
+): Promise<ToggleReviewLikeResult> {
+  assertValidId(userId, 'kullanıcı');
+  assertValidId(place.id, 'mekân');
+
+  const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
+  if (isWishlist || place.reviewCount <= 0) {
+    throw new Error('Henüz yorumu olmayan mekânlar beğenilemez.');
+  }
+
+  let reviews = await fetchPlaceReviewsOnce(place.id, placeSignature(place));
+  if (reviews.length === 0) {
+    reviews = await fetchPlaceReviewsOnce(place.id, placeSignature(place), true);
+  }
+
+  if (reviews.length === 0) {
+    throw new Error('Bu mekân için henüz yorum bulunamadı.');
+  }
+
+  const reviewById = new Map(reviews.map((r) => [r.id, r]));
+  const prefix = `${place.id}:`;
+
+  // Check if user currently likes any active review on this place
+  let activeLikedReviewId: string | null = null;
+  for (const key of currentLikedKeys) {
+    if (!key.startsWith(prefix)) continue;
+    const revId = key.slice(prefix.length);
+    const rev = reviewById.get(revId);
+    if (rev && rev.ownerId !== userId) {
+      activeLikedReviewId = rev.id;
+      break;
+    }
+  }
+
+  if (activeLikedReviewId) {
+    return toggleReviewLike(userId, place.id, activeLikedReviewId, false);
+  }
+
+  const targetReview = reviews.find((r) => r.ownerId !== userId);
+  if (!targetReview) {
+    throw new Error('Kendi yorumunuzu beğenemezsiniz.');
+  }
+
+  return toggleReviewLike(userId, place.id, targetReview.id, true);
 }
 
 export async function migrateLegacyHamburgerCategories(userId: string): Promise<number> {

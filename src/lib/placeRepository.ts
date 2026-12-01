@@ -31,9 +31,12 @@ import {
   subscribeFirestoreHiddenWishlistIds,
   subscribePlaceReviews,
   subscribePlaces,
+  subscribeUserLikedReviewKeys,
   subscribeUserWishlistPlaces,
   syncUserWishlistToShared,
   toggleFirestoreWishlistPlaceHidden,
+  togglePlaceCardLike as toggleFirestorePlaceCardLike,
+  toggleReviewLike as toggleFirestoreReviewLike,
   updatePlaceDetails as updateFirestorePlaceDetails,
   updatePlaceMapsUrl,
   updatePlacePromoUrl,
@@ -41,6 +44,7 @@ import {
   updateReviewInPlace,
   type AddReviewInput,
   type CreatePlaceInput,
+  type ToggleReviewLikeResult,
   type UpdatePlaceDetailsInput,
   type UpdatePlaceTagsAndLocationInput,
   type UpdateReviewInput,
@@ -289,6 +293,41 @@ export async function toggleWishlistPlaceHidden(
 
 export function readCurrentLocalHiddenIds(): string[] {
   return readLocalHiddenWishlistIds();
+}
+
+export function subscribeLikedReviewKeys(
+  actor: CloudActor | null | undefined,
+  onData: (keys: string[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  if (actor) {
+    return subscribeUserLikedReviewKeys(actor.uid, onData, onError);
+  }
+  onData([]);
+  return () => {};
+}
+
+export async function toggleReviewLike(
+  actor: CloudActor | null | undefined,
+  placeId: string,
+  reviewId: string,
+  desiredLike?: boolean
+): Promise<ToggleReviewLikeResult> {
+  if (!actor) {
+    throw new Error('Yorumları beğenmek için giriş yapın.');
+  }
+  return toggleFirestoreReviewLike(actor.uid, placeId, reviewId, desiredLike);
+}
+
+export async function togglePlaceCardLike(
+  actor: CloudActor | null | undefined,
+  place: PlaceItem,
+  currentLikedKeys: string[]
+): Promise<ToggleReviewLikeResult> {
+  if (!actor) {
+    throw new Error('Yorumları beğenmek için giriş yapın.');
+  }
+  return toggleFirestorePlaceCardLike(actor.uid, place, currentLikedKeys);
 }
 
 export async function createPlace(

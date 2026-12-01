@@ -265,6 +265,10 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
         ? raw.hiddenByCount
         : 0,
     hasReceipt: raw.hasReceipt === true,
+    likeCount:
+      typeof raw.likeCount === 'number' && Number.isFinite(raw.likeCount)
+        ? Math.max(0, Math.floor(raw.likeCount))
+        : 0,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
   };
@@ -302,6 +306,10 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
       : [],
     ...(receiptImage ? { receiptImage } : {}),
     ...(receiptNote ? { receiptNote } : {}),
+    likeCount:
+      typeof raw.likeCount === 'number' && Number.isFinite(raw.likeCount)
+        ? Math.max(0, Math.floor(raw.likeCount))
+        : 0,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
   };
@@ -460,6 +468,7 @@ export async function createLocalPlaceWithInitialReview(input: {
       visitorCount: 0,
       hiddenByCount: 0,
       hasReceipt: false,
+      likeCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -495,6 +504,7 @@ export async function createLocalPlaceWithInitialReview(input: {
     photos: cleanPhotos,
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    likeCount: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -527,6 +537,7 @@ export async function createLocalPlaceWithInitialReview(input: {
     visitorCount: 1,
     hiddenByCount: 0,
     hasReceipt: aggs.hasReceipt,
+    likeCount: aggs.likeCount,
     createdAt: now,
     updatedAt: now,
   };
@@ -1029,6 +1040,7 @@ export async function markLocalVisitedAsWishlist(placeId: string): Promise<void>
               priceRatingSum: 0,
               visitorCount: 0,
               hasReceipt: false,
+              likeCount: 0,
               latestComment: '',
               updatedAt: now,
             });
@@ -1057,6 +1069,7 @@ export async function markLocalVisitedAsWishlist(placeId: string): Promise<void>
         priceRatingSum: 0,
         visitorCount: 0,
         hasReceipt: false,
+        likeCount: 0,
         latestComment: '',
         updatedAt: now,
       };

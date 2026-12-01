@@ -37,6 +37,7 @@ import {
   Plus,
   Search,
   Star,
+  ThumbsUp,
   Upload,
   Users,
   X,
@@ -74,10 +75,13 @@ import {
   migrateLegacyHamburgerCategories,
   removePlace,
   subscribeHiddenWishlistIds,
+  subscribeLikedReviewKeys,
   subscribeUserOrLocalPlaces,
   subscribeUserWishlistPlaceIds,
   syncUserWishlistToShared,
   toggleExistingPlaceWishlist,
+  togglePlaceCardLike,
+  toggleReviewLike,
   toggleWishlistPlaceHidden,
   type CloudActor,
 } from './lib/placeRepository';
@@ -93,6 +97,7 @@ import {
   PRODUCT_TYPE_PRESETS,
   getCategoryLabel,
   type PlaceItem,
+  type ReviewItem,
   type SortDirection,
   type SortField,
 } from './types/place';
@@ -213,6 +218,7 @@ export default function App() {
   const optimisticHiddenOverridesRef = useRef<Map<string, boolean>>(new Map());
   const [myWishlistPlaceIds, setMyWishlistPlaceIds] = useState<Set<string>>(() => new Set());
   const [myReviewedPlaceIds, setMyReviewedPlaceIds] = useState<Set<string>>(() => new Set());
+  const [likedReviewKeys, setLikedReviewKeys] = useState<string[]>([]);
   const userReviewCacheRef = useRef<Map<string, UserReviewLookupCacheEntry>>(new Map());
 
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -229,6 +235,8 @@ export default function App() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [togglingWishlistId, setTogglingWishlistId] = useState<string | null>(null);
+  const [likingPlaceId, setLikingPlaceId] = useState<string | null>(null);
+  const [likingReviewId, setLikingReviewId] = useState<string | null>(null);
   const [localLegacyCount, setLocalLegacyCount] = useState(0);
   const [legacyCloudCount, setLegacyCloudCount] = useState(0);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
@@ -493,6 +501,7 @@ export default function App() {
       userReviewCacheRef.current.clear();
       setMyReviewedPlaceIds(new Set());
       setMyWishlistPlaceIds(new Set());
+      setLikedReviewKeys([]);
       if (prevUid !== null) {
         clearFirestoreReadCaches();
       }
@@ -520,6 +529,7 @@ export default function App() {
       setVisitedOwnerFilter('all');
       setHiddenWishlistIds([]);
       setMyWishlistPlaceIds(new Set());
+      setLikedReviewKeys([]);
       setActiveInfoTip((prev) =>
         prev === 'legend' || prev?.startsWith('tab:') || prev?.startsWith('sub:') ? null : prev
       );
@@ -544,6 +554,10 @@ export default function App() {
 
     const unsubWishlistIds = subscribeUserWishlistPlaceIds(actor, (ids) => {
       setMyWishlistPlaceIds(ids);
+    });
+
+    const unsubLikedKeys = subscribeLikedReviewKeys(actor, (keys) => {
+      setLikedReviewKeys(keys);
     });
 
     if (actor) {
@@ -574,6 +588,7 @@ export default function App() {
       unsubPlaces();
       unsubHidden();
       unsubWishlistIds();
+      unsubLikedKeys();
     };
   }, [authReady, actor]);
 
@@ -599,6 +614,17 @@ export default function App() {
 
   const hiddenWishlistSet = useMemo(() => new Set(hiddenWishlistIds), [hiddenWishlistIds]);
   const wishlistPlaceIdSet = myWishlistPlaceIds;
+  const { likedPlaceIdSet, likedReviewIdSet } = useMemo(() => {
+    const placeSet = new Set<string>();
+    const reviewSet = new Set<string>();
+    for (const key of likedReviewKeys) {
+      const sep = key.indexOf(':');
+      if (sep <= 0) continue;
+      placeSet.add(key.slice(0, sep));
+      reviewSet.add(key.slice(sep + 1));
+    }
+    return { likedPlaceIdSet: placeSet, likedReviewIdSet: reviewSet };
+  }, [likedReviewKeys]);
 
   const liveDetailPlace = useMemo(() => {
     if (!detailPlace) return null;
@@ -761,6 +787,71 @@ export default function App() {
       });
       setNotice(formatFriendlyFirestoreError(err, 'Gizleme tercihi kaydedilemedi.'));
       window.setTimeout(() => setNotice(null), 3500);
+    }
+  };
+
+  const handleTogglePlaceCardLike = async (targetPlace: PlaceItem) => {
+    if (!actor) {
+      setNotice(
+        unverifiedUser
+          ? 'Yorumları beğenmek için önce e-posta doğrulamasını tamamlayın.'
+          : 'Yorumları beğenmek için giriş yapın.'
+      );
+      window.setTimeout(() => setNotice(null), 3200);
+      openAuthModal('login');
+      return;
+    }
+    if (likingPlaceId === targetPlace.id) return;
+
+    setLikingPlaceId(targetPlace.id);
+    try {
+      const result = await togglePlaceCardLike(actor, targetPlace, likedReviewKeys);
+      setNotice(
+        result.liked
+          ? `${targetPlace.name} yorumunu beğendiniz.`
+          : `${targetPlace.name} beğeniniz kaldırıldı.`
+      );
+      window.setTimeout(() => setNotice(null), 2200);
+    } catch (err) {
+      setNotice(formatFriendlyFirestoreError(err, 'Beğeni güncellenemedi.'));
+      window.setTimeout(() => setNotice(null), 3500);
+    } finally {
+      setLikingPlaceId((prev) => (prev === targetPlace.id ? null : prev));
+    }
+  };
+
+  const handleToggleReviewLike = async (placeId: string, review: ReviewItem) => {
+    if (!actor) {
+      setNotice(
+        unverifiedUser
+          ? 'Yorumları beğenmek için önce e-posta doğrulamasını tamamlayın.'
+          : 'Yorumları beğenmek için giriş yapın.'
+      );
+      window.setTimeout(() => setNotice(null), 3200);
+      openAuthModal('login');
+      return;
+    }
+    if (review.ownerId === actor.uid) {
+      setNotice('Kendi yorumunuzu beğenemezsiniz.');
+      window.setTimeout(() => setNotice(null), 2600);
+      return;
+    }
+    if (likingReviewId === review.id) return;
+
+    setLikingReviewId(review.id);
+    try {
+      const result = await toggleReviewLike(actor, placeId, review.id);
+      setNotice(
+        result.liked
+          ? `${review.authorName} yorumunu beğendiniz.`
+          : 'Yorum beğeniniz kaldırıldı.'
+      );
+      window.setTimeout(() => setNotice(null), 2200);
+    } catch (err) {
+      setNotice(formatFriendlyFirestoreError(err, 'Beğeni güncellenemedi.'));
+      window.setTimeout(() => setNotice(null), 3500);
+    } finally {
+      setLikingReviewId((prev) => (prev === review.id ? null : prev));
     }
   };
 
@@ -1058,7 +1149,11 @@ export default function App() {
       setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortField(field);
-      setSortDir(field === 'rating' || field === 'price' || field === 'date' ? 'desc' : 'asc');
+      setSortDir(
+        field === 'rating' || field === 'price' || field === 'likes' || field === 'date'
+          ? 'desc'
+          : 'asc'
+      );
     }
   };
 
@@ -1404,6 +1499,13 @@ export default function App() {
           if (priceA > 0 && priceB <= 0) return -1;
           if (priceB > 0 && priceA <= 0) return 1;
           if (priceA !== priceB) return (priceA - priceB) * factor;
+          if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
+          return a.name.localeCompare(b.name, 'tr');
+        }
+        case 'likes': {
+          const likesA = a.likeCount ?? 0;
+          const likesB = b.likeCount ?? 0;
+          if (likesA !== likesB) return (likesA - likesB) * factor;
           if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
           return a.name.localeCompare(b.name, 'tr');
         }
@@ -2348,6 +2450,7 @@ export default function App() {
                     ['date', 'Tarih'],
                     ['rating', 'Lokanta Puanı'],
                     ['price', 'Fiyat Puanı'],
+                    ['likes', 'Beğeni'],
                     ['name', 'Mekan Adı'],
                     ['product', 'Ürün Çeşidi'],
                     ['location', 'Bölge'],
@@ -2372,6 +2475,13 @@ export default function App() {
                         <BadgeTurkishLira
                           className={`w-3.5 h-3.5 shrink-0 ${
                             active ? 'text-emerald-300 dark:text-emerald-700' : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        />
+                      )}
+                      {field === 'likes' && (
+                        <ThumbsUp
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            active ? 'text-rose-300 dark:text-rose-600' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         />
                       )}
@@ -2437,6 +2547,9 @@ export default function App() {
                   : false;
                 const isMarkedWishlist = actor ? myWishlistPlaceIds.has(place.id) : false;
                 const isHidden = actor ? hiddenWishlistSet.has(place.id) : false;
+                const likedByMe = Boolean(
+                  actor && (place.likeCount ?? 0) > 0 && likedPlaceIdSet.has(place.id)
+                );
 
                 return (
                   <PlaceCard
@@ -2449,12 +2562,15 @@ export default function App() {
                     isMarkedWishlist={isMarkedWishlist}
                     isHidden={isHidden}
                     isTogglingWishlist={togglingWishlistId === place.id}
+                    likedByMe={likedByMe}
+                    isLiking={likingPlaceId === place.id}
                     onOpenDetail={(targetPlace, options) => {
                       setDetailDraftOptions(options?.openReviewForm ? { openReviewForm: true } : null);
                       setDetailPlace(targetPlace);
                     }}
                     onToggleWishlist={(targetPlace) => void handleTogglePlaceWishlist(targetPlace)}
                     onToggleHidden={(placeId, hide) => void handleToggleHiddenWishlist(placeId, hide)}
+                    onToggleLike={(targetPlace) => void handleTogglePlaceCardLike(targetPlace)}
                     onShare={(targetPlace) => void handleSharePlace(targetPlace)}
                     onDelete={(placeId, targetIsWishlist) => {
                       setDeletePlaceError(null);
@@ -2529,12 +2645,15 @@ export default function App() {
             actor ? myWishlistPlaceIds.has(liveDetailPlace.id) && hiddenWishlistSet.has(liveDetailPlace.id) : false
           }
           isInUserWishlist={actor ? myWishlistPlaceIds.has(liveDetailPlace.id) : false}
+          likedReviewIds={likedReviewIdSet}
+          likingReviewId={likingReviewId}
           initialShowReviewForm={Boolean(detailDraftOptions?.openReviewForm)}
           initialReviewRating={detailDraftOptions?.rating ?? 5}
           initialReviewPriceRating={detailDraftOptions?.priceRating ?? 3}
           initialReviewComment={detailDraftOptions?.comment ?? ''}
           onToggleHiddenWishlist={actor ? handleToggleHiddenWishlist : undefined}
           onToggleUserWishlist={actor ? handleTogglePlaceWishlist : undefined}
+          onToggleReviewLike={handleToggleReviewLike}
           onRevertedToWishlist={(revertedPlace) => {
             setNotice(`${revertedPlace.name} Gitmek İstiyorum olarak güncellendi.`);
             window.setTimeout(() => setNotice(null), 2800);

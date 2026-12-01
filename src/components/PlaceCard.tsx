@@ -17,6 +17,7 @@ import {
   Share2,
   Star,
   Store,
+  ThumbsUp,
   Trash2,
   Users,
   Utensils,
@@ -37,9 +38,12 @@ export interface PlaceCardProps {
   isMarkedWishlist: boolean;
   isHidden: boolean;
   isTogglingWishlist: boolean;
+  likedByMe: boolean;
+  isLiking: boolean;
   onOpenDetail: (place: PlaceItem, options?: { openReviewForm?: boolean }) => void;
   onToggleWishlist: (place: PlaceItem) => void;
   onToggleHidden: (placeId: string, hide: boolean) => void;
+  onToggleLike: (place: PlaceItem) => void;
   onShare: (place: PlaceItem) => void;
   onDelete: (placeId: string, isWishlist: boolean) => void;
 }
@@ -112,9 +116,12 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   isMarkedWishlist,
   isHidden,
   isTogglingWishlist,
+  likedByMe,
+  isLiking,
   onOpenDetail,
   onToggleWishlist,
   onToggleHidden,
+  onToggleLike,
   onShare,
   onDelete,
 }) => {
@@ -128,6 +135,9 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   const visitorCount = !isWishlist
     ? place.visitorCount ?? (place.reviewCount > 0 ? 1 : 0)
     : 0;
+  const likeCount = place.likeCount ?? 0;
+  const canShowLikeButton = !isWishlist && place.reviewCount > 0 && !isLocalDeviceRecord(place.ownerId);
+  const isSelfOnlyCard = Boolean(actor && place.ownerId === actor.uid && place.reviewCount <= 1);
   const canToggleAsWishlist = Boolean(actor) && !isMyReviewed;
   const canDeletePlace = actor
     ? place.ownerId === actor.uid
@@ -508,6 +518,51 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             </div>
 
             <div className="ml-auto flex items-center gap-1.5 shrink-0">
+              {canShowLikeButton && (
+                <button
+                  type="button"
+                  disabled={isLiking || isSelfOnlyCard}
+                  aria-pressed={likedByMe}
+                  onClick={() => onToggleLike(place)}
+                  title={
+                    isSelfOnlyCard
+                      ? 'Kendi yorumunuzu beğenemezsiniz'
+                      : likedByMe
+                        ? 'Beğeniyi kaldır'
+                        : place.reviewCount > 1
+                          ? 'Mekândaki yorumu beğen'
+                          : 'Yorumu beğen'
+                  }
+                  aria-label={
+                    isSelfOnlyCard
+                      ? `${place.name} - kendi yorumunuz (${likeCount} beğeni)`
+                      : likedByMe
+                        ? `${place.name} beğenisini kaldır (${likeCount} beğeni)`
+                        : `${place.name} yorumunu beğen (${likeCount} beğeni)`
+                  }
+                  className={`h-10 sm:h-9 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 rounded-xl border text-xs font-semibold tabular-nums transition-colors ${
+                    isSelfOnlyCard
+                      ? 'border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.04] text-slate-400 dark:text-zinc-500 cursor-not-allowed opacity-75'
+                      : likedByMe
+                        ? 'border-rose-300/90 dark:border-rose-400/50 bg-rose-500/12 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200 hover:bg-rose-500/20 dark:hover:bg-rose-500/30 cursor-pointer'
+                        : 'border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-200 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-300/75 dark:hover:border-rose-400/40 hover:bg-white dark:hover:bg-white/[0.15] cursor-pointer'
+                  } disabled:opacity-70`}
+                >
+                  {isLiking ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600 dark:text-rose-300 shrink-0" />
+                  ) : (
+                    <ThumbsUp
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        likedByMe && !isSelfOnlyCard
+                          ? 'fill-rose-500/25 text-rose-600 dark:text-rose-300'
+                          : ''
+                      }`}
+                    />
+                  )}
+                  <span>{likeCount}</span>
+                </button>
+              )}
+
               {canDeletePlace && (
                 <button
                   type="button"

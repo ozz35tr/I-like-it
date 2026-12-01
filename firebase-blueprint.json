@@ -130,6 +130,10 @@
           "type": "boolean",
           "description": "Whether at least one review includes a receipt, bill, or payment document."
         },
+        "likeCount": {
+          "type": "number",
+          "description": "Total number of likes across all reviews for this place (0..100000)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -159,7 +163,7 @@
     },
     "Review": {
       "title": "Review",
-      "description": "A rating, comment, receipt/payment document, author attribution, and optional compressed photos for a shared place.",
+      "description": "A rating, comment, receipt/payment document, author attribution, like counter, and optional compressed photos for a shared place.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -217,6 +221,10 @@
           "minLength": 0,
           "maxLength": 300
         },
+        "likeCount": {
+          "type": "number",
+          "description": "Total number of likes received on this review from other users (0..100000)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -240,9 +248,43 @@
         "updatedAt"
       ]
     },
+    "ReviewLike": {
+      "title": "ReviewLike",
+      "description": "Canonical per-user lock document recording a like on another user's review.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who liked the review.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "placeId": {
+          "type": "string",
+          "description": "Parent place document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewId": {
+          "type": "string",
+          "description": "Target review document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["ownerId", "placeId", "reviewId", "createdAt"]
+    },
     "UserPreference": {
       "title": "UserPreference",
-      "description": "Per-user private preference document storing hidden wishlist place IDs.",
+      "description": "Per-user private preference document storing hidden wishlist place IDs ('wishlist') or liked review composite keys ('likes').",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -254,7 +296,11 @@
         },
         "hiddenPlaceIds": {
           "type": "array",
-          "description": "Bounded list of hidden wishlist place IDs (max 500)."
+          "description": "Bounded list of hidden wishlist place IDs (max 500, used in 'wishlist' pref doc)."
+        },
+        "likedReviewKeys": {
+          "type": "array",
+          "description": "Bounded list of '<placeId>:<reviewId>' composite keys liked by the user (max 500, used in 'likes' pref doc)."
         },
         "updatedAt": {
           "type": "string",
@@ -262,7 +308,7 @@
           "description": "Server update timestamp."
         }
       },
-      "required": ["ownerId", "hiddenPlaceIds", "updatedAt"]
+      "required": ["ownerId", "updatedAt"]
     }
   },
   "firestore": {
@@ -272,7 +318,11 @@
     },
     "/places/{placeId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
-      "description": "Reviews, ratings, receipts, and optional compressed photos on a shared place."
+      "description": "Reviews, ratings, receipts, like counts, and optional compressed photos on a shared place."
+    },
+    "/places/{placeId}/reviews/{reviewId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/ReviewLike" },
+      "description": "Per-user like lock documents enforcing one like per user per review and prohibiting self-likes."
     },
     "/users/{userId}/wishlist/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },
@@ -280,7 +330,7 @@
     },
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserPreference" },
-      "description": "Private per-user preferences such as hidden wishlist entries."
+      "description": "Private per-user preferences such as hidden wishlist entries ('wishlist') and liked review index ('likes')."
     },
     "/users/{userId}/places/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },
