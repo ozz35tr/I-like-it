@@ -22,7 +22,7 @@ function formatFriendlyError(rawMessage: string): string {
         return 'Ücretsiz günlük Firestore kullanım kotası aşıldı. Kota ertesi gün sıfırlanır.';
       }
       if (parsed.error.includes('Missing or insufficient permissions')) {
-        return 'Veritabanı erişim yetkisi doğrulanamadı. Lütfen Google hesabınızla tekrar giriş yapın.';
+        return 'Veritabanı erişim yetkisi doğrulanamadı. Lütfen hesabınızla tekrar giriş yapın.';
       }
       return parsed.error;
     }

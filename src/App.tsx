@@ -1,11 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   browserPopupRedirectResolver,
+  createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -23,6 +28,7 @@ import {
   EyeOff,
   Loader2,
   LogOut,
+  Mail,
   MapPin,
   MoreVertical,
   Navigation,
@@ -34,6 +40,7 @@ import {
   X,
 } from 'lucide-react';
 import { AddPlaceModal, type SelectExistingPlaceOptions } from './components/AddPlaceModal';
+import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { GourmandLogo } from './components/GourmandLogo';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -106,17 +113,48 @@ function formatAuthErrorMessage(err: unknown): string {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     return `Bu site adresi (${host}) Firebase Yetkili Alan Adları (Authorized domains) listesinde ekli değil.`;
   }
+  if (code === 'auth/email-already-in-use') {
+    return 'Bu e-posta adresi zaten kayıtlı. Giriş Yap sekmesinden şifrenizle giriş yapabilirsiniz.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Geçerli bir e-posta adresi girin.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Şifreniz en az 6 karakter uzunluğunda olmalıdır.';
+  }
+  if (
+    code === 'auth/user-not-found' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/invalid-credential'
+  ) {
+    return 'E-posta adresi veya şifre hatalı.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Çok fazla deneme yapıldı. Lütfen biraz bekleyip tekrar deneyin.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'E-posta & Şifre girişi Firebase Console üzerinden henüz etkinleştirilmemiş.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'Bu kullanıcı hesabı devre dışı bırakılmış.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'Bu e-posta adresi başka bir giriş yöntemiyle (ör. Google) kayıtlı. Google ile Giriş Yap seçeneğini kullanabilirsiniz.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'İnternet bağlantısı kurulamadı. Bağlantınızı kontrol edip tekrar deneyin.';
+  }
   if (
     /Requested action is invalid|missing initial state|missing-or-invalid-nonce|invalid-action-code/i.test(
       `${code} ${msg}`
     )
   ) {
-    return 'Mobil tarayıcı çerez/depolama kısıtlaması nedeniyle yönlendirme tamamlanamadı. Sayfayı Safari veya Chrome üzerinden doğrudan açıp Ortak Liste düğmesine tekrar dokunun.';
+    return 'Mobil tarayıcı çerez/depolama kısıtlaması nedeniyle yönlendirme tamamlanamadı. Sayfayı Safari veya Chrome üzerinden doğrudan açıp tekrar deneyin.';
   }
   if (isInAppBrowser()) {
-    return 'Google, uygulama içi tarayıcılardan (WhatsApp/Instagram vb.) girişe izin vermiyor. Bağlantıyı Safari veya Chrome ile açın.';
+    return 'Google, uygulama içi tarayıcılardan (WhatsApp/Instagram vb.) girişe izin vermiyor. Bağlantıyı Safari veya Chrome ile açın veya E-posta & Şifre ile giriş yapın.';
   }
-  return msg ? `Giriş yapılamadı: ${msg}` : 'Google ile giriş yapılamadı.';
+  return msg ? `Giriş yapılamadı: ${msg}` : 'Giriş yapılamadı.';
 }
 
 export default function App() {
@@ -124,6 +162,10 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [authRevision, setAuthRevision] = useState(0);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
+  const [checkingVerificationBanner, setCheckingVerificationBanner] = useState(false);
 
   const [allPlaces, setAllPlaces] = useState<PlaceItem[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(true);
@@ -174,21 +216,31 @@ export default function App() {
     applyTheme(theme, true);
   }, [theme]);
 
+  const activeAuthUser =
+    auth.currentUser && user && auth.currentUser.uid === user.uid ? auth.currentUser : user;
+  const authUid = activeAuthUser?.uid ?? null;
+  const authDisplayNameRaw =
+    activeAuthUser?.displayName ||
+    activeAuthUser?.providerData?.find((p) => p?.displayName?.trim())?.displayName ||
+    '';
+  const authEmail = activeAuthUser?.email ?? null;
+  const isEmailVerified = Boolean(activeAuthUser?.emailVerified);
+  const unverifiedUser = activeAuthUser && !isEmailVerified ? activeAuthUser : null;
+
   const loggedInDisplayName = useMemo(() => {
-    if (!user) return '';
-    const providerName = user.providerData?.find((p) => p?.displayName?.trim())?.displayName;
-    return resolveSafeAuthorName(user.displayName || providerName, user.email);
-  }, [user]);
+    if (!authUid) return '';
+    return resolveSafeAuthorName(authDisplayNameRaw, authEmail);
+  }, [authUid, authDisplayNameRaw, authEmail, authRevision]);
 
   const actor: CloudActor | null = useMemo(
     () =>
-      authReady && user
+      authReady && authUid && isEmailVerified
         ? {
-            uid: user.uid,
+            uid: authUid,
             authorName: loggedInDisplayName,
           }
         : null,
-    [authReady, user, loggedInDisplayName]
+    [authReady, authUid, isEmailVerified, loggedInDisplayName]
   );
 
   const infoTipContent = useMemo<Record<string, { title: string; text: string }>>(
@@ -310,9 +362,49 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
+      setAuthRevision((r) => r + 1);
     });
     return () => unsub();
   }, []);
+
+  const handleCheckVerification = useCallback(async (silent = false): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    try {
+      await current.reload();
+      if (auth.currentUser?.emailVerified) {
+        await auth.currentUser.getIdToken(true);
+        setUser(auth.currentUser);
+        setAuthRevision((r) => r + 1);
+        setAuthModalOpen(false);
+        setAuthError(null);
+        setNotice('E-posta adresiniz doğrulandı! Ortak liste ve kişisel listeniz aktif.');
+        window.setTimeout(() => setNotice(null), 3200);
+        return true;
+      }
+      setAuthRevision((r) => r + 1);
+      return false;
+    } catch (err) {
+      if (!silent) {
+        throw new Error(formatAuthErrorMessage(err));
+      }
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!unverifiedUser) return;
+    const onCheckNow = () => {
+      if (document.visibilityState === 'hidden') return;
+      void handleCheckVerification(true);
+    };
+    window.addEventListener('focus', onCheckNow);
+    document.addEventListener('visibilitychange', onCheckNow);
+    return () => {
+      window.removeEventListener('focus', onCheckNow);
+      document.removeEventListener('visibilitychange', onCheckNow);
+    };
+  }, [unverifiedUser, handleCheckVerification]);
 
   const lastUidRef = useRef<string | null>(null);
 
@@ -473,14 +565,14 @@ export default function App() {
 
   useEffect(() => {
     const hasOverlayOpen =
-      showAddModal || Boolean(liveDetailPlace) || Boolean(pendingDeletePlace);
+      showAddModal || authModalOpen || Boolean(liveDetailPlace) || Boolean(pendingDeletePlace);
     if (!hasOverlayOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [showAddModal, liveDetailPlace, pendingDeletePlace]);
+  }, [showAddModal, authModalOpen, liveDetailPlace, pendingDeletePlace]);
 
   const handleCloseDetailPlace = () => {
     setDetailPlace(null);
@@ -520,11 +612,21 @@ export default function App() {
     }
   };
 
+  const openAuthModal = (mode: AuthModalMode = 'login') => {
+    setAuthError(null);
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  };
+
   const handleTogglePlaceWishlist = async (sourcePlace: PlaceItem) => {
     if (!actor) {
-      setNotice('Gitmek İstiyorum listenize eklemek için Google hesabınızla giriş yapın.');
+      setNotice(
+        unverifiedUser
+          ? 'Gitmek İstiyorum listenize eklemek için önce e-posta doğrulamasını tamamlayın.'
+          : 'Gitmek İstiyorum listenize eklemek için giriş yapın.'
+      );
       window.setTimeout(() => setNotice(null), 3200);
-      void handleSignIn();
+      openAuthModal('login');
       return;
     }
     if (togglingWishlistId === sourcePlace.id) return;
@@ -711,18 +813,20 @@ export default function App() {
     );
   };
 
-  const handleSignIn = async () => {
+  const handleGoogleSignIn = async (): Promise<boolean> => {
     if (isInAppBrowser()) {
       setAuthError(
-        'Google, uygulama içi tarayıcılardan (WhatsApp/Instagram vb.) girişe izin vermiyor. Sağ alttan/üstten Safari veya Chrome ile açın.'
+        'Google, uygulama içi tarayıcılardan (WhatsApp/Instagram vb.) girişe izin vermiyor. Sağ alttan/üstten Safari veya Chrome ile açın ya da E-posta & Şifre yöntemini kullanın.'
       );
-      return;
+      return false;
     }
 
     setSigningIn(true);
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+      setAuthModalOpen(false);
+      return true;
     } catch (err) {
       const code = (err as { code?: string } | null)?.code || '';
       if (
@@ -731,15 +835,83 @@ export default function App() {
       ) {
         try {
           await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
-          return;
+          return true;
         } catch (redirectErr) {
           setAuthError(formatAuthErrorMessage(redirectErr));
+          return false;
         }
       } else {
         setAuthError(formatAuthErrorMessage(err));
+        return false;
       }
     } finally {
       setSigningIn(false);
+    }
+  };
+
+  const handleEmailLogin = async (email: string, password: string): Promise<void> => {
+    setAuthError(null);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      if (cred.user.emailVerified) {
+        setAuthModalOpen(false);
+        setNotice('Giriş yapıldı! Hoş geldiniz.');
+        window.setTimeout(() => setNotice(null), 2600);
+      } else {
+        setAuthRevision((r) => r + 1);
+      }
+    } catch (err) {
+      throw new Error(formatAuthErrorMessage(err));
+    }
+  };
+
+  const handleEmailRegister = async (
+    displayName: string,
+    email: string,
+    password: string
+  ): Promise<void> => {
+    setAuthError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      const cleanName = displayName.trim().slice(0, 60);
+      if (cleanName) {
+        try {
+          await updateProfile(cred.user, { displayName: cleanName });
+        } catch {
+          // Display name update is non-blocking
+        }
+      }
+      await sendEmailVerification(cred.user);
+      try {
+        await cred.user.reload();
+      } catch {
+        // Non-blocking
+      }
+      setUser(auth.currentUser ?? cred.user);
+      setAuthRevision((r) => r + 1);
+    } catch (err) {
+      throw new Error(formatAuthErrorMessage(err));
+    }
+  };
+
+  const handlePasswordReset = async (email: string): Promise<void> => {
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err) {
+      throw new Error(formatAuthErrorMessage(err));
+    }
+  };
+
+  const handleResendVerification = async (): Promise<void> => {
+    const current = auth.currentUser;
+    if (!current) {
+      throw new Error('Oturum bulunamadı. Lütfen tekrar giriş yapın.');
+    }
+    try {
+      await sendEmailVerification(current);
+    } catch (err) {
+      throw new Error(formatAuthErrorMessage(err));
     }
   };
 
@@ -747,6 +919,8 @@ export default function App() {
     clearFirestoreReadCaches();
     await signOut(auth);
     setDetailPlace(null);
+    setAuthError(null);
+    setAuthRevision((r) => r + 1);
   };
 
   const handleMigrateToShared = async () => {
@@ -1263,15 +1437,19 @@ export default function App() {
               <span>Yeni Ekle</span>
             </button>
 
-            {user ? (
+            {activeAuthUser ? (
               <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                 <div
-                  title={user.email ? `${loggedInDisplayName} (${user.email})` : loggedInDisplayName}
+                  title={
+                    activeAuthUser.email
+                      ? `${loggedInDisplayName} (${activeAuthUser.email})`
+                      : loggedInDisplayName
+                  }
                   className="inline-flex items-center gap-1.5 min-w-0 pl-1 pr-1.5 py-1 rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border)]"
                 >
-                  {user.photoURL && !userAvatarError ? (
+                  {activeAuthUser.photoURL && !userAvatarError ? (
                     <img
-                      src={user.photoURL}
+                      src={activeAuthUser.photoURL}
                       alt={loggedInDisplayName}
                       referrerPolicy="no-referrer"
                       onError={() => setUserAvatarError(true)}
@@ -1288,12 +1466,21 @@ export default function App() {
                   <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate max-w-[68px] sm:max-w-[160px]">
                     {loggedInDisplayName}
                   </span>
+                  {unverifiedUser && (
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal('login')}
+                      className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/25 text-amber-900 dark:text-amber-200 text-[10px] font-semibold hover:bg-amber-200 dark:hover:bg-amber-500/35 shrink-0 cursor-pointer"
+                    >
+                      Doğrula
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
-                  title="Google Çıkışı"
-                  aria-label="Google Çıkışı"
+                  title="Çıkış Yap"
+                  aria-label="Çıkış Yap"
                   className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 shrink-0 transition-colors"
                 >
                   <LogOut className="w-4 h-4" />
@@ -1302,10 +1489,10 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => void handleSignIn()}
+                onClick={() => openAuthModal('login')}
                 disabled={signingIn}
-                title="Yeni mekan/yorum eklemek ve listeni senkronize etmek için Google ile giriş yap"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
+                title="Google veya E-posta & Şifre ile giriş yapın"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 {signingIn ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-400" />
@@ -1374,12 +1561,61 @@ export default function App() {
           </div>
         )}
 
-        {(syncError || authError) && (
+        {(syncError || (authError && !authModalOpen)) && (
           <div
             role="alert"
             className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-400/40 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-200 break-words"
           >
             {syncError || authError}
+          </div>
+        )}
+
+        {unverifiedUser && (
+          <div className="rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Mail className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+              <p className="text-xs text-amber-950 dark:text-amber-100 leading-relaxed">
+                <span className="font-semibold">{unverifiedUser.email}</span> için e-posta
+                doğrulaması bekleniyor. Ortak listeye mekân veya yorum ekleyebilmek için
+                e-postanızdaki doğrulama bağlantısına tıklayın.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={checkingVerificationBanner}
+                onClick={async () => {
+                  setCheckingVerificationBanner(true);
+                  try {
+                    const ok = await handleCheckVerification(false);
+                    if (!ok) {
+                      setNotice(
+                        'Henüz doğrulanmamış görünüyor. E-postanızdaki bağlantıya tıklayıp tekrar deneyin.'
+                      );
+                      window.setTimeout(() => setNotice(null), 3200);
+                    }
+                  } catch (err) {
+                    setNotice(
+                      err instanceof Error ? err.message : 'Doğrulama durumu kontrol edilemedi.'
+                    );
+                    window.setTimeout(() => setNotice(null), 3200);
+                  } finally {
+                    setCheckingVerificationBanner(false);
+                  }
+                }}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
+              >
+                {checkingVerificationBanner && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Doğruladım, Kontrol Et</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('login')}
+                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-400/40 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/20 cursor-pointer"
+              >
+                Seçenekler
+              </button>
+            </div>
           </div>
         )}
 
@@ -1511,9 +1747,48 @@ export default function App() {
                 <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
                   Mekânlar ({guestVisibleCount})
                 </span>
-                <span className="text-xs text-slate-500 dark:text-zinc-400 leading-snug">
-                  Kendi kartlarınız ve Gitmek İstiyorum listeniz için giriş yapın
-                </span>
+                {!unverifiedUser && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-slate-500 dark:text-zinc-400 leading-snug mr-0.5">
+                      Giriş seçin:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleGoogleSignIn()}
+                      disabled={signingIn}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true" className="w-3.5 h-3.5 shrink-0">
+                        <path
+                          fill="#EA4335"
+                          d="M12 10.2v3.9h5.45c-.24 1.26-.96 2.33-2.04 3.04l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.07H12z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10.18 10.18 0 0 0 12 22z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M6.3 13.76A6.1 6.1 0 0 1 5.98 12c0-.61.11-1.2.32-1.76V7.6H2.89A10.18 10.18 0 0 0 1.82 12c0 1.64.39 3.19 1.07 4.4l3.41-2.64z"
+                        />
+                        <path
+                          fill="#4285F4"
+                          d="M12 6.04c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8.02 2 4.58 4.28 2.89 7.6l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
+                        />
+                      </svg>
+                      <span>Google ile Giriş</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal('login')}
+                      disabled={signingIn}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-emerald-200 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <span>E-posta &amp; Şifre</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2117,6 +2392,7 @@ export default function App() {
       {showAddModal && (
         <AddPlaceModal
           actor={actor}
+          unverifiedEmail={unverifiedUser?.email ?? null}
           defaultVisitStatus={
             actor && (statusFilter === 'wishlist' || statusFilter === 'hidden')
               ? 'wishlist'
@@ -2137,7 +2413,7 @@ export default function App() {
               setShowAddModal(false);
             }
           }}
-          onRequestSignIn={() => void handleSignIn()}
+          onRequestSignIn={() => openAuthModal('login')}
           onClose={() => setShowAddModal(false)}
           onCreated={(createdId, createdStatus, hideInWishlist) => {
             setShowAddModal(false);
@@ -2164,6 +2440,7 @@ export default function App() {
         <PlaceDetailSheet
           key={liveDetailPlace.id}
           actor={actor}
+          unverifiedEmail={unverifiedUser?.email ?? null}
           place={liveDetailPlace}
           isHiddenInWishlist={
             actor ? myWishlistPlaceIds.has(liveDetailPlace.id) && hiddenWishlistSet.has(liveDetailPlace.id) : false
@@ -2179,11 +2456,28 @@ export default function App() {
             setNotice(`${revertedPlace.name} Gitmek İstiyorum olarak güncellendi.`);
             window.setTimeout(() => setNotice(null), 2800);
           }}
-          onRequestSignIn={() => void handleSignIn()}
+          onRequestSignIn={() => openAuthModal('login')}
           onClose={handleCloseDetailPlace}
           onDeleted={handleCloseDetailPlace}
         />
       )}
+
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        unverifiedUser={unverifiedUser}
+        signingInWithGoogle={signingIn}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailLogin={handleEmailLogin}
+        onEmailRegister={handleEmailRegister}
+        onPasswordReset={handlePasswordReset}
+        onResendVerification={handleResendVerification}
+        onCheckVerification={() => handleCheckVerification(false)}
+        onSignOut={handleSignOut}
+        externalError={authError}
+        onClearExternalError={() => setAuthError(null)}
+        onClose={() => setAuthModalOpen(false)}
+      />
 
       {/* Non-shifting Floating Info Tip Overlay */}
       {activeInfoTip && infoTipContent[activeInfoTip] && (
@@ -2322,7 +2616,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => void handleSignIn()}
+              onClick={() => openAuthModal('login')}
               disabled={signingIn}
               className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-50 transition-colors"
             >
@@ -2331,7 +2625,7 @@ export default function App() {
               ) : (
                 <Users className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
               )}
-              <span>Giriş Yap</span>
+              <span>{unverifiedUser ? 'Doğrula' : 'Giriş Yap'}</span>
             </button>
           </div>
         )}

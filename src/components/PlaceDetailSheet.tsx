@@ -69,6 +69,7 @@ import { StarRatingDisplay, StarRatingInput } from './StarRating';
 
 interface PlaceDetailSheetProps {
   actor?: CloudActor | null;
+  unverifiedEmail?: string | null;
   place: PlaceItem;
   isHiddenInWishlist?: boolean;
   isInUserWishlist?: boolean;
@@ -95,6 +96,7 @@ function formatDate(ts: number): string {
 
 export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   actor,
+  unverifiedEmail = null,
   place,
   isHiddenInWishlist = false,
   isInUserWishlist = false,
@@ -610,7 +612,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       {!canWritePlaceOrReview ? (
         <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3 text-center">
           <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
-            Ortak listedeki bu mekana yorum veya puan eklemek için Google hesabınızla giriş yapın.
+            {unverifiedEmail
+              ? `Ortak listedeki bu mekana yorum veya puan eklemek için önce ${unverifiedEmail} adresine gönderilen doğrulama bağlantısını onaylayın.`
+              : 'Ortak listedeki bu mekana yorum veya puan eklemek için giriş yapın.'}
           </p>
           {onRequestSignIn && (
             <button
@@ -619,7 +623,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors"
             >
               <Users className="w-4 h-4" />
-              <span>Google ile Giriş Yap</span>
+              <span>{unverifiedEmail ? 'E-postayı Doğrula' : 'Giriş Yap / Kayıt Ol'}</span>
             </button>
           )}
         </div>

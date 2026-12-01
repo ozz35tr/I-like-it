@@ -135,7 +135,7 @@ export function formatFriendlyFirestoreError(err: unknown, fallback: string): st
       }
       if (inner.includes('Missing or insufficient permissions')) {
         if (parsed.authInfo && parsed.authInfo.emailVerified === false) {
-          return 'Hesabınızın e-posta doğrulaması eksik görünüyor. Doğrulanmış bir Google hesabı ile giriş yapın.';
+          return 'Hesabınızın e-posta doğrulaması henüz tamamlanmamış. E-postanızı doğrulayın veya doğrulanmış bir Google hesabı ile giriş yapın.';
         }
         return 'Bulut veritabanı izin hatası oluştu. Lütfen sayfayı yenileyip tekrar deneyin.';
       }

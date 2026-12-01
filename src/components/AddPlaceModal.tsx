@@ -55,6 +55,7 @@ export interface SelectExistingPlaceOptions {
 
 interface AddPlaceModalProps {
   actor?: CloudActor | null;
+  unverifiedEmail?: string | null;
   defaultVisitStatus?: VisitStatus;
   knownRegions?: string[];
   existingPlaces?: PlaceItem[];
@@ -69,6 +70,7 @@ interface AddPlaceModalProps {
 
 export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   actor,
+  unverifiedEmail = null,
   defaultVisitStatus = 'visited',
   knownRegions = [],
   existingPlaces = [],
@@ -856,7 +858,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           {!actor && (
             <div className="rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 dark:text-amber-200">
               <span>
-                Giriş yapmadığınız için bu kayıt yalnızca bu cihazda tutulur. Kişisel Gitmek İstiyorum listeniz ve ortak liste için giriş yapabilirsiniz.
+                {unverifiedEmail
+                  ? `Hesabınızın (${unverifiedEmail}) e-posta doğrulaması henüz tamamlanmadı; doğrulayana kadar kayıtlar yalnızca bu cihazda tutulur.`
+                  : 'Giriş yapmadığınız için bu kayıt yalnızca bu cihazda tutulur. Kişisel Gitmek İstiyorum listeniz ve ortak liste için giriş yapabilirsiniz.'}
               </span>
               {onRequestSignIn && (
                 <button
@@ -864,7 +868,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   onClick={onRequestSignIn}
                   className="font-semibold text-emerald-800 dark:text-emerald-300 hover:underline shrink-0"
                 >
-                  Google ile Giriş Yap
+                  {unverifiedEmail ? 'E-postayı Doğrula' : 'Giriş Yap / Kayıt Ol'}
                 </button>
               )}
             </div>
