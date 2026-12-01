@@ -21,7 +21,26 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+export const OAUTH_CLIENT_ID = firebaseConfig.oAuthClientId || '';
+
+function resolveAuthDomain(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    // vercel.json proxies /__/auth/* to firebaseapp.com on production Vercel
+    // so Google auth stays same-origin instead of flashing firebaseapp.com.
+    if (host === 'likeit-mekan.vercel.app') {
+      return window.location.host;
+    }
+  }
+  return firebaseConfig.authDomain;
+}
+
+const app = getApps().length
+  ? getApp()
+  : initializeApp({
+      ...firebaseConfig,
+      authDomain: resolveAuthDomain(),
+    });
 
 let dbInstance: Firestore;
 try {

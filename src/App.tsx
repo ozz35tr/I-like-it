@@ -3,9 +3,11 @@ import {
   browserPopupRedirectResolver,
   createUserWithEmailAndPassword,
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -42,6 +44,7 @@ import {
 import { AddPlaceModal, type SelectExistingPlaceOptions } from './components/AddPlaceModal';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { GourmandLogo } from './components/GourmandLogo';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaceCard } from './components/PlaceCard';
@@ -49,6 +52,7 @@ import { PlaceDetailSheet } from './components/PlaceDetailSheet';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { auth, formatFriendlyFirestoreError, googleProvider } from './lib/firebase';
+import { isInAppBrowser } from './lib/googleIdentity';
 import { applyTheme, getStoredTheme, type AppTheme } from './lib/theme';
 import {
   clearLegacyLocalDatabase,
@@ -96,10 +100,35 @@ import {
 type ListStatusFilter = 'visited' | 'wishlist' | 'hidden';
 type VisitedOwnerFilter = 'all' | 'visited_only' | 'wishlist_only' | 'mine' | 'others';
 
-function isInAppBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|TikTok/i.test(ua);
+const GOOGLE_REDIRECT_PENDING_KEY = 'gurme_google_redirect_pending_v1';
+
+function hasFreshGoogleRedirectPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || Date.now() - ts > 90000) {
+      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setGoogleRedirectPending(pending: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pending) {
+      window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, String(Date.now()));
+    } else {
+      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function formatAuthErrorMessage(err: unknown): string {
@@ -162,6 +191,10 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [authLoadingStage, setAuthLoadingStage] = useState<
+    'idle' | 'google-completing' | 'google-redirecting'
+  >(() => (hasFreshGoogleRedirectPending() ? 'google-completing' : 'idle'));
+  const [showCancelAuthOverlay, setShowCancelAuthOverlay] = useState(false);
   const [authRevision, setAuthRevision] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
@@ -353,19 +386,56 @@ export default function App() {
   }, [user?.photoURL]);
 
   useEffect(() => {
-    void getRedirectResult(auth, browserPopupRedirectResolver).catch((err) => {
-      if (err) {
-        setAuthError(formatAuthErrorMessage(err));
-      }
-    });
+    const hadRedirectPending = hasFreshGoogleRedirectPending();
+    void getRedirectResult(auth, browserPopupRedirectResolver)
+      .then((res) => {
+        if (res?.user) {
+          setAuthModalOpen(false);
+          setNotice('Google hesabınızla giriş yapıldı!');
+          window.setTimeout(() => setNotice(null), 2600);
+        }
+      })
+      .catch((err) => {
+        if (err) {
+          setAuthError(formatAuthErrorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (hadRedirectPending) {
+          setGoogleRedirectPending(false);
+          setAuthLoadingStage((prev) => (prev === 'google-completing' ? 'idle' : prev));
+        }
+      });
 
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       setAuthRevision((r) => r + 1);
+      if (nextUser) {
+        setGoogleRedirectPending(false);
+        setAuthLoadingStage('idle');
+      }
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (authLoadingStage === 'idle') {
+      setShowCancelAuthOverlay(false);
+      return;
+    }
+    const cancelRevealTimer = window.setTimeout(() => {
+      setShowCancelAuthOverlay(true);
+    }, 3500);
+    const hardTimeoutTimer = window.setTimeout(() => {
+      setGoogleRedirectPending(false);
+      setAuthLoadingStage('idle');
+    }, 10000);
+    return () => {
+      window.clearTimeout(cancelRevealTimer);
+      window.clearTimeout(hardTimeoutTimer);
+    };
+  }, [authLoadingStage]);
 
   const handleCheckVerification = useCallback(async (silent = false): Promise<boolean> => {
     const current = auth.currentUser;
@@ -813,6 +883,26 @@ export default function App() {
     );
   };
 
+  const handleGoogleCredentialSignIn = async (idToken: string): Promise<void> => {
+    setSigningIn(true);
+    setAuthLoadingStage('google-completing');
+    setAuthError(null);
+    try {
+      const credential = GoogleAuthProvider.credential(idToken);
+      await signInWithCredential(auth, credential);
+      setAuthModalOpen(false);
+      setNotice('Google hesabınızla giriş yapıldı!');
+      window.setTimeout(() => setNotice(null), 2600);
+    } catch (err) {
+      const friendly = formatAuthErrorMessage(err);
+      setAuthError(friendly);
+      throw new Error(friendly);
+    } finally {
+      setSigningIn(false);
+      setAuthLoadingStage('idle');
+    }
+  };
+
   const handleGoogleSignIn = async (): Promise<boolean> => {
     if (isInAppBrowser()) {
       setAuthError(
@@ -834,9 +924,13 @@ export default function App() {
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
         try {
+          setGoogleRedirectPending(true);
+          setAuthLoadingStage('google-redirecting');
           await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
           return true;
         } catch (redirectErr) {
+          setGoogleRedirectPending(false);
+          setAuthLoadingStage('idle');
           setAuthError(formatAuthErrorMessage(redirectErr));
           return false;
         }
@@ -1752,32 +1846,14 @@ export default function App() {
                     <span className="text-xs text-slate-500 dark:text-zinc-400 leading-snug mr-0.5">
                       Giriş seçin:
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleGoogleSignIn()}
+                    <GoogleSignInButton
+                      theme={theme}
+                      variant="compact"
                       disabled={signingIn}
-                      className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true" className="w-3.5 h-3.5 shrink-0">
-                        <path
-                          fill="#EA4335"
-                          d="M12 10.2v3.9h5.45c-.24 1.26-.96 2.33-2.04 3.04l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.07H12z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10.18 10.18 0 0 0 12 22z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M6.3 13.76A6.1 6.1 0 0 1 5.98 12c0-.61.11-1.2.32-1.76V7.6H2.89A10.18 10.18 0 0 0 1.82 12c0 1.64.39 3.19 1.07 4.4l3.41-2.64z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M12 6.04c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8.02 2 4.58 4.28 2.89 7.6l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
-                        />
-                      </svg>
-                      <span>Google ile Giriş</span>
-                    </button>
+                      loading={signingIn}
+                      onCredentialSignIn={handleGoogleCredentialSignIn}
+                      onFallbackSignIn={() => void handleGoogleSignIn()}
+                    />
                     <button
                       type="button"
                       onClick={() => openAuthModal('login')}
@@ -2464,10 +2540,12 @@ export default function App() {
 
       <AuthModal
         open={authModalOpen}
+        theme={theme}
         initialMode={authModalMode}
         unverifiedUser={unverifiedUser}
         signingInWithGoogle={signingIn}
         onGoogleSignIn={handleGoogleSignIn}
+        onGoogleCredentialSignIn={handleGoogleCredentialSignIn}
         onEmailLogin={handleEmailLogin}
         onEmailRegister={handleEmailRegister}
         onPasswordReset={handlePasswordReset}
@@ -2478,6 +2556,44 @@ export default function App() {
         onClearExternalError={() => setAuthError(null)}
         onClose={() => setAuthModalOpen(false)}
       />
+
+      {authLoadingStage !== 'idle' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[80] bg-[var(--app-bg)]/90 backdrop-blur-md flex items-center justify-center p-6"
+        >
+          <div className="w-full max-w-xs rounded-3xl bg-[var(--app-surface)] border border-[var(--app-border)] shadow-2xl p-6 text-center space-y-4">
+            <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-2 border-emerald-500/25 border-t-emerald-600 animate-spin" />
+              <GourmandLogo className="w-10 h-10" />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                {authLoadingStage === 'google-redirecting'
+                  ? 'Google hesabına bağlanılıyor...'
+                  : 'Google hesabınız doğrulanıyor...'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
+                Ortak lezzet listeniz hazırlanıyor, lütfen bekleyin.
+              </p>
+            </div>
+            {showCancelAuthOverlay && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGoogleRedirectPending(false);
+                  setAuthLoadingStage('idle');
+                  setSigningIn(false);
+                }}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl border border-[var(--app-border)] text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)] transition-colors cursor-pointer"
+              >
+                Sayfaya Dön
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Non-shifting Floating Info Tip Overlay */}
       {activeInfoTip && infoTipContent[activeInfoTip] && (

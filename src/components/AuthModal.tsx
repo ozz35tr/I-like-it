@@ -14,15 +14,19 @@ import {
   X,
 } from 'lucide-react';
 import { GourmandLogo } from './GourmandLogo';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import type { AppTheme } from '../lib/theme';
 
 export type AuthModalMode = 'login' | 'register' | 'reset';
 
 interface AuthModalProps {
   open: boolean;
+  theme: AppTheme;
   initialMode?: AuthModalMode;
   unverifiedUser: User | null;
   signingInWithGoogle: boolean;
   onGoogleSignIn: () => Promise<boolean>;
+  onGoogleCredentialSignIn: (idToken: string) => Promise<void>;
   onEmailLogin: (email: string, password: string) => Promise<void>;
   onEmailRegister: (displayName: string, email: string, password: string) => Promise<void>;
   onPasswordReset: (email: string) => Promise<void>;
@@ -34,35 +38,14 @@ interface AuthModalProps {
   onClose: () => void;
 }
 
-function GoogleIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
-      <path
-        fill="#EA4335"
-        d="M12 10.2v3.9h5.45c-.24 1.26-.96 2.33-2.04 3.04l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.07H12z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10.18 10.18 0 0 0 12 22z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M6.3 13.76A6.1 6.1 0 0 1 5.98 12c0-.61.11-1.2.32-1.76V7.6H2.89A10.18 10.18 0 0 0 1.82 12c0 1.64.39 3.19 1.07 4.4l3.41-2.64z"
-      />
-      <path
-        fill="#4285F4"
-        d="M12 6.04c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8.02 2 4.58 4.28 2.89 7.6l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
-      />
-    </svg>
-  );
-}
-
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
+  theme,
   initialMode = 'login',
   unverifiedUser,
   signingInWithGoogle,
   onGoogleSignIn,
+  onGoogleCredentialSignIn,
   onEmailLogin,
   onEmailRegister,
   onPasswordReset,
@@ -123,6 +106,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setLocalSuccess(null);
     onClearExternalError?.();
     await onGoogleSignIn();
+  };
+
+  const handleGoogleCredential = async (idToken: string) => {
+    if (busy) return;
+    setLocalError(null);
+    setLocalSuccess(null);
+    onClearExternalError?.();
+    try {
+      await onGoogleCredentialSignIn(idToken);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Google ile giriş yapılamadı.');
+    }
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
@@ -339,19 +334,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </p>
 
               {/* Alternative 1: Google Sign-In */}
-              <button
-                type="button"
-                onClick={() => void handleGoogleClick()}
+              <GoogleSignInButton
+                theme={theme}
+                variant="full"
                 disabled={busy}
-                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-800 dark:text-zinc-100 text-sm font-semibold hover:bg-[var(--app-surface-subtle)] active:scale-[0.99] disabled:opacity-50 transition-all cursor-pointer shadow-2xs"
-              >
-                {signingInWithGoogle ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
-                ) : (
-                  <GoogleIcon className="w-4 h-4 shrink-0" />
-                )}
-                <span>Google ile Devam Et</span>
-              </button>
+                loading={signingInWithGoogle}
+                onCredentialSignIn={handleGoogleCredential}
+                onFallbackSignIn={() => void handleGoogleClick()}
+              />
 
               <div className="relative flex items-center py-0.5">
                 <div className="flex-1 border-t border-[var(--app-border)]" />
