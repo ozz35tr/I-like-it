@@ -82,15 +82,15 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
         const availableWidth = container.parentElement?.clientWidth || container.clientWidth || 320;
         const buttonWidth =
           variant === 'full'
-            ? Math.max(220, Math.min(390, availableWidth))
-            : Math.max(150, Math.min(185, availableWidth));
+            ? Math.max(240, Math.min(390, availableWidth))
+            : 190;
 
         api.renderButton(container, {
           type: 'standard',
           theme: theme === 'light' ? 'outline' : 'filled_black',
-          size: variant === 'full' ? 'large' : 'medium',
+          size: 'large',
           text: variant === 'full' ? 'continue_with' : 'signin_with',
-          shape: 'rectangular',
+          shape: variant === 'full' ? 'rectangular' : 'pill',
           logo_alignment: variant === 'full' ? 'center' : 'left',
           width: buttonWidth,
           locale: 'tr',
@@ -122,7 +122,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
         className={
           variant === 'full'
             ? 'w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-800 dark:text-zinc-100 text-sm font-semibold hover:bg-[var(--app-surface-subtle)] active:scale-[0.99] disabled:opacity-50 transition-all cursor-pointer shadow-2xs'
-            : 'min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer'
+            : 'min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer'
         }
       >
         {loading ? (
@@ -137,10 +137,11 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
 
   return (
     <div
+      style={{ colorScheme: 'light' }}
       className={
         variant === 'full'
           ? 'relative w-full min-h-[44px] flex items-center justify-center'
-          : 'relative inline-flex items-center shrink-0'
+          : 'relative inline-flex items-center justify-center min-h-[40px] shrink-0'
       }
     >
       {showFallback && (
@@ -151,7 +152,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
           className={
             variant === 'full'
               ? 'w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-800 dark:text-zinc-100 text-sm font-semibold hover:bg-[var(--app-surface-subtle)] disabled:opacity-50 transition-all cursor-pointer'
-              : 'min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer'
+              : 'min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer'
           }
         >
           {loading ? (
@@ -165,13 +166,18 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
 
       <div
         ref={containerRef}
-        className={`${gisReady ? 'flex justify-center' : 'hidden'} ${
+        style={{ colorScheme: 'light' }}
+        className={`gis-button-host ${gisReady ? 'flex items-center justify-center' : 'hidden'} ${
           disabled || loading ? 'pointer-events-none opacity-50' : ''
         }`}
       />
 
       {loading && gisReady && (
-        <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-[var(--app-surface)]/75 backdrop-blur-[1px]">
+        <div
+          className={`absolute inset-0 flex items-center justify-center bg-[var(--app-surface)]/75 backdrop-blur-[1px] ${
+            variant === 'full' ? 'rounded-xl' : 'rounded-full'
+          }`}
+        >
           <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
         </div>
       )}

@@ -1837,13 +1837,20 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
-                  Mekânlar ({guestVisibleCount})
-                </span>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+                <div className="flex items-center justify-between sm:justify-start gap-2">
+                  <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-900 dark:text-zinc-100 tabular-nums shrink-0">
+                    Mekânlar ({guestVisibleCount})
+                  </span>
+                  {!unverifiedUser && (
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 sm:hidden">
+                      Giriş yöntemi seçin
+                    </span>
+                  )}
+                </div>
                 {!unverifiedUser && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-slate-500 dark:text-zinc-400 leading-snug mr-0.5">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <span className="hidden sm:inline text-xs text-slate-500 dark:text-zinc-400 leading-snug shrink-0">
                       Giriş seçin:
                     </span>
                     <GoogleSignInButton
@@ -1858,7 +1865,7 @@ export default function App() {
                       type="button"
                       onClick={() => openAuthModal('login')}
                       disabled={signingIn}
-                      className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-emerald-200 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full border border-emerald-200 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer shrink-0"
                     >
                       <Mail className="w-3.5 h-3.5 shrink-0" />
                       <span>E-posta &amp; Şifre</span>

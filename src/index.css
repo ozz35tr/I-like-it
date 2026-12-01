@@ -98,3 +98,11 @@ html.dark.theme-gray {
     scroll-behavior: auto !important;
   }
 }
+
+.gis-button-host,
+.gis-button-host > div,
+.gis-button-host iframe {
+  color-scheme: light !important;
+  background: transparent !important;
+}
+
