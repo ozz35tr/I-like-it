@@ -7,7 +7,6 @@ import {
   exportDatabaseBackup,
   importBackupToLocal,
   markLocalVisitedAsWishlist,
-  readLocalHiddenWishlistIds,
   subscribeLocalPlaceReviews,
   subscribeLocalPlaces,
   updateLocalPlaceDetails,
@@ -28,15 +27,12 @@ import {
   markVisitedPlaceAsWishlist,
   migrateLegacyHamburgerCategories,
   removeFromUserWishlist,
-  subscribeFirestoreHiddenWishlistIds,
   subscribePlaceReviews,
   subscribePlaces,
-  subscribeUserLikedReviewKeys,
+  subscribeUserFavoritePlaceIds,
   subscribeUserWishlistPlaces,
   syncUserWishlistToShared,
-  toggleFirestoreWishlistPlaceHidden,
-  togglePlaceCardLike as toggleFirestorePlaceCardLike,
-  toggleReviewLike as toggleFirestoreReviewLike,
+  togglePlaceFavorite as toggleFirestorePlaceFavorite,
   updatePlaceDetails as updateFirestorePlaceDetails,
   updatePlaceMapsUrl,
   updatePlacePromoUrl,
@@ -44,7 +40,7 @@ import {
   updateReviewInPlace,
   type AddReviewInput,
   type CreatePlaceInput,
-  type ToggleReviewLikeResult,
+  type TogglePlaceFavoriteResult,
   type UpdatePlaceDetailsInput,
   type UpdatePlaceTagsAndLocationInput,
   type UpdateReviewInput,
@@ -268,66 +264,27 @@ export function subscribeUserOrLocalPlaceReviews(
   };
 }
 
-export function subscribeHiddenWishlistIds(
+export function subscribeFavoritePlaceIds(
   actor: CloudActor | null | undefined,
   onData: (ids: string[]) => void,
   onError?: (error: Error) => void
 ): () => void {
   if (actor) {
-    return subscribeFirestoreHiddenWishlistIds(actor.uid, onData, onError);
+    return subscribeUserFavoritePlaceIds(actor.uid, onData, onError);
   }
   onData([]);
   return () => {};
 }
 
-export async function toggleWishlistPlaceHidden(
-  actor: CloudActor | null | undefined,
-  placeId: string,
-  hide: boolean
-): Promise<string[]> {
-  if (actor) {
-    return toggleFirestoreWishlistPlaceHidden(actor.uid, placeId, hide);
-  }
-  return [];
-}
-
-export function readCurrentLocalHiddenIds(): string[] {
-  return readLocalHiddenWishlistIds();
-}
-
-export function subscribeLikedReviewKeys(
-  actor: CloudActor | null | undefined,
-  onData: (keys: string[]) => void,
-  onError?: (error: Error) => void
-): () => void {
-  if (actor) {
-    return subscribeUserLikedReviewKeys(actor.uid, onData, onError);
-  }
-  onData([]);
-  return () => {};
-}
-
-export async function toggleReviewLike(
-  actor: CloudActor | null | undefined,
-  placeId: string,
-  reviewId: string,
-  desiredLike?: boolean
-): Promise<ToggleReviewLikeResult> {
-  if (!actor) {
-    throw new Error('Yorumları beğenmek için giriş yapın.');
-  }
-  return toggleFirestoreReviewLike(actor.uid, placeId, reviewId, desiredLike);
-}
-
-export async function togglePlaceCardLike(
+export async function toggleFavoritePlace(
   actor: CloudActor | null | undefined,
   place: PlaceItem,
-  currentLikedKeys: string[]
-): Promise<ToggleReviewLikeResult> {
+  desiredFavorite?: boolean
+): Promise<TogglePlaceFavoriteResult> {
   if (!actor) {
-    throw new Error('Yorumları beğenmek için giriş yapın.');
+    throw new Error('Favorilere eklemek için giriş yapın.');
   }
-  return toggleFirestorePlaceCardLike(actor.uid, place, currentLikedKeys);
+  return toggleFirestorePlaceFavorite(actor.uid, place, desiredFavorite);
 }
 
 export async function createPlace(

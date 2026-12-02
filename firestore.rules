@@ -41,6 +41,10 @@ service cloud.firestore {
       return ('likeCount' in data && data.likeCount is number) ? data.likeCount : 0;
     }
 
+    function readFavoriteCount(data) {
+      return ('favoriteCount' in data && data.favoriteCount is number) ? data.favoriteCount : 0;
+    }
+
     function isValidCuisineTag(tag) {
       return tag is string && tag.size() >= 1 && tag.size() <= 40;
     }
@@ -99,6 +103,7 @@ service cloud.firestore {
           'hiddenByCount',
           'hasReceipt',
           'likeCount',
+          'favoriteCount',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -142,6 +147,7 @@ service cloud.firestore {
         (!('hiddenByCount' in data) || (data.hiddenByCount is number && data.hiddenByCount >= 0 && data.hiddenByCount <= 10000)) &&
         (!('hasReceipt' in data) || data.hasReceipt is bool) &&
         (!('likeCount' in data) || (data.likeCount is number && data.likeCount >= 0 && data.likeCount <= 100000)) &&
+        (!('favoriteCount' in data) || (data.favoriteCount is number && data.favoriteCount >= 0 && data.favoriteCount <= 100000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -229,6 +235,31 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPlaceFavorite(data, placeId, userId) {
+      return data.keys().hasAll(['ownerId', 'placeId', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'placeId', 'createdAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.placeId is string &&
+        isValidId(data.placeId) &&
+        data.placeId == placeId &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFavoritesPreference(data, userId) {
+      return data.keys().hasAll(['ownerId', 'favoritePlaceIds', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'favoritePlaceIds', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.favoritePlaceIds is list &&
+        data.favoritePlaceIds.size() <= 500 &&
+        (data.favoritePlaceIds.size() == 0 || isValidId(data.favoritePlaceIds[0])) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidWishlistPreference(data, userId) {
       return data.keys().hasAll(['ownerId', 'hiddenPlaceIds', 'updatedAt']) &&
         data.keys().hasOnly(['ownerId', 'hiddenPlaceIds', 'updatedAt']) &&
@@ -254,11 +285,12 @@ service cloud.firestore {
     }
 
     function isValidUserPreference(data, userId, prefId) {
-      return (prefId == 'wishlist' && isValidWishlistPreference(data, userId)) ||
+      return (prefId == 'favorites' && isValidFavoritesPreference(data, userId)) ||
+        (prefId == 'wishlist' && isValidWishlistPreference(data, userId)) ||
         (prefId == 'likes' && isValidLikesPreference(data, userId));
     }
 
-    // Shared Collaborative Visited and Wishlist Places & Reviews (Readable publicly without sign-in; writes require verified auth)
+    // Shared Collaborative Visited and Wishlist Places, Favorites & Reviews (Readable publicly without sign-in; writes require verified auth)
     match /places/{placeId} {
       allow get: if isValidId(placeId) &&
         (resource == null || existing().visibility == 'shared');
@@ -380,12 +412,73 @@ service cloud.firestore {
               (readLikeCount(existing()) >= 1 && incoming().likeCount == readLikeCount(existing()) - 1)
             ) &&
             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/likes).data.updatedAt == request.time
+          ) ||
+          (
+            incoming().updatedAt == existing().updatedAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'favoriteCount',
+              'amenities',
+              'serviceRatingsAvg',
+              'serviceRatingsCounts',
+              'serviceRatingsSums'
+            ]) &&
+            incoming().favoriteCount is number &&
+            (
+              (
+                !exists(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
+                (existing().reviewCount > 0 || existing().visitStatus != 'wishlist') &&
+                incoming().favoriteCount == readFavoriteCount(existing()) + 1
+              ) ||
+              (
+                exists(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
+                readFavoriteCount(existing()) >= 1 &&
+                incoming().favoriteCount == readFavoriteCount(existing()) - 1
+              )
+            ) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.updatedAt == request.time
           )
         );
 
       allow delete: if isValidId(placeId) &&
         isVerifiedSignedIn() &&
         existing().ownerId == request.auth.uid;
+
+      // Per-User Favorite Lock (1 favorite per user per visited place)
+      match /favorites/{userId} {
+        allow get: if isValidId(placeId) &&
+          isValidId(userId) &&
+          isVerifiedOwner(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if false;
+
+        allow create: if isValidId(placeId) &&
+          isValidId(userId) &&
+          isVerifiedOwner(userId) &&
+          isValidPlaceFavorite(incoming(), placeId, userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/places/$(placeId)) &&
+          get(/databases/$(database)/documents/places/$(placeId)).data.visibility == 'shared' &&
+          (
+            get(/databases/$(database)/documents/places/$(placeId)).data.reviewCount > 0 ||
+            get(/databases/$(database)/documents/places/$(placeId)).data.visitStatus != 'wishlist'
+          ) &&
+          getAfter(/databases/$(database)/documents/places/$(placeId)).data.favoriteCount ==
+            readFavoriteCount(get(/databases/$(database)/documents/places/$(placeId)).data) + 1;
+
+        allow update: if false;
+
+        allow delete: if isValidId(placeId) &&
+          isValidId(userId) &&
+          isVerifiedOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          existsAfter(/databases/$(database)/documents/places/$(placeId)) &&
+          readFavoriteCount(get(/databases/$(database)/documents/places/$(placeId)).data) >= 1 &&
+          getAfter(/databases/$(database)/documents/places/$(placeId)).data.favoriteCount ==
+            readFavoriteCount(get(/databases/$(database)/documents/places/$(placeId)).data) - 1;
+      }
 
       match /reviews/{reviewId} {
         allow get: if isValidId(placeId) &&
@@ -558,11 +651,11 @@ service cloud.firestore {
         (resource == null || existing().ownerId == request.auth.uid);
     }
 
-    // Per-User Private Preferences (Wishlist hide/show & Liked reviews index)
+    // Per-User Private Preferences (Favorite visited places index, legacy wishlist/likes)
     match /users/{userId}/preferences/{prefId} {
       allow get: if isValidId(userId) &&
         isValidId(prefId) &&
-        (prefId == 'wishlist' || prefId == 'likes') &&
+        (prefId == 'favorites' || prefId == 'wishlist' || prefId == 'likes') &&
         isVerifiedOwner(userId) &&
         (resource == null || existing().ownerId == request.auth.uid);
 
@@ -583,6 +676,7 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().updatedAt == request.time &&
         (
+          (prefId == 'favorites' && incoming().diff(existing()).affectedKeys().hasOnly(['favoritePlaceIds', 'updatedAt'])) ||
           (prefId == 'wishlist' && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenPlaceIds', 'updatedAt'])) ||
           (prefId == 'likes' && incoming().diff(existing()).affectedKeys().hasOnly(['likedReviewKeys', 'updatedAt']))
         );

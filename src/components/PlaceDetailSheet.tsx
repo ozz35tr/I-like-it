@@ -8,10 +8,9 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileText,
   Globe,
+  Heart,
   Link2,
   Loader2,
   MapPin,
@@ -22,7 +21,6 @@ import {
   RotateCcw,
   Share2,
   Star,
-  ThumbsUp,
   Trash2,
   Users,
   UtensilsCrossed,
@@ -72,17 +70,15 @@ interface PlaceDetailSheetProps {
   actor?: CloudActor | null;
   unverifiedEmail?: string | null;
   place: PlaceItem;
-  isHiddenInWishlist?: boolean;
   isInUserWishlist?: boolean;
-  likedReviewIds?: Set<string>;
-  likingReviewId?: string | null;
+  isFavorited?: boolean;
+  isTogglingFavorite?: boolean;
   initialShowReviewForm?: boolean;
   initialReviewRating?: 1 | 2 | 3 | 4 | 5;
   initialReviewPriceRating?: 1 | 2 | 3 | 4 | 5;
   initialReviewComment?: string;
-  onToggleHiddenWishlist?: (placeId: string, hide: boolean) => Promise<void> | void;
   onToggleUserWishlist?: (place: PlaceItem) => Promise<void> | void;
-  onToggleReviewLike?: (placeId: string, review: ReviewItem) => Promise<void> | void;
+  onToggleFavorite?: (place: PlaceItem) => Promise<void> | void;
   onRevertedToWishlist?: (place: PlaceItem) => void;
   onRequestSignIn?: () => void;
   onClose: () => void;
@@ -102,17 +98,15 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   actor,
   unverifiedEmail = null,
   place,
-  isHiddenInWishlist = false,
   isInUserWishlist = false,
-  likedReviewIds,
-  likingReviewId = null,
+  isFavorited = false,
+  isTogglingFavorite = false,
   initialShowReviewForm = false,
   initialReviewRating = 5,
   initialReviewPriceRating = 3,
   initialReviewComment = '',
-  onToggleHiddenWishlist,
   onToggleUserWishlist,
-  onToggleReviewLike,
+  onToggleFavorite,
   onRevertedToWishlist,
   onRequestSignIn,
   onClose,
@@ -862,36 +856,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         }`}
                       />
                       <span>
-                        {isInUserWishlist && isHiddenInWishlist
-                          ? 'Gitmek İstiyorum Listesinde · Sizin için gizli'
-                          : isInUserWishlist
-                            ? 'Kişisel Gitmek İstiyorum Listenizde · Henüz puanlanmadı'
-                            : 'Henüz değerlendirme paylaşılmadı'}
+                        {isInUserWishlist
+                          ? 'Kişisel Gitmek İstiyorum Listenizde · Henüz puanlanmadı'
+                          : 'Henüz değerlendirme paylaşılmadı'}
                       </span>
                     </div>
-                    {isInUserWishlist && onToggleHiddenWishlist && (
-                      <button
-                        type="button"
-                        onClick={() => void onToggleHiddenWishlist(place.id, !isHiddenInWishlist)}
-                        className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold shrink-0 transition-colors ${
-                          isHiddenInWishlist
-                            ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
-                            : 'bg-[var(--app-surface)] border-amber-200 dark:border-orange-400/35 text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
-                        }`}
-                      >
-                        {isHiddenInWishlist ? (
-                          <>
-                            <Eye className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
-                            <span>Göster</span>
-                          </>
-                        ) : (
-                          <>
-                            <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
-                            <span>Gizle</span>
-                          </>
-                        )}
-                      </button>
-                    )}
                   </div>
                   {place.latestComment && (
                     <p
@@ -1645,14 +1614,38 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                     Yorumlar ({place.reviewCount})
                   </h3>
-                  {!isWishlist && (place.likeCount ?? 0) > 0 && (
+                  {!isWishlist && actor && hasUserVisited && onToggleFavorite && (
+                    <button
+                      type="button"
+                      disabled={isTogglingFavorite}
+                      aria-pressed={isFavorited}
+                      onClick={() => void onToggleFavorite(place)}
+                      className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer ${
+                        isFavorited
+                          ? 'bg-rose-500/12 dark:bg-rose-500/20 border-rose-300/90 dark:border-rose-400/50 text-rose-700 dark:text-rose-200 hover:bg-rose-500/20 dark:hover:bg-rose-500/30'
+                          : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-700 dark:text-zinc-200 hover:border-rose-300 hover:text-rose-600 dark:hover:text-rose-300'
+                      }`}
+                    >
+                      {isTogglingFavorite ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600 shrink-0" />
+                      ) : (
+                        <Heart
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isFavorited ? 'fill-rose-500 text-rose-500' : ''
+                          }`}
+                        />
+                      )}
+                      <span>{isFavorited ? 'Favorimde' : 'Favoriye Ekle'}</span>
+                    </button>
+                  )}
+                  {!isWishlist && (place.favoriteCount ?? 0) > 0 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-200 border border-rose-300/60 dark:border-rose-400/35 text-[11px] font-semibold tabular-nums">
-                      <ThumbsUp className="w-3 h-3 fill-rose-500/20 shrink-0" />
-                      <span>{place.likeCount} beğeni</span>
+                      <Heart className="w-3 h-3 fill-rose-500 text-rose-500 shrink-0" />
+                      <span>{place.favoriteCount} favori</span>
                     </span>
                   )}
                 </div>
@@ -1791,11 +1784,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       );
                     }
 
-                    const revLikeCount = rev.likeCount ?? 0;
-                    const isLikedByMe = Boolean(actor && likedReviewIds?.has(rev.id));
-                    const isLikingThis = likingReviewId === rev.id;
-                    const isLocalRev = isLocalDeviceRecord(rev.ownerId);
-
                     return (
                       <div key={rev.id} className="py-3 first:pt-0 space-y-2">
                         <div className="flex items-center justify-between gap-3">
@@ -1826,55 +1814,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {!isLocalRev && (
-                              isOwnReview ? (
-                                <span
-                                  title="Kendi yorumunuzu beğenemezsiniz"
-                                  aria-label={`Kendi yorumunuz, ${revLikeCount} beğeni`}
-                                  className="min-h-[34px] inline-flex items-center gap-1 px-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-soft)] text-slate-400 dark:text-zinc-500 text-xs font-semibold tabular-nums opacity-75 cursor-not-allowed"
-                                >
-                                  <ThumbsUp className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{revLikeCount}</span>
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isLikingThis}
-                                  aria-pressed={isLikedByMe}
-                                  onClick={() => {
-                                    if (!actor) {
-                                      onRequestSignIn?.();
-                                      return;
-                                    }
-                                    void onToggleReviewLike?.(place.id, rev);
-                                  }}
-                                  title={isLikedByMe ? 'Beğeniyi kaldır' : 'Bu yorumu beğen'}
-                                  aria-label={
-                                    isLikedByMe
-                                      ? `${rev.authorName} yorumunun beğenisini kaldır (${revLikeCount} beğeni)`
-                                      : `${rev.authorName} yorumunu beğen (${revLikeCount} beğeni)`
-                                  }
-                                  className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 rounded-lg border text-xs font-semibold tabular-nums transition-colors disabled:opacity-60 cursor-pointer ${
-                                    isLikedByMe
-                                      ? 'bg-rose-500/12 dark:bg-rose-500/20 border-rose-300/90 dark:border-rose-400/50 text-rose-700 dark:text-rose-200 hover:bg-rose-500/20 dark:hover:bg-rose-500/30'
-                                      : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-600 dark:text-zinc-300 hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-300/75 dark:hover:border-rose-400/40 hover:bg-[var(--app-surface-subtle)]'
-                                  }`}
-                                >
-                                  {isLikingThis ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600 dark:text-rose-300 shrink-0" />
-                                  ) : (
-                                    <ThumbsUp
-                                      className={`w-3.5 h-3.5 shrink-0 ${
-                                        isLikedByMe
-                                          ? 'fill-rose-500/25 text-rose-600 dark:text-rose-300'
-                                          : ''
-                                      }`}
-                                    />
-                                  )}
-                                  <span>{revLikeCount}</span>
-                                </button>
-                              )
-                            )}
 
                             {isOwnReview && (
                               <>

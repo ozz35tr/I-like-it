@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ClipboardPaste,
   ExternalLink,
-  EyeOff,
   Globe,
   Link2,
   Loader2,
@@ -65,7 +64,7 @@ interface AddPlaceModalProps {
   onAddExistingToWishlist?: (place: PlaceItem) => Promise<void> | void;
   onRequestSignIn?: () => void;
   onClose: () => void;
-  onCreated: (placeId: string, visitStatus: VisitStatus, hideInWishlist?: boolean) => void;
+  onCreated: (placeId: string, visitStatus: VisitStatus) => void;
 }
 
 export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
@@ -85,7 +84,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [visitStatus, setVisitStatus] = useState<VisitStatus>(
     actor ? defaultVisitStatus : 'visited'
   );
-  const [hideInWishlist, setHideInWishlist] = useState(false);
 
   const effectiveVisitStatus: VisitStatus = actor ? visitStatus : 'visited';
 
@@ -800,7 +798,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         name: trimmedName,
         category: finalCategory,
         visitStatus: effectiveVisitStatus,
-        hideInWishlist: effectiveVisitStatus === 'wishlist' ? hideInWishlist : false,
         cuisineTypes: finalCuisines,
         cuisineType: finalCuisines.join(', '),
         locationArea: locationArea.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX),
@@ -816,11 +813,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         receiptImage: effectiveVisitStatus === 'visited' ? receiptImage : undefined,
         receiptNote: effectiveVisitStatus === 'visited' ? receiptNote : undefined,
       });
-      onCreated(
-        placeId,
-        effectiveVisitStatus,
-        effectiveVisitStatus === 'wishlist' ? hideInWishlist : false
-      );
+      onCreated(placeId, effectiveVisitStatus);
     } catch (err) {
       setError(formatFriendlyFirestoreError(err, 'Mekan kaydedilemedi.'));
     } finally {
@@ -1575,21 +1568,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               </button>
             </div>
           </div>
-
-          {actor && effectiveVisitStatus === 'wishlist' && (
-            <label className="flex items-center gap-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-soft)] px-3.5 py-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hideInWishlist}
-                onChange={(e) => setHideInWishlist(e.target.checked)}
-                className="w-4 h-4 rounded border-[var(--app-border-strong)] text-emerald-700 focus:ring-emerald-600"
-              />
-              <EyeOff className="w-4 h-4 text-slate-500 dark:text-zinc-400 shrink-0" />
-              <span className="text-xs font-medium text-slate-700 dark:text-zinc-200">
-                Gitmek İstiyorum listemde şimdilik gizli tut (istediğiniz zaman gösterebilirsiniz)
-              </span>
-            </label>
-          )}
 
           {/* Lokanta Puanı & Fiyat Puanı Sekmeleri */}
           {effectiveVisitStatus === 'visited' && (

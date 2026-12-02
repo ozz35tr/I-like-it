@@ -33,6 +33,7 @@ const SHARED_PLACES_TTL_MS = 5 * 60 * 1000;
 const USER_WISHLIST_TTL_MS = 10 * 60 * 1000;
 const HIDDEN_IDS_TTL_MS = 10 * 60 * 1000;
 const LIKED_KEYS_TTL_MS = 10 * 60 * 1000;
+const FAVORITE_IDS_TTL_MS = 10 * 60 * 1000;
 const REVIEWS_TTL_MS = 10 * 60 * 1000;
 
 const SHARED_PLACES_QUERY_LIMIT = 250;
@@ -43,6 +44,7 @@ const CACHE_KEY_SHARED_PLACES = 'gourmand_cache_shared_places_v1';
 const CACHE_KEY_WISHLIST_PREFIX = 'gourmand_cache_wishlist_v1_';
 const CACHE_KEY_HIDDEN_IDS_PREFIX = 'gourmand_cache_hidden_ids_v1_';
 const CACHE_KEY_LIKED_KEYS_PREFIX = 'gourmand_cache_liked_keys_v1_';
+const CACHE_KEY_FAVORITE_IDS_PREFIX = 'gourmand_cache_favorite_ids_v1_';
 const CACHE_KEY_REVIEW_LOOKUP_PREFIX = 'gourmand_cache_review_lookup_v1_';
 const FLAG_KEY_LEGACY_PERSONAL_ZERO_PREFIX = 'gourmand_flag_legacy_personal_zero_v1_';
 const FLAG_KEY_HAMBURGER_MIGRATED_PREFIX = 'gourmand_flag_hamburger_cat_v1_';
@@ -379,6 +381,10 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
       typeof data.likeCount === 'number' && Number.isFinite(data.likeCount)
         ? Math.max(0, Math.floor(data.likeCount))
         : 0,
+    favoriteCount:
+      typeof data.favoriteCount === 'number' && Number.isFinite(data.favoriteCount)
+        ? Math.max(0, Math.floor(data.favoriteCount))
+        : 0,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -462,6 +468,10 @@ const likedKeysStates = new Map<string, CachedListState<string>>();
 const likedKeysInFlight = new Map<string, Promise<string[]>>();
 const likedKeysListeners = new Map<string, Set<(keys: string[]) => void>>();
 
+const favoriteIdsStates = new Map<string, CachedListState<string>>();
+const favoriteIdsInFlight = new Map<string, Promise<string[]>>();
+const favoriteIdsListeners = new Map<string, Set<(ids: string[]) => void>>();
+
 const reviewsCache = new Map<string, ReviewCacheEntry>();
 const reviewsInFlight = new Map<string, Promise<ReviewItem[]>>();
 const reviewListeners = new Map<string, Set<(reviews: ReviewItem[]) => void>>();
@@ -533,6 +543,16 @@ function notifyLikedKeys(userId: string): void {
   }
 }
 
+function notifyFavoriteIds(userId: string): void {
+  const state = favoriteIdsStates.get(userId);
+  const listeners = favoriteIdsListeners.get(userId);
+  if (!state?.items || !listeners) return;
+  const snapshot = state.items;
+  for (const listener of listeners) {
+    listener(snapshot);
+  }
+}
+
 function notifyPlaceReviews(placeId: string): void {
   const entry = reviewsCache.get(placeId);
   const listeners = reviewListeners.get(placeId);
@@ -570,6 +590,14 @@ function persistLikedKeys(userId: string, keys: string[], fetchedAt: number): vo
   writeStorageJson(
     `${CACHE_KEY_LIKED_KEYS_PREFIX}${userId}`,
     { fetchedAt, items: keys } satisfies PersistedListCache<string>
+  );
+}
+
+function persistFavoriteIds(userId: string, ids: string[], fetchedAt: number): void {
+  favoriteIdsStates.set(userId, { items: ids, fetchedAt });
+  writeStorageJson(
+    `${CACHE_KEY_FAVORITE_IDS_PREFIX}${userId}`,
+    { fetchedAt, items: ids } satisfies PersistedListCache<string>
   );
 }
 
@@ -620,6 +648,19 @@ function hydrateLikedKeysFromStorage(userId: string): string[] | null {
   const stored = readStorageJson<PersistedListCache<string>>(`${CACHE_KEY_LIKED_KEYS_PREFIX}${userId}`);
   if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, LIKED_KEYS_TTL_MS)) {
     likedKeysStates.set(userId, { items: stored.items, fetchedAt: stored.fetchedAt });
+    return stored.items;
+  }
+  return null;
+}
+
+function hydrateFavoriteIdsFromStorage(userId: string): string[] | null {
+  const mem = favoriteIdsStates.get(userId);
+  if (mem?.items && isFresh(mem.fetchedAt, FAVORITE_IDS_TTL_MS)) {
+    return mem.items;
+  }
+  const stored = readStorageJson<PersistedListCache<string>>(`${CACHE_KEY_FAVORITE_IDS_PREFIX}${userId}`);
+  if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, FAVORITE_IDS_TTL_MS)) {
+    favoriteIdsStates.set(userId, { items: stored.items, fetchedAt: stored.fetchedAt });
     return stored.items;
   }
   return null;
@@ -678,6 +719,8 @@ export function clearFirestoreReadCaches(): void {
   hiddenIdsInFlight.clear();
   likedKeysStates.clear();
   likedKeysInFlight.clear();
+  favoriteIdsStates.clear();
+  favoriteIdsInFlight.clear();
   reviewsCache.clear();
   reviewsInFlight.clear();
 
@@ -691,7 +734,8 @@ export function clearFirestoreReadCaches(): void {
           (key === CACHE_KEY_SHARED_PLACES ||
             key.startsWith(CACHE_KEY_WISHLIST_PREFIX) ||
             key.startsWith(CACHE_KEY_HIDDEN_IDS_PREFIX) ||
-            key.startsWith(CACHE_KEY_LIKED_KEYS_PREFIX))
+            key.startsWith(CACHE_KEY_LIKED_KEYS_PREFIX) ||
+            key.startsWith(CACHE_KEY_FAVORITE_IDS_PREFIX))
         ) {
           keysToRemove.push(key);
         }
@@ -1221,7 +1265,6 @@ export interface CreatePlaceInput {
   mapsUrl?: string;
   promoUrl?: string;
   extraInfo?: string;
-  hideInWishlist?: boolean;
   initialRating?: 1 | 2 | 3 | 4 | 5;
   initialPriceRating?: 1 | 2 | 3 | 4 | 5;
   initialComment?: string;
@@ -1290,6 +1333,7 @@ export async function createPlaceWithInitialReview(
         hiddenByCount,
         hasReceipt: false,
         likeCount: 0,
+        favoriteCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1351,6 +1395,7 @@ export async function createPlaceWithInitialReview(
         hiddenByCount,
         hasReceipt: false,
         likeCount: 0,
+        favoriteCount: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -1409,6 +1454,7 @@ export async function createPlaceWithInitialReview(
     hiddenByCount: 0,
     hasReceipt,
     likeCount: 0,
+    favoriteCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1459,6 +1505,7 @@ export async function createPlaceWithInitialReview(
       hiddenByCount: 0,
       hasReceipt,
       likeCount: 0,
+      favoriteCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -2308,6 +2355,7 @@ export async function addReviewToPlace(
         hiddenByCount: 0,
         hasReceipt: aggs.hasReceipt,
         likeCount: 0,
+        favoriteCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -2350,6 +2398,7 @@ export async function addReviewToPlace(
         hiddenByCount: 0,
         hasReceipt: aggs.hasReceipt,
         likeCount: 0,
+        favoriteCount: 0,
         createdAt: toMillis(wishData.createdAt),
         updatedAt: now,
       };
@@ -2659,6 +2708,9 @@ export async function markVisitedPlaceAsWishlist(
   const now = Date.now();
 
   try {
+    // If the user previously favorited this place while visited, clear favorite before reverting
+    await togglePlaceFavorite(userId, sourcePlace, false).catch(() => {});
+
     const [currentReviews, placeSnap, wishSnap] = await Promise.all([
       fetchPlaceReviewsOnce(sourcePlace.id, undefined, true).catch(() => [] as ReviewItem[]),
       getDoc(doc(db, placePath)),
@@ -3393,6 +3445,244 @@ export async function togglePlaceCardLike(
   }
 
   return toggleReviewLike(userId, place.id, targetReview.id, true);
+}
+
+class FavoriteValidationError extends Error {}
+
+function sanitizeFavoriteIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry === 'string' && VALID_DOC_ID_REGEX.test(entry) && !seen.has(entry)) {
+      seen.add(entry);
+      deduped.push(entry);
+      if (deduped.length >= 500) break;
+    }
+  }
+  return deduped;
+}
+
+async function fetchUserFavoritePlaceIdsOnce(
+  userId: string,
+  force = false
+): Promise<string[]> {
+  assertValidId(userId, 'kullanıcı');
+  if (!force) {
+    const cached = hydrateFavoriteIdsFromStorage(userId);
+    if (cached) return cached;
+  }
+
+  const pending = favoriteIdsInFlight.get(userId);
+  if (pending) return pending;
+
+  const prefPath = `users/${userId}/preferences/favorites`;
+  const req = (async () => {
+    try {
+      const snap = await getDoc(doc(db, prefPath));
+      if (!snap.exists()) {
+        persistFavoriteIds(userId, [], Date.now());
+        return [];
+      }
+      const ids = sanitizeFavoriteIds(snap.data().favoritePlaceIds);
+      persistFavoriteIds(userId, ids, Date.now());
+      return ids;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, prefPath);
+    } finally {
+      favoriteIdsInFlight.delete(userId);
+    }
+  })();
+
+  favoriteIdsInFlight.set(userId, req);
+  return req;
+}
+
+export function subscribeUserFavoritePlaceIds(
+  userId: string,
+  onData: (ids: string[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  let active = true;
+  let set = favoriteIdsListeners.get(userId);
+  if (!set) {
+    set = new Set();
+    favoriteIdsListeners.set(userId, set);
+  }
+  set.add(onData);
+
+  const cached = hydrateFavoriteIdsFromStorage(userId);
+  if (cached) {
+    onData(cached);
+  } else {
+    void fetchUserFavoritePlaceIdsOnce(userId)
+      .then((ids) => {
+        if (active) {
+          onData(ids);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          onError?.(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+  }
+
+  return () => {
+    active = false;
+    favoriteIdsListeners.get(userId)?.delete(onData);
+  };
+}
+
+export interface TogglePlaceFavoriteResult {
+  favorited: boolean;
+  favoriteCount: number;
+  favoriteIds: string[];
+}
+
+export async function togglePlaceFavorite(
+  userId: string,
+  place: PlaceItem,
+  desiredFavorite?: boolean
+): Promise<TogglePlaceFavoriteResult> {
+  assertValidId(userId, 'kullanıcı');
+  assertValidId(place.id, 'mekân');
+
+  const placePath = `places/${place.id}`;
+  const favPath = `${placePath}/favorites/${userId}`;
+  const prefPath = `users/${userId}/preferences/favorites`;
+
+  const placeRef = doc(db, placePath);
+  const favRef = doc(db, favPath);
+  const prefRef = doc(db, prefPath);
+
+  let activePath = placePath;
+
+  try {
+    activePath = placePath;
+    const [placeSnap, favSnap, prefSnap] = await Promise.all([
+      getDoc(placeRef),
+      getDoc(favRef),
+      getDoc(prefRef),
+    ]);
+
+    if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
+      throw new FavoriteValidationError('Mekân bulunamadı.');
+    }
+
+    const placeData = placeSnap.data();
+    const isPlaceVisited =
+      (typeof placeData.reviewCount === 'number' && placeData.reviewCount > 0) ||
+      placeData.visitStatus !== 'wishlist';
+    if (!isPlaceVisited) {
+      throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
+    }
+
+    const currentlyFavorited = favSnap.exists();
+    const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
+
+    const prevCount =
+      typeof placeData.favoriteCount === 'number' && Number.isFinite(placeData.favoriteCount)
+        ? Math.max(0, Math.floor(placeData.favoriteCount))
+        : 0;
+
+    const existingIds = prefSnap.exists()
+      ? sanitizeFavoriteIds(prefSnap.data().favoritePlaceIds)
+      : [];
+
+    if (shouldFavorite === currentlyFavorited) {
+      const nextIds = shouldFavorite
+        ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
+        : existingIds.filter((id) => id !== place.id);
+      const idsDiffer =
+        nextIds.length !== existingIds.length ||
+        nextIds.some((id, idx) => id !== existingIds[idx]);
+
+      if (idsDiffer) {
+        activePath = prefPath;
+        if (prefSnap.exists()) {
+          await updateDoc(prefRef, {
+            favoritePlaceIds: nextIds,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(prefRef, {
+            ownerId: userId,
+            favoritePlaceIds: nextIds,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      persistFavoriteIds(userId, nextIds, Date.now());
+      notifyFavoriteIds(userId);
+      return {
+        favorited: shouldFavorite,
+        favoriteCount: prevCount,
+        favoriteIds: nextIds,
+      };
+    }
+
+    if (!shouldFavorite && prevCount < 1) {
+      throw new FavoriteValidationError(
+        'Favori sayısı senkronize ediliyor, lütfen sayfayı yenileyin.'
+      );
+    }
+
+    const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
+    const nextIds = shouldFavorite
+      ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
+      : existingIds.filter((id) => id !== place.id);
+
+    const batch = writeBatch(db);
+
+    if (shouldFavorite) {
+      batch.set(favRef, {
+        ownerId: userId,
+        placeId: place.id,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.delete(favRef);
+    }
+
+    const placeUpdate: Record<string, unknown> = {
+      favoriteCount: nextCount,
+    };
+    applyLegacyPlaceCleanup(placeUpdate, placeData);
+    batch.update(placeRef, placeUpdate);
+
+    if (prefSnap.exists()) {
+      batch.update(prefRef, {
+        favoritePlaceIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(prefRef, {
+        ownerId: userId,
+        favoritePlaceIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    activePath = favPath;
+    await batch.commit();
+
+    patchPlaceInLocalStores(place.id, { favoriteCount: nextCount }, userId, true);
+    persistFavoriteIds(userId, nextIds, Date.now());
+    notifyFavoriteIds(userId);
+
+    return {
+      favorited: shouldFavorite,
+      favoriteCount: nextCount,
+      favoriteIds: nextIds,
+    };
+  } catch (error) {
+    if (error instanceof FavoriteValidationError) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, activePath);
+  }
 }
 
 export async function migrateLegacyHamburgerCategories(userId: string): Promise<number> {

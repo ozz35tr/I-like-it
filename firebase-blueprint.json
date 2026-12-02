@@ -134,6 +134,10 @@
           "type": "number",
           "description": "Total number of likes across all reviews for this place (0..100000)."
         },
+        "favoriteCount": {
+          "type": "number",
+          "description": "Total number of users who added this visited place to their favorites (0..100000)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -282,9 +286,36 @@
       },
       "required": ["ownerId", "placeId", "reviewId", "createdAt"]
     },
+    "PlaceFavorite": {
+      "title": "PlaceFavorite",
+      "description": "Per-user lock document recording a user's favorite (visited and liked) status on a shared place.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who favorited the place.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "placeId": {
+          "type": "string",
+          "description": "Parent place document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["ownerId", "placeId", "createdAt"]
+    },
     "UserPreference": {
       "title": "UserPreference",
-      "description": "Per-user private preference document storing hidden wishlist place IDs ('wishlist') or liked review composite keys ('likes').",
+      "description": "Per-user private preference document storing favorite visited place IDs ('favorites'), legacy hidden wishlist IDs ('wishlist'), or liked review keys ('likes').",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -294,9 +325,13 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "favoritePlaceIds": {
+          "type": "array",
+          "description": "Bounded list of visited place IDs favorited by the user (max 500, used in 'favorites' pref doc)."
+        },
         "hiddenPlaceIds": {
           "type": "array",
-          "description": "Bounded list of hidden wishlist place IDs (max 500, used in 'wishlist' pref doc)."
+          "description": "Bounded list of legacy hidden wishlist place IDs (max 500, used in 'wishlist' pref doc)."
         },
         "likedReviewKeys": {
           "type": "array",
@@ -316,6 +351,10 @@
       "schema": { "$ref": "#/entities/Place" },
       "description": "Shared community list of places readable by all visitors and writable by verified signed-in users."
     },
+    "/places/{placeId}/favorites/{userId}": {
+      "schema": { "$ref": "#/entities/PlaceFavorite" },
+      "description": "Per-user favorite lock documents enforcing one favorite per user per visited place."
+    },
     "/places/{placeId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
       "description": "Reviews, ratings, receipts, like counts, and optional compressed photos on a shared place."
@@ -330,7 +369,7 @@
     },
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserPreference" },
-      "description": "Private per-user preferences such as hidden wishlist entries ('wishlist') and liked review index ('likes')."
+      "description": "Private per-user preferences such as favorite visited places ('favorites')."
     },
     "/users/{userId}/places/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },

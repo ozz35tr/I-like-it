@@ -269,6 +269,10 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
       typeof raw.likeCount === 'number' && Number.isFinite(raw.likeCount)
         ? Math.max(0, Math.floor(raw.likeCount))
         : 0,
+    favoriteCount:
+      typeof raw.favoriteCount === 'number' && Number.isFinite(raw.favoriteCount)
+        ? Math.max(0, Math.floor(raw.favoriteCount))
+        : 0,
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
   };

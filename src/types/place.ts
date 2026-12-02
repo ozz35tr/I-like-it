@@ -20,7 +20,6 @@ export type SortField =
   | 'product'
   | 'rating'
   | 'price'
-  | 'likes'
   | 'location'
   | 'distance'
   | 'comment'
@@ -54,6 +53,7 @@ export interface PlaceItem {
   hiddenByCount?: number;
   hasReceipt?: boolean;
   likeCount?: number;
+  favoriteCount?: number;
   createdAt: number;
   updatedAt: number;
 }
