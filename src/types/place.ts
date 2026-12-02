@@ -20,6 +20,7 @@ export type SortField =
   | 'product'
   | 'rating'
   | 'price'
+  | 'favorites'
   | 'location'
   | 'distance'
   | 'comment'

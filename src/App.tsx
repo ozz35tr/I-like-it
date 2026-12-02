@@ -1023,7 +1023,7 @@ export default function App() {
     } else {
       setSortField(field);
       setSortDir(
-        field === 'rating' || field === 'price' || field === 'date'
+        field === 'rating' || field === 'price' || field === 'favorites' || field === 'date'
           ? 'desc'
           : 'asc'
       );
@@ -1354,6 +1354,14 @@ export default function App() {
           if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
           return a.name.localeCompare(b.name, 'tr');
         }
+        case 'favorites': {
+          const favA = a.favoriteCount ?? 0;
+          const favB = b.favoriteCount ?? 0;
+          if (favA !== favB) return (favA - favB) * factor;
+          if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
+          if (b.reviewCount !== a.reviewCount) return b.reviewCount - a.reviewCount;
+          return a.name.localeCompare(b.name, 'tr');
+        }
         case 'location': {
           const locA = a.locationArea || a.mapsUrl || '';
           const locB = b.locationArea || b.mapsUrl || '';
@@ -1434,11 +1442,12 @@ export default function App() {
               <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap inline-flex items-baseline">
                 Gurme&nbsp;
                 <span className="text-amber-600 dark:text-amber-400 inline-flex items-baseline">
-                  Lo
+                  L
                   <span className="relative inline-block leading-none">
-                    <ChefHatWordmark className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[-0.42em] w-[1.12em] h-[0.76em]" />
-                    g
+                    <ChefHatWordmark className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[-0.54em] w-[1.3em] h-[0.9em]" />
+                    o
                   </span>
+                  g
                 </span>
               </span>
             </button>
@@ -2255,6 +2264,7 @@ export default function App() {
                     ['date', 'Tarih'],
                     ['rating', 'Lokanta Puanı'],
                     ['price', 'Fiyat Puanı'],
+                    ['favorites', 'Favorilenenler'],
                     ['name', 'Mekan Adı'],
                     ['product', 'Ürün Çeşidi'],
                     ['location', 'Bölge'],
@@ -2281,6 +2291,9 @@ export default function App() {
                             active ? 'text-emerald-300 dark:text-emerald-700' : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         />
+                      )}
+                      {field === 'favorites' && (
+                        <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 shrink-0" />
                       )}
                       <span>{label}</span>
                       {active ? (
@@ -2585,7 +2598,7 @@ export default function App() {
               }`}
             >
               <Bookmark className="w-4 h-4 shrink-0" />
-              <span>Gidecek</span>
+              <span>Gidilecek</span>
             </button>
 
             <button
