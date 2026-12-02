@@ -10,93 +10,56 @@
       <stop offset="65%" stop-color="#DC2626" />
       <stop offset="100%" stop-color="#991B1B" />
     </linearGradient>
-    <linearGradient id="glChefCyan" x1="15%" y1="0%" x2="85%" y2="100%">
-      <stop offset="0%" stop-color="#A5F3FC" />
-      <stop offset="45%" stop-color="#22D3EE" />
-      <stop offset="100%" stop-color="#06B6D4" />
-    </linearGradient>
   </defs>
 
-  <!-- Brand Background (#c41f6c) -->
-  <rect width="512" height="512" rx="108" fill="#c41f6c" />
-  <rect x="6" y="6" width="500" height="500" rx="102" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="4" />
+  <!-- Pure Black Background -->
+  <rect width="512" height="512" rx="108" fill="#000000" />
+  <rect x="6" y="6" width="500" height="500" rx="102" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="4" />
 
-  <!-- Outer Flame (Vibrant Yellow) -->
-  <path
-    d="M156 426c-76-52-96-146-48-226 20-34 46-60 58-98 10 30 28 48 48 58-12-52 14-120 72-160-18 48-4 94 30 132 28 32 64 66 76 116 16 68-18 140-84 180-16-42-34-74-72-96-36 22-60 52-80 94z"
-    fill="url(#glFlameYellow)"
-    stroke="#111318"
-    stroke-width="10"
-    stroke-linejoin="round"
-  />
-
-  <!-- Mid Flame (Bold Red) -->
-  <path
-    d="M178 424c-56-42-68-114-32-176 16-26 36-46 46-74 8 24 22 38 38 46-8-42 14-96 60-128-14 40-4 80 24 114 24 28 54 58 62 100 10 54-16 110-64 138-12-32-28-56-58-74-30 18-54 44-76 54z"
-    fill="url(#glFlameRed)"
-  />
-
-  <!-- Inner Flame Core (Deep Black with Yellow Spark) -->
-  <path
-    d="M204 422c-38-32-44-86-18-132 10-18 24-32 32-52 6 16 16 26 28 32-6-32 12-72 44-96-10 32-2 62 18 88 18 22 36 44 40 76 6 40-14 82-46 104-10-24-22-42-44-56-22 14-38 24-54 36z"
-    fill="#111318"
-  />
-  <path
-    d="M254 204c12 24 20 46 38 68 14 18 22 34 24 54-18-10-34-18-50-24-12-30-18-62-12-98z"
-    fill="url(#glFlameYellow)"
-  />
-
-  <!-- Large High-Contrast Vibrant Chef Hat (Electric Cyan / Turquoise with Crisp Dark Outline) -->
-  <g transform="translate(292, 138) rotate(14)">
-    <!-- Chef Toque Puffs -->
+  <!-- Centered Flame + Pin Composition -->
+  <g transform="translate(8, 12)">
+    <!-- Outer Flame (Vibrant Yellow) -->
     <path
-      d="M-66 10 C-88 2 -96 -26 -80 -46 C-68 -62 -46 -64 -32 -52 C-24 -76 4 -86 28 -74 C44 -66 52 -48 50 -32 C68 -36 86 -24 88 -4 C90 16 74 32 54 32 L46 72 L-54 72 L-60 22 Z"
-      fill="url(#glChefCyan)"
-      stroke="#0B1324"
-      stroke-width="14"
+      d="M156 426c-76-52-96-146-48-226 20-34 46-60 58-98 10 30 28 48 48 58-12-52 14-120 72-160-18 48-4 94 30 132 28 32 64 66 76 116 16 68-18 140-84 180-16-42-34-74-72-96-36 22-60 52-80 94z"
+      fill="url(#glFlameYellow)"
+      stroke="#111318"
+      stroke-width="10"
       stroke-linejoin="round"
     />
-    <!-- Chef Hat Band Accent -->
-    <path
-      d="M-54 44 L48 44 L45 72 L-51 72 Z"
-      fill="#0891B2"
-      stroke="#0B1324"
-      stroke-width="12"
-      stroke-linejoin="round"
-    />
-    <!-- Crisp Top Puff Highlight & Pleat Lines -->
-    <path
-      d="M-38 -28 C-28 -44 -10 -46 0 -36 M12 -46 C24 -52 38 -42 38 -28"
-      fill="none"
-      stroke="#ECFEFF"
-      stroke-width="8"
-      stroke-linecap="round"
-    />
-    <path
-      d="M-24 14 L-22 34 M0 10 L0 34 M24 14 L22 34"
-      fill="none"
-      stroke="#0B1324"
-      stroke-width="8"
-      stroke-linecap="round"
-    />
-  </g>
 
-  <!-- Crisp White Map Pin with Bold Red Border -->
-  <g>
+    <!-- Mid Flame (Bold Red) -->
     <path
-      d="M256 268c-46 0-82 36-82 82 0 58 68 122 82 134 14-12 82-76 82-134 0-46-36-82-82-82z"
-      fill="#FFFFFF"
-      stroke="#DC2626"
-      stroke-width="18"
-      stroke-linejoin="round"
+      d="M178 424c-56-42-68-114-32-176 16-26 36-46 46-74 8 24 22 38 38 46-8-42 14-96 60-128-14 40-4 80 24 114 24 28 54 58 62 100 10 54-16 110-64 138-12-32-28-56-58-74-30 18-54 44-76 54z"
+      fill="url(#glFlameRed)"
     />
-    <circle
-      cx="256"
-      cy="348"
-      r="28"
-      fill="#c41f6c"
-      stroke="#DC2626"
-      stroke-width="14"
+
+    <!-- Inner Flame Core (Deep Black with Yellow Spark) -->
+    <path
+      d="M204 422c-38-32-44-86-18-132 10-18 24-32 32-52 6 16 16 26 28 32-6-32 12-72 44-96-10 32-2 62 18 88 18 22 36 44 40 76 6 40-14 82-46 104-10-24-22-42-44-56-22 14-38 24-54 36z"
+      fill="#09090B"
     />
+    <path
+      d="M254 204c12 24 20 46 38 68 14 18 22 34 24 54-18-10-34-18-50-24-12-30-18-62-12-98z"
+      fill="url(#glFlameYellow)"
+    />
+
+    <!-- Crisp White Map Pin with Bold Red Border -->
+    <g>
+      <path
+        d="M248 256c-46 0-82 36-82 82 0 58 68 122 82 134 14-12 82-76 82-134 0-46-36-82-82-82z"
+        fill="#FFFFFF"
+        stroke="#DC2626"
+        stroke-width="18"
+        stroke-linejoin="round"
+      />
+      <circle
+        cx="248"
+        cy="336"
+        r="28"
+        fill="#000000"
+        stroke="#DC2626"
+        stroke-width="14"
+      />
+    </g>
   </g>
 </svg>

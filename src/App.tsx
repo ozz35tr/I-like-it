@@ -45,7 +45,7 @@ import { AddPlaceModal, type SelectExistingPlaceOptions } from './components/Add
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
-import { GourmandLogo } from './components/GourmandLogo';
+import { ChefHatWordmark, GourmandLogo } from './components/GourmandLogo';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaceCard } from './components/PlaceCard';
 import { PlaceDetailSheet } from './components/PlaceDetailSheet';
@@ -1431,8 +1431,15 @@ export default function App() {
               className="min-h-[44px] inline-flex items-center gap-2 rounded-xl pr-1 text-left hover:opacity-85 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
             >
               <GourmandLogo className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
-              <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap">
-                Gurme <span className="text-amber-600 dark:text-amber-400">Log</span>
+              <span className="font-display text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap inline-flex items-baseline">
+                Gurme&nbsp;
+                <span className="text-amber-600 dark:text-amber-400 inline-flex items-baseline">
+                  Lo
+                  <span className="relative inline-block leading-none">
+                    <ChefHatWordmark className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[-0.42em] w-[1.12em] h-[0.76em]" />
+                    g
+                  </span>
+                </span>
               </span>
             </button>
           </div>
