@@ -2400,6 +2400,7 @@ export default function App() {
           defaultVisitStatus={
             actor && listFilter === 'wishlist' ? 'wishlist' : 'visited'
           }
+          defaultFavorite={Boolean(actor && listFilter === 'favorites')}
           knownRegions={knownRegions}
           existingPlaces={allPlaces}
           myWishlistPlaceIds={myWishlistPlaceIds}
@@ -2417,12 +2418,18 @@ export default function App() {
           }}
           onRequestSignIn={() => openAuthModal('login')}
           onClose={() => setShowAddModal(false)}
-          onCreated={(_createdId, createdStatus) => {
+          onCreated={(_createdId, createdStatus, addedFavorite) => {
             setShowAddModal(false);
             if (actor) {
               if (createdStatus === 'wishlist') {
                 setListFilter('wishlist');
-              } else if (listFilter === 'wishlist' || listFilter === 'explore') {
+              } else if (addedFavorite && listFilter === 'favorites') {
+                setListFilter('favorites');
+              } else if (
+                listFilter === 'wishlist' ||
+                listFilter === 'explore' ||
+                (listFilter === 'favorites' && !addedFavorite)
+              ) {
                 setListFilter('visited');
               }
             }

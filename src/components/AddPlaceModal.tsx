@@ -9,6 +9,7 @@ import {
   ClipboardPaste,
   ExternalLink,
   Globe,
+  Heart,
   Link2,
   Loader2,
   MapPin,
@@ -56,6 +57,7 @@ interface AddPlaceModalProps {
   actor?: CloudActor | null;
   unverifiedEmail?: string | null;
   defaultVisitStatus?: VisitStatus;
+  defaultFavorite?: boolean;
   knownRegions?: string[];
   existingPlaces?: PlaceItem[];
   myWishlistPlaceIds?: Set<string>;
@@ -64,13 +66,14 @@ interface AddPlaceModalProps {
   onAddExistingToWishlist?: (place: PlaceItem) => Promise<void> | void;
   onRequestSignIn?: () => void;
   onClose: () => void;
-  onCreated: (placeId: string, visitStatus: VisitStatus) => void;
+  onCreated: (placeId: string, visitStatus: VisitStatus, isFavorite?: boolean) => void;
 }
 
 export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   actor,
   unverifiedEmail = null,
   defaultVisitStatus = 'visited',
+  defaultFavorite = false,
   knownRegions = [],
   existingPlaces = [],
   myWishlistPlaceIds,
@@ -83,6 +86,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 }) => {
   const [visitStatus, setVisitStatus] = useState<VisitStatus>(
     actor ? defaultVisitStatus : 'visited'
+  );
+  const [isFavorite, setIsFavorite] = useState<boolean>(
+    actor ? defaultFavorite : false
   );
 
   const effectiveVisitStatus: VisitStatus = actor ? visitStatus : 'visited';
@@ -794,10 +800,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       const pendingCat = customCategoryInput.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
       const finalCategory = pendingCat || category;
 
+      const shouldMarkFavorite = Boolean(actor && effectiveVisitStatus === 'visited' && isFavorite);
+
       const placeId = await createPlace(actor, {
         name: trimmedName,
         category: finalCategory,
         visitStatus: effectiveVisitStatus,
+        isFavorite: shouldMarkFavorite,
         cuisineTypes: finalCuisines,
         cuisineType: finalCuisines.join(', '),
         locationArea: locationArea.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX),
@@ -813,7 +822,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         receiptImage: effectiveVisitStatus === 'visited' ? receiptImage : undefined,
         receiptNote: effectiveVisitStatus === 'visited' ? receiptNote : undefined,
       });
-      onCreated(placeId, effectiveVisitStatus);
+      onCreated(placeId, effectiveVisitStatus, shouldMarkFavorite);
     } catch (err) {
       setError(formatFriendlyFirestoreError(err, 'Mekan kaydedilemedi.'));
     } finally {
@@ -876,13 +885,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   setVisitStatus('visited');
                   setError(null);
                 }}
-                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   effectiveVisitStatus === 'visited'
-                    ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-sm'
-                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                    ? 'bg-sky-200/85 border-sky-300 text-sky-950 shadow-sm dark:bg-sky-500/25 dark:border-sky-400/50 dark:text-sky-100 theme-gray:bg-sky-400/25 theme-gray:border-sky-300/50 theme-gray:text-sky-50'
+                    : 'bg-sky-100/80 border-sky-200/80 text-sky-900 hover:bg-sky-200/65 dark:bg-sky-500/12 dark:border-sky-400/30 dark:text-sky-200 dark:hover:bg-sky-500/20 theme-gray:bg-sky-400/14 theme-gray:border-sky-300/30 theme-gray:text-sky-100'
                 }`}
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-sky-700 dark:text-sky-300 shrink-0" />
                 <span>Gittiğim Yer</span>
               </button>
               <button
@@ -891,13 +900,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   setVisitStatus('wishlist');
                   setError(null);
                 }}
-                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                   effectiveVisitStatus === 'wishlist'
-                    ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-sm'
-                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                    ? 'bg-orange-200/85 border-orange-300 text-orange-950 shadow-sm dark:bg-orange-500/25 dark:border-orange-400/50 dark:text-orange-100 theme-gray:bg-orange-400/25 theme-gray:border-orange-300/50 theme-gray:text-orange-50'
+                    : 'bg-orange-100/80 border-orange-200/80 text-orange-900 hover:bg-orange-200/65 dark:bg-orange-500/12 dark:border-orange-400/30 dark:text-orange-200 dark:hover:bg-orange-500/20 theme-gray:bg-orange-400/14 theme-gray:border-orange-300/30 theme-gray:text-orange-100'
                 }`}
               >
-                <BookmarkPlus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <BookmarkPlus className="w-3.5 h-3.5 text-orange-600 dark:text-orange-300 shrink-0" />
                 <span>Gitmek İstiyorum</span>
               </button>
             </div>
@@ -1623,6 +1632,48 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {actor && effectiveVisitStatus === 'visited' && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isFavorite}
+              onClick={() => setIsFavorite((prev) => !prev)}
+              className={`w-full rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                isFavorite
+                  ? 'bg-rose-50/90 border-rose-300 text-rose-950 dark:bg-rose-500/15 dark:border-rose-400/45 dark:text-rose-100 theme-gray:bg-rose-500/20 theme-gray:border-rose-400/45 theme-gray:text-rose-50'
+                  : 'bg-[var(--app-surface-soft)] border-[var(--app-border)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                    isFavorite
+                      ? 'bg-white dark:bg-zinc-900 border-rose-300 dark:border-rose-400/50 text-rose-500'
+                      : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-400 dark:text-zinc-400'
+                  }`}
+                >
+                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-rose-500 text-rose-500' : ''}`} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold">Favorilerime de Ekle</span>
+                  <span className="block text-[11px] text-slate-500 dark:text-zinc-400">
+                    Gidip çok beğendim — Favorilerim listemde görünsün
+                  </span>
+                </span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition-colors ${
+                  isFavorite
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-[var(--app-surface)] border border-[var(--app-border)] text-slate-500 dark:text-zinc-400'
+                }`}
+              >
+                {isFavorite ? 'Favorim' : 'Seç'}
+              </span>
+            </button>
           )}
 
           <div>

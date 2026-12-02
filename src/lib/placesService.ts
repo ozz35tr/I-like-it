@@ -1257,6 +1257,7 @@ export interface CreatePlaceInput {
   name: string;
   category: PlaceCategory;
   visitStatus?: VisitStatus;
+  isFavorite?: boolean;
   cuisineType?: string;
   cuisineTypes?: string[];
   locationArea?: string;
@@ -1536,6 +1537,14 @@ export async function createPlaceWithInitialReview(
     updateUserReviewLookupEntry(userId, placeId, reviewMembershipSignature(newPlace), true);
     notifySharedPlaces();
     notifyPlaceReviews(placeId);
+
+    if (input.isFavorite) {
+      try {
+        await togglePlaceFavorite(userId, newPlace, true);
+      } catch (favError) {
+        console.warn('Initial place favorite update failed:', favError);
+      }
+    }
 
     return placeId;
   } catch (error) {
