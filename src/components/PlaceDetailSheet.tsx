@@ -1642,12 +1642,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <span>{isFavorited ? 'Favorimde' : 'Favoriye Ekle'}</span>
                     </button>
                   )}
-                  {!isWishlist && (place.favoriteCount ?? 0) > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-200 border border-rose-300/60 dark:border-rose-400/35 text-[11px] font-semibold tabular-nums">
-                      <Heart className="w-3 h-3 fill-rose-500 text-rose-500 shrink-0" />
-                      <span>{place.favoriteCount} favori</span>
-                    </span>
-                  )}
                 </div>
                 <button
                   type="button"

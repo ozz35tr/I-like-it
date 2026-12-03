@@ -129,7 +129,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   const visitorCount = !isWishlist
     ? place.visitorCount ?? (place.reviewCount > 0 ? 1 : 0)
     : 0;
-  const favoriteCount = !isWishlist ? place.favoriteCount ?? 0 : 0;
   const canToggleAsWishlist = Boolean(actor) && !isMyReviewed;
   const canDeletePlace = actor
     ? place.ownerId === actor.uid
@@ -481,17 +480,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               </span>
             )}
           </p>
-          {!isWishlist && (visitorCount > 0 || favoriteCount > 0 || place.hasReceipt) && (
+          {!isWishlist && (visitorCount > 0 || place.hasReceipt) && (
             <div className="inline-flex items-center gap-2 shrink-0">
-              {favoriteCount > 0 && (
-                <span
-                  title={`Bu mekân ${favoriteCount} kullanıcı tarafından favorilere eklendi.`}
-                  className="inline-flex items-center gap-1 font-medium text-rose-600 dark:text-rose-300 tabular-nums whitespace-nowrap"
-                >
-                  <Heart className="w-3 h-3 fill-rose-500 text-rose-500 shrink-0" />
-                  <span>{favoriteCount}</span>
-                </span>
-              )}
               {visitorCount > 0 && (
                 <span
                   title={`Bu mekân ${visitorCount} kullanıcı tarafından tercih edildi.`}

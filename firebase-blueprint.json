@@ -136,11 +136,11 @@
         },
         "favoriteCount": {
           "type": "number",
-          "description": "Legacy favorite counter superseded by heartCount and cleaned up on write (0..100000)."
+          "description": "Legacy favorite counter stripped on place update (0..100000)."
         },
         "heartCount": {
           "type": "number",
-          "description": "Total number of users who liked/favorited this visited place in V2 (0..100000)."
+          "description": "Legacy heart counter stripped on place update; card likes are stored privately per user (0..100000)."
         },
         "createdAt": {
           "type": "string",
@@ -335,7 +335,7 @@
         },
         "likedPlaceIds": {
           "type": "array",
-          "description": "Bounded list of visited place IDs liked/favorited by the user in V2 (max 500, used in 'cardLikes' pref doc)."
+          "description": "Bounded list of visited place IDs liked/favorited personally by the user (max 500, used in 'cardLikes' pref doc)."
         },
         "reviewedPlaceIds": {
           "type": "array",

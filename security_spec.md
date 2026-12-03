@@ -14,8 +14,8 @@
 6. **Private Preferences Isolation (`cardLikes`, `reviewed`, legacy `favorites`/`wishlist`/`likes`):**
    - `/users/{userId}/preferences/{prefId}` (`prefId == 'cardLikes'`, `'favorites'`, `'reviewed'`, `'wishlist'`, or `'likes'`) is strictly restricted (`get`, `create`, `update`, `delete`) to `isVerifiedOwner(userId)` (`list` restricted to `resource.data.ownerId == request.auth.uid`), and allows the verified owner to delete legacy `favorites` or normalize any preference doc into the strict 3-key `UserPreference` schema. Unauthenticated or cross-user reads return `PERMISSION_DENIED`.
 7. **Master Gate & Atomicity:** A `Review` create or update under `/places/{placeId}/reviews/{reviewId}` verifies the shared parent `Place` via `getAfter(...)`.
-8. **Visited Place Card Likes Integrity (V2 Atomic Delta +/-1):**
-   - Verified signed-in users may like/favorite or unlike a shared visited place (`reviewCount > 0 || visitStatus != 'wishlist'`) ONLY by atomically updating `Place.heartCount` (`+1` or `-1`) together with their own `/users/{userId}/preferences/cardLikes` `likedPlaceIds` membership and `updatedAt == request.time` in the same batch without mutating `Place.updatedAt`. Legacy `favoriteCount` is never incremented and is stripped on write.
+8. **Personal Card Likes Isolation (Private Per-User `cardLikes`):**
+   - Verified signed-in users may like/favorite or unlike any shared visited place (`reviewCount > 0 || visitStatus != 'wishlist'`) exclusively inside their own isolated `/users/{userId}/preferences/cardLikes` document (`likedPlaceIds`, max 500 valid IDs, `updatedAt == request.time`). Shared `/places/{placeId}` counters (`favoriteCount`, `heartCount`) are never mutated on heart clicks and legacy counters are stripped on place edits.
 9. **Review Likes Integrity (No Self-Likes, Atomic Delta +/-1):**
    - Retained for schema safety on `/places/{placeId}/reviews/{reviewId}/likes/{userId}`.
 10. **Query Enforcement:** All shared `allow list` rules explicitly enforce `resource.data.visibility == 'shared'`.

@@ -209,6 +209,7 @@ function applyLegacyPlaceCleanup(
   if (!existingData) return;
   for (const key of [
     'favoriteCount',
+    'heartCount',
     'amenities',
     'serviceRatingsAvg',
     'serviceRatingsCounts',
@@ -398,10 +399,7 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
       typeof data.likeCount === 'number' && Number.isFinite(data.likeCount)
         ? Math.max(0, Math.floor(data.likeCount))
         : 0,
-    favoriteCount:
-      typeof data.heartCount === 'number' && Number.isFinite(data.heartCount)
-        ? Math.max(0, Math.floor(data.heartCount))
-        : 0,
+    favoriteCount: 0,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -1351,7 +1349,6 @@ export async function syncUserWishlistToShared(userId: string, authorName: strin
           hiddenByCount: 0,
           hasReceipt: false,
           likeCount: 0,
-          heartCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1618,7 +1615,6 @@ export async function createPlaceWithInitialReview(
         hiddenByCount,
         hasReceipt: false,
         likeCount: 0,
-        heartCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1739,7 +1735,6 @@ export async function createPlaceWithInitialReview(
     hiddenByCount: 0,
     hasReceipt,
     likeCount: 0,
-    heartCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -2676,7 +2671,6 @@ export async function addReviewToPlace(
         hiddenByCount: 0,
         hasReceipt: aggs.hasReceipt,
         likeCount: 0,
-        heartCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -3914,43 +3908,21 @@ export async function togglePlaceFavorite(
   assertValidId(place.id, 'mekân');
   await resetLegacyFavoritesOnce(userId);
 
-  const placePath = `places/${place.id}`;
-  const prefPath = `users/${userId}/preferences/cardLikes`;
+  const isPlaceWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
+  if (isPlaceWishlist) {
+    throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
+  }
 
-  const placeRef = doc(db, placePath);
+  const prefPath = `users/${userId}/preferences/cardLikes`;
   const prefRef = doc(db, prefPath);
 
-  let activePath = placePath;
-
   try {
-    activePath = `${placePath} | ${prefPath}`;
-    const [placeSnap, prefSnap] = await Promise.all([
-      getDocFromServer(placeRef).catch(() => getDoc(placeRef)),
-      getDocFromServer(prefRef).catch(() => getDoc(prefRef)),
-    ]);
-
-    if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
-      throw new FavoriteValidationError('Mekân bulunamadı.');
-    }
-
-    const placeData = placeSnap.data();
-    const isPlaceVisited =
-      (typeof placeData.reviewCount === 'number' && placeData.reviewCount > 0) ||
-      placeData.visitStatus !== 'wishlist';
-    if (!isPlaceVisited) {
-      throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
-    }
-
+    const prefSnap = await getDocFromServer(prefRef).catch(() => getDoc(prefRef));
     const existingIds = prefSnap.exists()
       ? sanitizeFavoriteIds(prefSnap.data().likedPlaceIds)
       : [];
     const currentlyFavorited = existingIds.includes(place.id);
     const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
-
-    const prevCount =
-      typeof placeData.heartCount === 'number' && Number.isFinite(placeData.heartCount)
-        ? Math.max(0, Math.floor(placeData.heartCount))
-        : 0;
 
     const nextIds = shouldFavorite
       ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
@@ -3969,71 +3941,32 @@ export async function togglePlaceFavorite(
         (k) => k === 'ownerId' || k === 'likedPlaceIds' || k === 'updatedAt'
       );
 
-    // Self-heal if state already matches or if unfavoriting a doc whose counter is already 0
-    if (shouldFavorite === currentlyFavorited || (!shouldFavorite && prevCount < 1)) {
-      activePath = prefPath;
-      if (!prefSnap.exists() || !hasCleanShape) {
-        await setDoc(prefRef, {
-          ownerId: userId,
-          likedPlaceIds: nextIds,
-          updatedAt: serverTimestamp(),
-        });
-      } else if (idsDiffer) {
-        await updateDoc(prefRef, {
-          likedPlaceIds: nextIds,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      patchPlaceInLocalStores(place.id, { favoriteCount: prevCount }, userId, true);
-      persistFavoriteIds(userId, nextIds, Date.now());
-      notifyFavoriteIds(userId);
-      return {
-        favorited: shouldFavorite,
-        favoriteCount: prevCount,
-        favoriteIds: nextIds,
-      };
-    }
-
-    const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
-    const batch = writeBatch(db);
-
-    const placeUpdate: Record<string, unknown> = {
-      heartCount: nextCount,
-    };
-    applyLegacyPlaceCleanup(placeUpdate, placeData);
-    batch.update(placeRef, placeUpdate);
-
     if (!prefSnap.exists() || !hasCleanShape) {
-      batch.set(prefRef, {
+      await setDoc(prefRef, {
         ownerId: userId,
         likedPlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
-    } else {
-      batch.update(prefRef, {
+    } else if (idsDiffer) {
+      await updateDoc(prefRef, {
         likedPlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     }
 
-    activePath = `${placePath} | ${prefPath}`;
-    await batch.commit();
-
-    patchPlaceInLocalStores(place.id, { favoriteCount: nextCount }, userId, true);
     persistFavoriteIds(userId, nextIds, Date.now());
     notifyFavoriteIds(userId);
 
     return {
       favorited: shouldFavorite,
-      favoriteCount: nextCount,
+      favoriteCount: 0,
       favoriteIds: nextIds,
     };
   } catch (error) {
     if (error instanceof FavoriteValidationError) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, activePath);
+    handleFirestoreError(error, OperationType.WRITE, prefPath);
   }
 }
 

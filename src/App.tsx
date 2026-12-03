@@ -1023,7 +1023,7 @@ export default function App() {
     } else {
       setSortField(field);
       setSortDir(
-        field === 'rating' || field === 'price' || field === 'favorites' || field === 'date'
+        field === 'rating' || field === 'price' || field === 'date'
           ? 'desc'
           : 'asc'
       );
@@ -1352,14 +1352,6 @@ export default function App() {
           if (priceB > 0 && priceA <= 0) return 1;
           if (priceA !== priceB) return (priceA - priceB) * factor;
           if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
-          return a.name.localeCompare(b.name, 'tr');
-        }
-        case 'favorites': {
-          const favA = a.favoriteCount ?? 0;
-          const favB = b.favoriteCount ?? 0;
-          if (favA !== favB) return (favA - favB) * factor;
-          if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
-          if (b.reviewCount !== a.reviewCount) return b.reviewCount - a.reviewCount;
           return a.name.localeCompare(b.name, 'tr');
         }
         case 'location': {
@@ -2264,7 +2256,6 @@ export default function App() {
                     ['date', 'Tarih'],
                     ['rating', 'Lokanta Puanı'],
                     ['price', 'Fiyat Puanı'],
-                    ['favorites', 'Favorilenenler'],
                     ['name', 'Mekan Adı'],
                     ['product', 'Ürün Çeşidi'],
                     ['location', 'Bölge'],
@@ -2291,9 +2282,6 @@ export default function App() {
                             active ? 'text-emerald-300 dark:text-emerald-700' : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         />
-                      )}
-                      {field === 'favorites' && (
-                        <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 shrink-0" />
                       )}
                       <span>{label}</span>
                       {active ? (
