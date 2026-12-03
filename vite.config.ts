@@ -16,7 +16,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'gurme-log-logo.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['gurme-log-logo2.png', 'apple-touch-icon2.png', 'pwa-192x192-2.png', 'pwa-512x512-2.png', 'pwa-maskable-512x512-2.png'],
         manifest: {
           id: basePath,
           lang: 'tr',
@@ -30,19 +30,19 @@ export default defineConfig(() => {
           scope: basePath,
           icons: [
             {
-              src: `${basePath}pwa-192x192.png`,
+              src: `${basePath}pwa-192x192-2.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: `${basePath}pwa-512x512.png`,
+              src: `${basePath}pwa-512x512-2.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: `${basePath}pwa-maskable-512x512.png`,
+              src: `${basePath}pwa-maskable-512x512-2.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
