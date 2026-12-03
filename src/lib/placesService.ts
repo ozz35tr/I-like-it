@@ -52,12 +52,15 @@ const CACHE_KEY_SHARED_PLACES = 'gourmand_cache_shared_places_v1';
 const CACHE_KEY_WISHLIST_PREFIX = 'gourmand_cache_wishlist_v1_';
 const CACHE_KEY_HIDDEN_IDS_PREFIX = 'gourmand_cache_hidden_ids_v1_';
 const CACHE_KEY_LIKED_KEYS_PREFIX = 'gourmand_cache_liked_keys_v1_';
-const CACHE_KEY_FAVORITE_IDS_PREFIX = 'gourmand_cache_favorite_ids_v1_';
+const LEGACY_CACHE_KEY_FAVORITE_IDS_PREFIX = 'gourmand_cache_favorite_ids_v1_';
+const CACHE_KEY_FAVORITE_IDS_PREFIX = 'gourmand_cache_card_likes_v2_';
 const CACHE_KEY_REVIEWED_IDS_PREFIX = 'gourmand_cache_reviewed_ids_v1_';
 const CACHE_KEY_REVIEW_LOOKUP_PREFIX = 'gourmand_cache_review_lookup_v1_';
 const CACHE_KEY_REVIEWS_PREFIX = 'gourmand_cache_reviews_v1_';
 const FLAG_KEY_LEGACY_PERSONAL_ZERO_PREFIX = 'gourmand_flag_legacy_personal_zero_v1_';
 const FLAG_KEY_HAMBURGER_MIGRATED_PREFIX = 'gourmand_flag_hamburger_cat_v1_';
+const FLAG_KEY_CARD_LIKES_RESET_V2_PREFIX = 'gourmand_flag_card_likes_reset_v2_';
+const FLAG_KEY_SHARED_HEART_CACHE_RESET_V2 = 'gourmand_flag_shared_heart_cache_v2';
 
 const VALID_DOC_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_LIKED_KEY_REGEX = /^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/;
@@ -205,6 +208,7 @@ function applyLegacyPlaceCleanup(
 ): void {
   if (!existingData) return;
   for (const key of [
+    'favoriteCount',
     'amenities',
     'serviceRatingsAvg',
     'serviceRatingsCounts',
@@ -395,8 +399,8 @@ function mapPlaceDoc(id: string, data: DocumentData): PlaceItem {
         ? Math.max(0, Math.floor(data.likeCount))
         : 0,
     favoriteCount:
-      typeof data.favoriteCount === 'number' && Number.isFinite(data.favoriteCount)
-        ? Math.max(0, Math.floor(data.favoriteCount))
+      typeof data.heartCount === 'number' && Number.isFinite(data.heartCount)
+        ? Math.max(0, Math.floor(data.heartCount))
         : 0,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
@@ -663,7 +667,37 @@ function hydrateSharedPlacesFromStorage(): PlaceItem[] | null {
   return null;
 }
 
+async function scrubLegacyCachedHeartsOnce(): Promise<void> {
+  if (readStorageFlag(FLAG_KEY_SHARED_HEART_CACHE_RESET_V2)) return;
+  writeStorageFlag(FLAG_KEY_SHARED_HEART_CACHE_RESET_V2, true);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const staleKeys: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(LEGACY_CACHE_KEY_FAVORITE_IDS_PREFIX)) {
+          staleKeys.push(k);
+        }
+      }
+      for (const k of staleKeys) {
+        window.localStorage.removeItem(k);
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+  const snap = await readCacheSnapshot<PlaceItem[]>(CACHE_KEY_SHARED_PLACES);
+  if (snap && Array.isArray(snap.data) && snap.data.some((p) => (p.favoriteCount ?? 0) > 0)) {
+    const cleaned = snap.data.map((p) => ({ ...p, favoriteCount: 0 }));
+    if (sharedPlacesState.items) {
+      sharedPlacesState.items = sharedPlacesState.items.map((p) => ({ ...p, favoriteCount: 0 }));
+    }
+    await writeCacheSnapshot(CACHE_KEY_SHARED_PLACES, cleaned, snap.fetchedAt);
+  }
+}
+
 async function hydrateSharedPlacesAsync(allowStale = false): Promise<PlaceItem[] | null> {
+  await scrubLegacyCachedHeartsOnce();
   const memHit = hydrateSharedPlacesFromStorage();
   if (memHit) return memHit;
 
@@ -840,6 +874,7 @@ export function clearFirestoreReadCaches(): void {
             key.startsWith(CACHE_KEY_HIDDEN_IDS_PREFIX) ||
             key.startsWith(CACHE_KEY_LIKED_KEYS_PREFIX) ||
             key.startsWith(CACHE_KEY_FAVORITE_IDS_PREFIX) ||
+            key.startsWith(LEGACY_CACHE_KEY_FAVORITE_IDS_PREFIX) ||
             key.startsWith(CACHE_KEY_REVIEWED_IDS_PREFIX))
         ) {
           keysToRemove.push(key);
@@ -1316,7 +1351,7 @@ export async function syncUserWishlistToShared(userId: string, authorName: strin
           hiddenByCount: 0,
           hasReceipt: false,
           likeCount: 0,
-          favoriteCount: 0,
+          heartCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1583,7 +1618,7 @@ export async function createPlaceWithInitialReview(
         hiddenByCount,
         hasReceipt: false,
         likeCount: 0,
-        favoriteCount: 0,
+        heartCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1704,7 +1739,7 @@ export async function createPlaceWithInitialReview(
     hiddenByCount: 0,
     hasReceipt,
     likeCount: 0,
-    favoriteCount: 0,
+    heartCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -2641,7 +2676,7 @@ export async function addReviewToPlace(
         hiddenByCount: 0,
         hasReceipt: aggs.hasReceipt,
         likeCount: 0,
-        favoriteCount: 0,
+        heartCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -3767,11 +3802,28 @@ function sanitizeFavoriteIds(raw: unknown): string[] {
   return deduped;
 }
 
+async function resetLegacyFavoritesOnce(userId: string): Promise<void> {
+  const flagKey = `${FLAG_KEY_CARD_LIKES_RESET_V2_PREFIX}${userId}`;
+  if (readStorageFlag(flagKey)) return;
+  writeStorageFlag(flagKey, true);
+
+  await scrubLegacyCachedHeartsOnce();
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(`${LEGACY_CACHE_KEY_FAVORITE_IDS_PREFIX}${userId}`);
+    } catch {
+      // Ignore storage error
+    }
+  }
+  await deleteDoc(doc(db, `users/${userId}/preferences/favorites`)).catch(() => {});
+}
+
 async function fetchUserFavoritePlaceIdsOnce(
   userId: string,
   force = false
 ): Promise<string[]> {
   assertValidId(userId, 'kullanıcı');
+  await resetLegacyFavoritesOnce(userId);
   if (!force) {
     const cached = hydrateFavoriteIdsFromStorage(userId);
     if (cached) return cached;
@@ -3780,7 +3832,7 @@ async function fetchUserFavoritePlaceIdsOnce(
   const pending = favoriteIdsInFlight.get(userId);
   if (pending) return pending;
 
-  const prefPath = `users/${userId}/preferences/favorites`;
+  const prefPath = `users/${userId}/preferences/cardLikes`;
   const req = (async () => {
     try {
       const prefDocRef = doc(db, prefPath);
@@ -3791,7 +3843,7 @@ async function fetchUserFavoritePlaceIdsOnce(
         persistFavoriteIds(userId, [], Date.now());
         return [];
       }
-      const ids = sanitizeFavoriteIds(snap.data().favoritePlaceIds);
+      const ids = sanitizeFavoriteIds(snap.data().likedPlaceIds);
       persistFavoriteIds(userId, ids, Date.now());
       return ids;
     } catch (error) {
@@ -3822,7 +3874,9 @@ export function subscribeUserFavoritePlaceIds(
   }
   set.add(onData);
 
-  const cached = hydrateFavoriteIdsFromStorage(userId);
+  const cached = readStorageFlag(`${FLAG_KEY_CARD_LIKES_RESET_V2_PREFIX}${userId}`)
+    ? hydrateFavoriteIdsFromStorage(userId)
+    : null;
   if (cached) {
     onData(cached);
   } else {
@@ -3858,9 +3912,10 @@ export async function togglePlaceFavorite(
 ): Promise<TogglePlaceFavoriteResult> {
   assertValidId(userId, 'kullanıcı');
   assertValidId(place.id, 'mekân');
+  await resetLegacyFavoritesOnce(userId);
 
   const placePath = `places/${place.id}`;
-  const prefPath = `users/${userId}/preferences/favorites`;
+  const prefPath = `users/${userId}/preferences/cardLikes`;
 
   const placeRef = doc(db, placePath);
   const prefRef = doc(db, prefPath);
@@ -3887,14 +3942,14 @@ export async function togglePlaceFavorite(
     }
 
     const existingIds = prefSnap.exists()
-      ? sanitizeFavoriteIds(prefSnap.data().favoritePlaceIds)
+      ? sanitizeFavoriteIds(prefSnap.data().likedPlaceIds)
       : [];
     const currentlyFavorited = existingIds.includes(place.id);
     const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
 
     const prevCount =
-      typeof placeData.favoriteCount === 'number' && Number.isFinite(placeData.favoriteCount)
-        ? Math.max(0, Math.floor(placeData.favoriteCount))
+      typeof placeData.heartCount === 'number' && Number.isFinite(placeData.heartCount)
+        ? Math.max(0, Math.floor(placeData.heartCount))
         : 0;
 
     const nextIds = shouldFavorite
@@ -3908,9 +3963,10 @@ export async function togglePlaceFavorite(
     const hasCleanShape =
       Boolean(prefData) &&
       prefData?.ownerId === userId &&
-      Array.isArray(prefData?.favoritePlaceIds) &&
+      Array.isArray(prefData?.likedPlaceIds) &&
+      prefData?.updatedAt !== undefined &&
       Object.keys(prefData as Record<string, unknown>).every(
-        (k) => k === 'ownerId' || k === 'favoritePlaceIds' || k === 'updatedAt'
+        (k) => k === 'ownerId' || k === 'likedPlaceIds' || k === 'updatedAt'
       );
 
     // Self-heal if state already matches or if unfavoriting a doc whose counter is already 0
@@ -3919,12 +3975,12 @@ export async function togglePlaceFavorite(
       if (!prefSnap.exists() || !hasCleanShape) {
         await setDoc(prefRef, {
           ownerId: userId,
-          favoritePlaceIds: nextIds,
+          likedPlaceIds: nextIds,
           updatedAt: serverTimestamp(),
         });
       } else if (idsDiffer) {
         await updateDoc(prefRef, {
-          favoritePlaceIds: nextIds,
+          likedPlaceIds: nextIds,
           updatedAt: serverTimestamp(),
         });
       }
@@ -3943,7 +3999,7 @@ export async function togglePlaceFavorite(
     const batch = writeBatch(db);
 
     const placeUpdate: Record<string, unknown> = {
-      favoriteCount: nextCount,
+      heartCount: nextCount,
     };
     applyLegacyPlaceCleanup(placeUpdate, placeData);
     batch.update(placeRef, placeUpdate);
@@ -3951,12 +4007,12 @@ export async function togglePlaceFavorite(
     if (!prefSnap.exists() || !hasCleanShape) {
       batch.set(prefRef, {
         ownerId: userId,
-        favoritePlaceIds: nextIds,
+        likedPlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     } else {
       batch.update(prefRef, {
-        favoritePlaceIds: nextIds,
+        likedPlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     }

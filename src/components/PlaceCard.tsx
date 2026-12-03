@@ -193,49 +193,53 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
       className={`relative group rounded-2xl border overflow-hidden flex flex-col transition-colors duration-200 shadow-2xs ${cardSurfaceClass}`}
     >
       {/* Corner Status Badges */}
-      {visualTone === 'visited' && (
+      {!isWishlist && (Boolean(actor) || visualTone === 'visited') && (
         <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={isTogglingFavorite}
-            aria-pressed={isFavorited}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleFavorite(place);
-            }}
-            title={
-              isFavorited
-                ? 'Favorilerimde — kaldırmak için dokunun'
-                : 'Gidip beğendim — Favorilerime ekle'
-            }
-            aria-label={
-              isFavorited
-                ? `${place.name} kaydını favorilerimden çıkar`
-                : `${place.name} kaydını favorilerime ekle`
-            }
-            className={`w-9 h-9 rounded-xl border shadow-sm backdrop-blur-md flex items-center justify-center transition-all cursor-pointer disabled:opacity-70 ${
-              isFavorited
-                ? 'bg-white/95 dark:bg-zinc-900/90 border-rose-300 dark:border-rose-400/55 text-rose-500 hover:scale-105'
-                : 'bg-white/85 dark:bg-zinc-900/75 border-white/75 dark:border-white/25 text-slate-600 dark:text-zinc-200 hover:border-rose-300 hover:text-rose-500'
-            }`}
-          >
-            {isTogglingFavorite ? (
-              <Loader2 className="w-4 h-4 animate-spin text-rose-500" />
-            ) : (
-              <Heart
-                className={`w-5 h-5 transition-transform ${
-                  isFavorited ? 'fill-rose-500 text-rose-500 scale-105' : ''
-                }`}
-              />
-            )}
-          </button>
-          <div
-            title="Gidildi"
-            aria-label="Durum: Gidildi"
-            className="pointer-events-none w-9 h-9 rounded-xl border shadow-sm backdrop-blur-md flex items-center justify-center bg-sky-600/95 text-white border-white/60 dark:border-white/25"
-          >
-            <Check className="w-5 h-5 stroke-[2.75]" />
-          </div>
+          {Boolean(actor) && (
+            <button
+              type="button"
+              disabled={isTogglingFavorite}
+              aria-pressed={isFavorited}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(place);
+              }}
+              title={
+                isFavorited
+                  ? 'Favorilerimde — kaldırmak için dokunun'
+                  : 'Beğen — Favorilerime ekle'
+              }
+              aria-label={
+                isFavorited
+                  ? `${place.name} kaydını favorilerimden çıkar`
+                  : `${place.name} kaydını favorilerime ekle`
+              }
+              className={`w-9 h-9 rounded-xl border shadow-sm backdrop-blur-md flex items-center justify-center transition-all cursor-pointer disabled:opacity-70 ${
+                isFavorited
+                  ? 'bg-white/95 dark:bg-zinc-900/90 border-rose-300 dark:border-rose-400/55 text-rose-500 hover:scale-105'
+                  : 'bg-white/85 dark:bg-zinc-900/75 border-white/75 dark:border-white/25 text-slate-600 dark:text-zinc-200 hover:border-rose-300 hover:text-rose-500'
+              }`}
+            >
+              {isTogglingFavorite ? (
+                <Loader2 className="w-4 h-4 animate-spin text-rose-500" />
+              ) : (
+                <Heart
+                  className={`w-5 h-5 transition-transform ${
+                    isFavorited ? 'fill-rose-500 text-rose-500 scale-105' : ''
+                  }`}
+                />
+              )}
+            </button>
+          )}
+          {visualTone === 'visited' && (
+            <div
+              title="Gidildi"
+              aria-label="Durum: Gidildi"
+              className="pointer-events-none w-9 h-9 rounded-xl border shadow-sm backdrop-blur-md flex items-center justify-center bg-sky-600/95 text-white border-white/60 dark:border-white/25"
+            >
+              <Check className="w-5 h-5 stroke-[2.75]" />
+            </div>
+          )}
         </div>
       )}
 
@@ -286,7 +290,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             className={`relative min-h-[84px] py-3 w-full bg-gradient-to-br ${placeholderSurfaceClass} pl-4 ${
               visualTone === 'visited'
                 ? 'pr-24'
-                : visualTone === 'wishlist'
+                : visualTone === 'wishlist' || (!isWishlist && Boolean(actor))
                   ? 'pr-16'
                   : 'pr-4'
             } flex items-center border-b border-slate-900/5 dark:border-white/10`}
@@ -347,9 +351,22 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 </span>
               </>
             ) : (
-              <span className="font-medium truncate">
-                {categoryLabel}
-              </span>
+              <>
+                {!isWishlist && isFavorited && (
+                  <>
+                    <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-300 whitespace-nowrap shrink-0">
+                      <Heart className="w-3 h-3 fill-rose-500 text-rose-500 shrink-0" />
+                      <span>Favorim</span>
+                    </span>
+                    <span className="text-slate-400 dark:text-zinc-500 font-normal" aria-hidden="true">
+                      ·
+                    </span>
+                  </>
+                )}
+                <span className="font-medium truncate">
+                  {categoryLabel}
+                </span>
+              </>
             )}
           </div>
           <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums shrink-0">

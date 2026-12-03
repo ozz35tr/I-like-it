@@ -136,7 +136,11 @@
         },
         "favoriteCount": {
           "type": "number",
-          "description": "Total number of users who added this visited place to their favorites (0..100000)."
+          "description": "Legacy favorite counter superseded by heartCount and cleaned up on write (0..100000)."
+        },
+        "heartCount": {
+          "type": "number",
+          "description": "Total number of users who liked/favorited this visited place in V2 (0..100000)."
         },
         "createdAt": {
           "type": "string",
@@ -327,7 +331,11 @@
         },
         "favoritePlaceIds": {
           "type": "array",
-          "description": "Bounded list of visited place IDs favorited by the user (max 500, used in 'favorites' pref doc)."
+          "description": "Legacy bounded list of visited place IDs favorited by the user (max 500, used in legacy 'favorites' pref doc)."
+        },
+        "likedPlaceIds": {
+          "type": "array",
+          "description": "Bounded list of visited place IDs liked/favorited by the user in V2 (max 500, used in 'cardLikes' pref doc)."
         },
         "reviewedPlaceIds": {
           "type": "array",
@@ -373,7 +381,7 @@
     },
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserPreference" },
-      "description": "Private per-user preferences such as favorite visited places ('favorites')."
+      "description": "Private per-user preferences such as liked/favorite visited places ('cardLikes'), reviewed places ('reviewed'), and legacy preference docs."
     },
     "/users/{userId}/places/{placeId}": {
       "schema": { "$ref": "#/entities/Place" },

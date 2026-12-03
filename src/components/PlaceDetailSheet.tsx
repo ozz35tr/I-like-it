@@ -1618,7 +1618,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                     Yorumlar ({place.reviewCount})
                   </h3>
-                  {!isWishlist && actor && hasUserVisited && onToggleFavorite && (
+                  {!isWishlist && actor && onToggleFavorite && (
                     <button
                       type="button"
                       disabled={isTogglingFavorite}

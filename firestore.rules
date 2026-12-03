@@ -41,8 +41,8 @@ service cloud.firestore {
       return ('likeCount' in data && data.likeCount is number) ? data.likeCount : 0;
     }
 
-    function readFavoriteCount(data) {
-      return ('favoriteCount' in data && data.favoriteCount is number) ? data.favoriteCount : 0;
+    function readHeartCount(data) {
+      return ('heartCount' in data && data.heartCount is number) ? data.heartCount : 0;
     }
 
     function isSharedVisitedPlaceData(data) {
@@ -109,6 +109,7 @@ service cloud.firestore {
           'hasReceipt',
           'likeCount',
           'favoriteCount',
+          'heartCount',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -153,6 +154,7 @@ service cloud.firestore {
         (!('hasReceipt' in data) || data.hasReceipt is bool) &&
         (!('likeCount' in data) || (data.likeCount is number && data.likeCount >= 0 && data.likeCount <= 100000)) &&
         (!('favoriteCount' in data) || (data.favoriteCount is number && data.favoriteCount >= 0 && data.favoriteCount <= 100000)) &&
+        (!('heartCount' in data) || (data.heartCount is number && data.heartCount >= 0 && data.heartCount <= 100000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -240,17 +242,16 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isValidPlaceFavorite(data, placeId, userId) {
-      return data.keys().hasAll(['ownerId', 'placeId', 'createdAt']) &&
-        data.keys().hasOnly(['ownerId', 'placeId', 'createdAt']) &&
+    function isValidCardLikesPreference(data, userId) {
+      return data.keys().hasAll(['ownerId', 'likedPlaceIds', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'likedPlaceIds', 'updatedAt']) &&
         data.ownerId is string &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
-        data.ownerId == request.auth.uid &&
-        data.placeId is string &&
-        isValidId(data.placeId) &&
-        data.placeId == placeId &&
-        data.createdAt is timestamp;
+        data.likedPlaceIds is list &&
+        data.likedPlaceIds.size() <= 500 &&
+        (data.likedPlaceIds.size() == 0 || isValidId(data.likedPlaceIds[0])) &&
+        data.updatedAt is timestamp;
     }
 
     function isValidFavoritesPreference(data, userId) {
@@ -302,13 +303,14 @@ service cloud.firestore {
     }
 
     function isValidUserPreference(data, userId, prefId) {
-      return (prefId == 'favorites' && isValidFavoritesPreference(data, userId)) ||
+      return (prefId == 'cardLikes' && isValidCardLikesPreference(data, userId)) ||
+        (prefId == 'favorites' && isValidFavoritesPreference(data, userId)) ||
         (prefId == 'reviewed' && isValidReviewedPreference(data, userId)) ||
         (prefId == 'wishlist' && isValidWishlistPreference(data, userId)) ||
         (prefId == 'likes' && isValidLikesPreference(data, userId));
     }
 
-    // Shared Collaborative Visited and Wishlist Places, Favorites & Reviews (Readable publicly without sign-in; writes require verified auth)
+    // Shared Collaborative Visited and Wishlist Places, Card Likes & Reviews (Readable publicly without sign-in; writes require verified auth)
     match /places/{placeId} {
       allow get: if isValidId(placeId) &&
         (resource == null || existing().visibility == 'shared');
@@ -335,6 +337,10 @@ service cloud.firestore {
           ('createdAt' in existing() && existing().createdAt is timestamp)
             ? incoming().createdAt == existing().createdAt
             : incoming().createdAt == request.time
+        ) &&
+        (
+          !('favoriteCount' in incoming()) ||
+          ('favoriteCount' in existing() && incoming().favoriteCount == existing().favoriteCount)
         ) &&
         (
           (
@@ -366,6 +372,7 @@ service cloud.firestore {
               'hiddenByCount',
               'hasReceipt',
               'likeCount',
+              'favoriteCount',
               'serviceRatingsAvg',
               'serviceRatingsCounts',
               'serviceRatingsSums',
@@ -389,6 +396,7 @@ service cloud.firestore {
               'serviceRatingsCounts',
               'serviceRatingsSums',
               'hiddenByCount',
+              'favoriteCount',
               'updatedAt'
             ])
           ) ||
@@ -404,6 +412,7 @@ service cloud.firestore {
               'visitorCount',
               'hasReceipt',
               'likeCount',
+              'favoriteCount',
               'amenities',
               'serviceRatingsAvg',
               'serviceRatingsCounts',
@@ -419,6 +428,7 @@ service cloud.firestore {
             incoming().updatedAt == existing().updatedAt &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'likeCount',
+              'favoriteCount',
               'amenities',
               'serviceRatingsAvg',
               'serviceRatingsCounts',
@@ -434,39 +444,32 @@ service cloud.firestore {
           (
             incoming().updatedAt == existing().updatedAt &&
             incoming().diff(existing()).affectedKeys().hasOnly([
+              'heartCount',
               'favoriteCount',
               'amenities',
               'serviceRatingsAvg',
               'serviceRatingsCounts',
               'serviceRatingsSums'
             ]) &&
-            incoming().favoriteCount is number &&
+            !('favoriteCount' in incoming()) &&
+            incoming().heartCount is number &&
+            incoming().heartCount >= 0 &&
+            incoming().heartCount <= 100000 &&
             (
               (
                 isSharedVisitedPlaceData(existing()) &&
-                incoming().favoriteCount == readFavoriteCount(existing()) + 1 &&
-                (
-                  !exists(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites) ||
-                  !('favoritePlaceIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data) ||
-                  !(get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list) ||
-                  !(placeId in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds)
-                ) &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list &&
-                placeId in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.updatedAt == request.time
+                incoming().heartCount == readHeartCount(existing()) + 1 &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/cardLikes).data.likedPlaceIds is list &&
+                placeId in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/cardLikes).data.likedPlaceIds
               ) ||
               (
-                readFavoriteCount(existing()) >= 1 &&
-                incoming().favoriteCount == readFavoriteCount(existing()) - 1 &&
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites) &&
-                'favoritePlaceIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list &&
-                placeId in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list &&
-                !(placeId in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds) &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.updatedAt == request.time
+                readHeartCount(existing()) >= 1 &&
+                incoming().heartCount == readHeartCount(existing()) - 1 &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/cardLikes).data.likedPlaceIds is list &&
+                !(placeId in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/cardLikes).data.likedPlaceIds)
               )
-            )
+            ) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/cardLikes).data.updatedAt == request.time
           )
         );
 
@@ -474,22 +477,14 @@ service cloud.firestore {
         isVerifiedSignedIn() &&
         existing().ownerId == request.auth.uid;
 
-      // Per-User Favorite Lock (1 favorite per user per visited place)
+      // Legacy Per-User Favorite Lock (writes disabled in V2; delete permitted for cleanup)
       match /favorites/{userId} {
         allow get: if isValidId(placeId) &&
           isValidId(userId) &&
           isVerifiedOwner(userId);
 
         allow list: if false;
-
-        allow create: if isValidId(placeId) &&
-          isValidId(userId) &&
-          isVerifiedOwner(userId) &&
-          isValidPlaceFavorite(incoming(), placeId, userId) &&
-          incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/places/$(placeId)) &&
-          isSharedVisitedPlaceData(get(/databases/$(database)/documents/places/$(placeId)).data);
-
+        allow create: if false;
         allow update: if false;
 
         allow delete: if isValidId(placeId) &&
@@ -668,11 +663,11 @@ service cloud.firestore {
         (resource == null || existing().ownerId == request.auth.uid);
     }
 
-    // Per-User Private Preferences (Favorite & reviewed visited places indexes, legacy wishlist/likes)
+    // Per-User Private Preferences (V2 cardLikes & reviewed visited places indexes, legacy favorites/wishlist/likes)
     match /users/{userId}/preferences/{prefId} {
       allow get: if isValidId(userId) &&
         isValidId(prefId) &&
-        (prefId == 'favorites' || prefId == 'reviewed' || prefId == 'wishlist' || prefId == 'likes') &&
+        (prefId == 'cardLikes' || prefId == 'favorites' || prefId == 'reviewed' || prefId == 'wishlist' || prefId == 'likes') &&
         isVerifiedOwner(userId);
 
       allow list: if isValidId(userId) &&
@@ -691,6 +686,13 @@ service cloud.firestore {
         isValidUserPreference(incoming(), userId, prefId) &&
         incoming().updatedAt == request.time &&
         (
+          (prefId == 'cardLikes' && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likedPlaceIds', 'updatedAt']) ||
+            !('ownerId' in existing()) ||
+            existing().ownerId != userId ||
+            !existing().keys().hasAll(['ownerId', 'likedPlaceIds', 'updatedAt']) ||
+            !existing().keys().hasOnly(['ownerId', 'likedPlaceIds', 'updatedAt'])
+          )) ||
           (prefId == 'favorites' && (
             incoming().diff(existing()).affectedKeys().hasOnly(['favoritePlaceIds', 'updatedAt']) ||
             !('ownerId' in existing()) ||
