@@ -1005,7 +1005,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   {hasAnyReceipt && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 border border-emerald-300/60 dark:border-emerald-400/35 text-[11px] font-semibold">
                       <Receipt className="w-3 h-3 shrink-0" />
-                      <span>Adisyon / Fiş mevcut</span>
+                      <span>Adisyon / Fiş / Fiyat bilgisi mevcut</span>
                     </span>
                   )}
                 </div>

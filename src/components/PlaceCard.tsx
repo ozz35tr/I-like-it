@@ -493,8 +493,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               )}
               {place.hasReceipt && (
                 <span
-                  title="Adisyon / Fiş / Ödeme Belgesi mevcut"
-                  aria-label="Adisyon / Fiş mevcut"
+                  title="Adisyon / Fiş / Fiyat bilgisi mevcut"
+                  aria-label="Adisyon / Fiş / Fiyat bilgisi mevcut"
                   className="inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400"
                 >
                   <Receipt className="w-3.5 h-3.5 shrink-0" />
