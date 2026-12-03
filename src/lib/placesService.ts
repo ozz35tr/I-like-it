@@ -3870,79 +3870,37 @@ export async function togglePlaceFavorite(
   let activePath = placePath;
 
   try {
-    activePath = favPath;
-    const txResult = await runTransaction(db, async (tx) => {
-      activePath = placePath;
-      const placeSnap = await tx.get(placeRef);
-      activePath = favPath;
-      const favSnap = await tx.get(favRef);
+    activePath = `${placePath} | ${favPath}`;
+    const [placeSnap, favSnap, prefSnap] = await Promise.all([
+      getDocFromServer(placeRef).catch(() => getDoc(placeRef)),
+      getDocFromServer(favRef).catch(() => getDoc(favRef)),
+      getDocFromServer(prefRef).catch(() => getDoc(prefRef)),
+    ]);
 
-      if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
-        throw new FavoriteValidationError('Mekân bulunamadı.');
-      }
+    if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
+      throw new FavoriteValidationError('Mekân bulunamadı.');
+    }
 
-      const placeData = placeSnap.data();
-      const isPlaceVisited =
-        (typeof placeData.reviewCount === 'number' && placeData.reviewCount > 0) ||
-        placeData.visitStatus !== 'wishlist';
-      if (!isPlaceVisited) {
-        throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
-      }
+    const placeData = placeSnap.data();
+    const isPlaceVisited =
+      (typeof placeData.reviewCount === 'number' && placeData.reviewCount > 0) ||
+      placeData.visitStatus !== 'wishlist';
+    if (!isPlaceVisited) {
+      throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
+    }
 
-      const currentlyFavorited = favSnap.exists();
-      const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
+    const currentlyFavorited = favSnap.exists();
+    const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
 
-      const prevCount =
-        typeof placeData.favoriteCount === 'number' && Number.isFinite(placeData.favoriteCount)
-          ? Math.max(0, Math.floor(placeData.favoriteCount))
-          : 0;
+    const prevCount =
+      typeof placeData.favoriteCount === 'number' && Number.isFinite(placeData.favoriteCount)
+        ? Math.max(0, Math.floor(placeData.favoriteCount))
+        : 0;
 
-      if (shouldFavorite === currentlyFavorited) {
-        return {
-          shouldFavorite,
-          nextCount: prevCount,
-        };
-      }
-
-      if (!shouldFavorite && prevCount < 1) {
-        throw new FavoriteValidationError(
-          'Favori sayısı senkronize ediliyor, lütfen sayfayı yenileyin.'
-        );
-      }
-
-      const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
-
-      activePath = favPath;
-      if (shouldFavorite) {
-        tx.set(favRef, {
-          ownerId: userId,
-          placeId: place.id,
-          createdAt: serverTimestamp(),
-        });
-      } else {
-        tx.delete(favRef);
-      }
-
-      activePath = placePath;
-      const placeUpdate: Record<string, unknown> = {
-        favoriteCount: nextCount,
-      };
-      applyLegacyPlaceCleanup(placeUpdate, placeData);
-      tx.update(placeRef, placeUpdate);
-
-      activePath = favPath;
-      return {
-        shouldFavorite,
-        nextCount,
-      };
-    });
-
-    activePath = prefPath;
-    const prefSnap = await getDocFromServer(prefRef).catch(() => getDoc(prefRef));
     const existingIds = prefSnap.exists()
       ? sanitizeFavoriteIds(prefSnap.data().favoritePlaceIds)
       : [];
-    const nextIds = txResult.shouldFavorite
+    const nextIds = shouldFavorite
       ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
       : existingIds.filter((id) => id !== place.id);
     const idsDiffer =
@@ -3958,26 +3916,79 @@ export async function togglePlaceFavorite(
         (k) => k === 'ownerId' || k === 'favoritePlaceIds' || k === 'updatedAt'
       );
 
+    if (shouldFavorite === currentlyFavorited) {
+      activePath = prefPath;
+      if (!prefSnap.exists() || !hasCleanShape) {
+        await setDoc(prefRef, {
+          ownerId: userId,
+          favoritePlaceIds: nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (idsDiffer) {
+        await updateDoc(prefRef, {
+          favoritePlaceIds: nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      patchPlaceInLocalStores(place.id, { favoriteCount: prevCount }, userId, true);
+      persistFavoriteIds(userId, nextIds, Date.now());
+      notifyFavoriteIds(userId);
+      return {
+        favorited: shouldFavorite,
+        favoriteCount: prevCount,
+        favoriteIds: nextIds,
+      };
+    }
+
+    if (!shouldFavorite && prevCount < 1) {
+      throw new FavoriteValidationError(
+        'Favori sayısı senkronize ediliyor, lütfen sayfayı yenileyin.'
+      );
+    }
+
+    const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
+    const batch = writeBatch(db);
+
+    if (shouldFavorite) {
+      batch.set(favRef, {
+        ownerId: userId,
+        placeId: place.id,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.delete(favRef);
+    }
+
+    const placeUpdate: Record<string, unknown> = {
+      favoriteCount: nextCount,
+    };
+    applyLegacyPlaceCleanup(placeUpdate, placeData);
+    batch.update(placeRef, placeUpdate);
+
     if (!prefSnap.exists() || !hasCleanShape) {
-      await setDoc(prefRef, {
+      batch.set(prefRef, {
         ownerId: userId,
         favoritePlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     } else if (idsDiffer) {
-      await updateDoc(prefRef, {
+      batch.update(prefRef, {
         favoritePlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     }
 
-    patchPlaceInLocalStores(place.id, { favoriteCount: txResult.nextCount }, userId, true);
+    activePath = `${favPath} | ${placePath}`;
+    await batch.commit();
+
+    patchPlaceInLocalStores(place.id, { favoriteCount: nextCount }, userId, true);
     persistFavoriteIds(userId, nextIds, Date.now());
     notifyFavoriteIds(userId);
 
     return {
-      favorited: txResult.shouldFavorite,
-      favoriteCount: txResult.nextCount,
+      favorited: shouldFavorite,
+      favoriteCount: nextCount,
       favoriteIds: nextIds,
     };
   } catch (error) {
