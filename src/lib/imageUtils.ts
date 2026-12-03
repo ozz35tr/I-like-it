@@ -5,8 +5,8 @@ import { STORAGE_LIMITS } from '../types/place';
  */
 export async function compressImageFile(
   file: File,
-  maxDimension = 960,
-  maxChars = STORAGE_LIMITS.MAX_IMAGE_CHARS
+  maxDimension = 720,
+  maxChars = 75000
 ): Promise<string> {
   const isImageByType = file.type.startsWith('image/');
   const isImageByExt = /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name);
@@ -14,6 +14,7 @@ export async function compressImageFile(
     throw new Error('Lütfen yalnızca görsel dosyası (JPG, PNG, WebP) seçin.');
   }
 
+  const hardLimit = Math.max(maxChars, STORAGE_LIMITS.MAX_IMAGE_CHARS);
   const bitmapUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -41,27 +42,26 @@ export async function compressImageFile(
     }
     ctx.drawImage(img, 0, 0, width, height);
 
-    let quality = 0.8;
+    let quality = 0.74;
     let result = canvas.toDataURL('image/jpeg', quality);
 
-    while (result.length > maxChars && quality > 0.35) {
-      quality -= 0.1;
+    while (result.length > maxChars && quality > 0.36) {
+      quality -= 0.08;
       result = canvas.toDataURL('image/jpeg', quality);
     }
 
     if (result.length > maxChars) {
-      // Fallback smaller resize if still too large
       const smallCanvas = document.createElement('canvas');
-      smallCanvas.width = Math.round(width * 0.65);
-      smallCanvas.height = Math.round(height * 0.65);
+      smallCanvas.width = Math.max(1, Math.round(width * 0.7));
+      smallCanvas.height = Math.max(1, Math.round(height * 0.7));
       const sCtx = smallCanvas.getContext('2d');
       if (sCtx) {
         sCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
-        result = smallCanvas.toDataURL('image/jpeg', 0.65);
+        result = smallCanvas.toDataURL('image/jpeg', 0.62);
       }
     }
 
-    if (result.length > maxChars) {
+    if (result.length > hardLimit) {
       throw new Error('Görsel boyutu sıkıştırma sonrası bile çok büyük.');
     }
 

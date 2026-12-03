@@ -4,6 +4,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   query,
@@ -28,13 +29,20 @@ import {
   type VisitStatus,
 } from '../types/place';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  clearCacheSnapshots,
+  deleteCacheSnapshot,
+  readCacheSnapshot,
+  writeCacheSnapshot,
+} from './firestoreCacheDb';
 
-const SHARED_PLACES_TTL_MS = 5 * 60 * 1000;
-const USER_WISHLIST_TTL_MS = 10 * 60 * 1000;
-const HIDDEN_IDS_TTL_MS = 10 * 60 * 1000;
-const LIKED_KEYS_TTL_MS = 10 * 60 * 1000;
-const FAVORITE_IDS_TTL_MS = 10 * 60 * 1000;
-const REVIEWS_TTL_MS = 10 * 60 * 1000;
+const SHARED_PLACES_TTL_MS = 30 * 60 * 1000;
+const USER_WISHLIST_TTL_MS = 30 * 60 * 1000;
+const HIDDEN_IDS_TTL_MS = 30 * 60 * 1000;
+const LIKED_KEYS_TTL_MS = 30 * 60 * 1000;
+const FAVORITE_IDS_TTL_MS = 30 * 60 * 1000;
+const REVIEWED_IDS_TTL_MS = 30 * 60 * 1000;
+const REVIEWS_TTL_MS = 30 * 60 * 1000;
 
 const SHARED_PLACES_QUERY_LIMIT = 250;
 const WISHLIST_QUERY_LIMIT = 200;
@@ -45,7 +53,9 @@ const CACHE_KEY_WISHLIST_PREFIX = 'gourmand_cache_wishlist_v1_';
 const CACHE_KEY_HIDDEN_IDS_PREFIX = 'gourmand_cache_hidden_ids_v1_';
 const CACHE_KEY_LIKED_KEYS_PREFIX = 'gourmand_cache_liked_keys_v1_';
 const CACHE_KEY_FAVORITE_IDS_PREFIX = 'gourmand_cache_favorite_ids_v1_';
+const CACHE_KEY_REVIEWED_IDS_PREFIX = 'gourmand_cache_reviewed_ids_v1_';
 const CACHE_KEY_REVIEW_LOOKUP_PREFIX = 'gourmand_cache_review_lookup_v1_';
+const CACHE_KEY_REVIEWS_PREFIX = 'gourmand_cache_reviews_v1_';
 const FLAG_KEY_LEGACY_PERSONAL_ZERO_PREFIX = 'gourmand_flag_legacy_personal_zero_v1_';
 const FLAG_KEY_HAMBURGER_MIGRATED_PREFIX = 'gourmand_flag_hamburger_cat_v1_';
 
@@ -92,25 +102,28 @@ function writeStorageJson(key: string, value: unknown): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   const isBulkyListKey =
     key === CACHE_KEY_SHARED_PLACES || key.startsWith(CACHE_KEY_WISHLIST_PREFIX);
+  if (isBulkyListKey) {
+    // Bulky collections now live in IndexedDB (firestoreCacheDb); avoid duplicating in 5MB localStorage
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    return;
+  }
   try {
     const serialized = JSON.stringify(value);
-    if (isBulkyListKey && serialized.length > MAX_LOCAL_CACHE_CHARS) {
-      // Firestore persistentLocalCache IndexedDB already holds large base64-backed lists;
-      // avoid blocking the main thread or blowing the 5MB localStorage quota.
+    if (serialized.length > MAX_LOCAL_CACHE_CHARS) {
       window.localStorage.removeItem(key);
       return;
     }
     window.localStorage.setItem(key, serialized);
   } catch {
-    // On QuotaExceededError, drop bulky list caches (Firestore IndexedDB remains active)
-    // and retry once for lightweight preference/lookup keys.
     evictBulkyStorageCaches();
-    if (!isBulkyListKey) {
-      try {
-        window.localStorage.setItem(key, JSON.stringify(value));
-      } catch {
-        // Ignore remaining storage error
-      }
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Ignore remaining storage error
     }
   }
 }
@@ -468,9 +481,18 @@ const likedKeysStates = new Map<string, CachedListState<string>>();
 const likedKeysInFlight = new Map<string, Promise<string[]>>();
 const likedKeysListeners = new Map<string, Set<(keys: string[]) => void>>();
 
+interface PersistedReviewedState {
+  fetchedAt: number;
+  exists: boolean;
+  items: string[];
+}
+
 const favoriteIdsStates = new Map<string, CachedListState<string>>();
 const favoriteIdsInFlight = new Map<string, Promise<string[]>>();
 const favoriteIdsListeners = new Map<string, Set<(ids: string[]) => void>>();
+
+const reviewedIdsStates = new Map<string, PersistedReviewedState>();
+const reviewedIdsInFlight = new Map<string, Promise<PersistedReviewedState | null>>();
 
 const reviewsCache = new Map<string, ReviewCacheEntry>();
 const reviewsInFlight = new Map<string, Promise<ReviewItem[]>>();
@@ -478,6 +500,18 @@ const reviewListeners = new Map<string, Set<(reviews: ReviewItem[]) => void>>();
 
 function isFresh(fetchedAt: number, ttlMs: number): boolean {
   return fetchedAt > 0 && Date.now() - fetchedAt < ttlMs;
+}
+
+function isQuotaOrNetworkError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    msg.includes('Quota exceeded') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('unavailable') ||
+    msg.includes('the client is offline') ||
+    msg.includes('Failed to get document because the client is offline')
+  );
 }
 
 function placeSignature(place: Pick<PlaceItem, 'reviewCount' | 'updatedAt'>): string {
@@ -566,14 +600,22 @@ function notifyPlaceReviews(placeId: string): void {
 function persistSharedPlaces(items: PlaceItem[], fetchedAt: number): void {
   sharedPlacesState.items = items;
   sharedPlacesState.fetchedAt = fetchedAt;
-  writeStorageJson(CACHE_KEY_SHARED_PLACES, { fetchedAt, items } satisfies PersistedListCache<PlaceItem>);
+  evictBulkyStorageCaches();
+  void writeCacheSnapshot(CACHE_KEY_SHARED_PLACES, items, fetchedAt);
 }
 
 function persistWishlistPlaces(userId: string, items: PlaceItem[], fetchedAt: number): void {
   wishlistStates.set(userId, { items, fetchedAt });
-  writeStorageJson(
-    `${CACHE_KEY_WISHLIST_PREFIX}${userId}`,
-    { fetchedAt, items } satisfies PersistedListCache<PlaceItem>
+  evictBulkyStorageCaches();
+  void writeCacheSnapshot(`${CACHE_KEY_WISHLIST_PREFIX}${userId}`, items, fetchedAt);
+}
+
+function persistReviewsCacheEntry(placeId: string, entry: ReviewCacheEntry): void {
+  reviewsCache.set(placeId, entry);
+  void writeCacheSnapshot(
+    `${CACHE_KEY_REVIEWS_PREFIX}${placeId}`,
+    { signature: entry.signature, items: entry.items },
+    entry.fetchedAt
   );
 }
 
@@ -601,6 +643,12 @@ function persistFavoriteIds(userId: string, ids: string[], fetchedAt: number): v
   );
 }
 
+function persistReviewedIds(userId: string, exists: boolean, ids: string[], fetchedAt: number): void {
+  const state: PersistedReviewedState = { fetchedAt, exists, items: ids };
+  reviewedIdsStates.set(userId, state);
+  writeStorageJson(`${CACHE_KEY_REVIEWED_IDS_PREFIX}${userId}`, state);
+}
+
 function hydrateSharedPlacesFromStorage(): PlaceItem[] | null {
   if (sharedPlacesState.items && isFresh(sharedPlacesState.fetchedAt, SHARED_PLACES_TTL_MS)) {
     return sharedPlacesState.items;
@@ -609,9 +657,30 @@ function hydrateSharedPlacesFromStorage(): PlaceItem[] | null {
   if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, SHARED_PLACES_TTL_MS)) {
     sharedPlacesState.items = stored.items;
     sharedPlacesState.fetchedAt = stored.fetchedAt;
+    void writeCacheSnapshot(CACHE_KEY_SHARED_PLACES, stored.items, stored.fetchedAt);
     return stored.items;
   }
   return null;
+}
+
+async function hydrateSharedPlacesAsync(allowStale = false): Promise<PlaceItem[] | null> {
+  const memHit = hydrateSharedPlacesFromStorage();
+  if (memHit) return memHit;
+
+  const snap = await readCacheSnapshot<PlaceItem[]>(CACHE_KEY_SHARED_PLACES);
+  if (snap && Array.isArray(snap.data)) {
+    if (isFresh(snap.fetchedAt, SHARED_PLACES_TTL_MS)) {
+      sharedPlacesState.items = snap.data;
+      sharedPlacesState.fetchedAt = snap.fetchedAt;
+      return snap.data;
+    }
+    if (allowStale) {
+      sharedPlacesState.items = snap.data;
+      sharedPlacesState.fetchedAt = snap.fetchedAt;
+      return snap.data;
+    }
+  }
+  return allowStale ? sharedPlacesState.items : null;
 }
 
 function hydrateWishlistFromStorage(userId: string): PlaceItem[] | null {
@@ -622,9 +691,28 @@ function hydrateWishlistFromStorage(userId: string): PlaceItem[] | null {
   const stored = readStorageJson<PersistedListCache<PlaceItem>>(`${CACHE_KEY_WISHLIST_PREFIX}${userId}`);
   if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, USER_WISHLIST_TTL_MS)) {
     wishlistStates.set(userId, { items: stored.items, fetchedAt: stored.fetchedAt });
+    void writeCacheSnapshot(`${CACHE_KEY_WISHLIST_PREFIX}${userId}`, stored.items, stored.fetchedAt);
     return stored.items;
   }
   return null;
+}
+
+async function hydrateWishlistAsync(userId: string, allowStale = false): Promise<PlaceItem[] | null> {
+  const memHit = hydrateWishlistFromStorage(userId);
+  if (memHit) return memHit;
+
+  const snap = await readCacheSnapshot<PlaceItem[]>(`${CACHE_KEY_WISHLIST_PREFIX}${userId}`);
+  if (snap && Array.isArray(snap.data)) {
+    if (isFresh(snap.fetchedAt, USER_WISHLIST_TTL_MS)) {
+      wishlistStates.set(userId, { items: snap.data, fetchedAt: snap.fetchedAt });
+      return snap.data;
+    }
+    if (allowStale) {
+      wishlistStates.set(userId, { items: snap.data, fetchedAt: snap.fetchedAt });
+      return snap.data;
+    }
+  }
+  return allowStale ? wishlistStates.get(userId)?.items || null : null;
 }
 
 function hydrateHiddenIdsFromStorage(userId: string): string[] | null {
@@ -653,15 +741,28 @@ function hydrateLikedKeysFromStorage(userId: string): string[] | null {
   return null;
 }
 
-function hydrateFavoriteIdsFromStorage(userId: string): string[] | null {
+function hydrateFavoriteIdsFromStorage(userId: string, allowStale = false): string[] | null {
   const mem = favoriteIdsStates.get(userId);
-  if (mem?.items && isFresh(mem.fetchedAt, FAVORITE_IDS_TTL_MS)) {
+  if (mem?.items && (allowStale || isFresh(mem.fetchedAt, FAVORITE_IDS_TTL_MS))) {
     return mem.items;
   }
   const stored = readStorageJson<PersistedListCache<string>>(`${CACHE_KEY_FAVORITE_IDS_PREFIX}${userId}`);
-  if (stored && Array.isArray(stored.items) && isFresh(stored.fetchedAt, FAVORITE_IDS_TTL_MS)) {
+  if (stored && Array.isArray(stored.items) && (allowStale || isFresh(stored.fetchedAt, FAVORITE_IDS_TTL_MS))) {
     favoriteIdsStates.set(userId, { items: stored.items, fetchedAt: stored.fetchedAt });
     return stored.items;
+  }
+  return null;
+}
+
+function hydrateReviewedIdsFromStorage(userId: string, allowStale = false): PersistedReviewedState | null {
+  const mem = reviewedIdsStates.get(userId);
+  if (mem && (allowStale || isFresh(mem.fetchedAt, REVIEWED_IDS_TTL_MS))) {
+    return mem;
+  }
+  const stored = readStorageJson<PersistedReviewedState>(`${CACHE_KEY_REVIEWED_IDS_PREFIX}${userId}`);
+  if (stored && Array.isArray(stored.items) && (allowStale || isFresh(stored.fetchedAt, REVIEWED_IDS_TTL_MS))) {
+    reviewedIdsStates.set(userId, stored);
+    return stored;
   }
   return null;
 }
@@ -721,8 +822,11 @@ export function clearFirestoreReadCaches(): void {
   likedKeysInFlight.clear();
   favoriteIdsStates.clear();
   favoriteIdsInFlight.clear();
+  reviewedIdsStates.clear();
+  reviewedIdsInFlight.clear();
   reviewsCache.clear();
   reviewsInFlight.clear();
+  void clearCacheSnapshots();
 
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -735,7 +839,8 @@ export function clearFirestoreReadCaches(): void {
             key.startsWith(CACHE_KEY_WISHLIST_PREFIX) ||
             key.startsWith(CACHE_KEY_HIDDEN_IDS_PREFIX) ||
             key.startsWith(CACHE_KEY_LIKED_KEYS_PREFIX) ||
-            key.startsWith(CACHE_KEY_FAVORITE_IDS_PREFIX))
+            key.startsWith(CACHE_KEY_FAVORITE_IDS_PREFIX) ||
+            key.startsWith(CACHE_KEY_REVIEWED_IDS_PREFIX))
         ) {
           keysToRemove.push(key);
         }
@@ -751,7 +856,7 @@ export function clearFirestoreReadCaches(): void {
 
 async function fetchSharedPlacesOnce(force = false): Promise<PlaceItem[]> {
   if (!force) {
-    const cached = hydrateSharedPlacesFromStorage();
+    const cached = await hydrateSharedPlacesAsync(false);
     if (cached) return cached;
   }
 
@@ -782,6 +887,12 @@ async function fetchSharedPlacesOnce(force = false): Promise<PlaceItem[]> {
       persistSharedPlaces(items, Date.now());
       return items;
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        const stale = await hydrateSharedPlacesAsync(true);
+        if (stale) {
+          return stale;
+        }
+      }
       handleFirestoreError(error, OperationType.LIST, path);
     } finally {
       sharedPlacesInFlight = null;
@@ -798,9 +909,9 @@ export function subscribePlaces(
   let active = true;
   sharedPlacesListeners.add(onData);
 
-  const cached = hydrateSharedPlacesFromStorage();
-  if (cached) {
-    onData(cached);
+  const memCached = hydrateSharedPlacesFromStorage();
+  if (memCached) {
+    onData(memCached);
   } else {
     void fetchSharedPlacesOnce()
       .then((items) => {
@@ -825,6 +936,97 @@ export interface FindUserReviewedOptions {
   fetchMissing?: boolean;
 }
 
+function sanitizePlaceIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry === 'string' && VALID_DOC_ID_REGEX.test(entry) && !seen.has(entry)) {
+      seen.add(entry);
+      deduped.push(entry);
+      if (deduped.length >= 500) break;
+    }
+  }
+  return deduped;
+}
+
+async function fetchUserReviewedPreferenceOnce(
+  userId: string,
+  force = false
+): Promise<PersistedReviewedState | null> {
+  assertValidId(userId, 'kullanıcı');
+  if (!force) {
+    const cached = hydrateReviewedIdsFromStorage(userId);
+    if (cached) return cached;
+  }
+
+  const pending = reviewedIdsInFlight.get(userId);
+  if (pending) return pending;
+
+  const prefPath = `users/${userId}/preferences/reviewed`;
+  const req = (async (): Promise<PersistedReviewedState | null> => {
+    try {
+      const prefRef = doc(db, prefPath);
+      const snap = await getDoc(prefRef);
+      const now = Date.now();
+      if (!snap.exists()) {
+        persistReviewedIds(userId, false, [], now);
+        return { fetchedAt: now, exists: false, items: [] };
+      }
+      const ids = sanitizePlaceIdList(snap.data().reviewedPlaceIds);
+      persistReviewedIds(userId, true, ids, now);
+      return { fetchedAt: now, exists: true, items: ids };
+    } catch {
+      return hydrateReviewedIdsFromStorage(userId, true);
+    } finally {
+      reviewedIdsInFlight.delete(userId);
+    }
+  })();
+
+  reviewedIdsInFlight.set(userId, req);
+  return req;
+}
+
+async function syncUserReviewedPreference(userId: string, ids: string[]): Promise<void> {
+  assertValidId(userId, 'kullanıcı');
+  const cleanIds = sanitizePlaceIdList(ids);
+  const now = Date.now();
+  persistReviewedIds(userId, true, cleanIds, now);
+
+  try {
+    const prefRef = doc(db, `users/${userId}/preferences/reviewed`);
+    await setDoc(prefRef, {
+      ownerId: userId,
+      reviewedPlaceIds: cleanIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking background sync for optimization index
+  }
+}
+
+async function updateUserReviewedPreferenceMembership(
+  userId: string,
+  placeId: string,
+  hasReview: boolean
+): Promise<void> {
+  if (!VALID_DOC_ID_REGEX.test(userId) || !VALID_DOC_ID_REGEX.test(placeId)) return;
+  const current =
+    hydrateReviewedIdsFromStorage(userId, true) ||
+    (await fetchUserReviewedPreferenceOnce(userId).catch(() => null));
+  const baseIds = current?.items || [];
+  const nextIds = hasReview
+    ? Array.from(new Set([placeId, ...baseIds])).slice(0, 500)
+    : baseIds.filter((id) => id !== placeId);
+  const changed =
+    !current?.exists ||
+    nextIds.length !== baseIds.length ||
+    nextIds.some((id, idx) => id !== baseIds[idx]);
+  if (changed) {
+    await syncUserReviewedPreference(userId, nextIds);
+  }
+}
+
 export async function findUserReviewedPlaceIds(
   userId: string,
   places: PlaceItem[],
@@ -833,10 +1035,28 @@ export async function findUserReviewedPlaceIds(
 ): Promise<Set<string>> {
   const result = new Set<string>();
   const activeIds = new Set(places.map((p) => p.id));
+
+  // 1. O(1) lookup via private preferences/reviewed document (1 tiny read per 30 min, cached in localStorage)
+  const reviewedPref =
+    hydrateReviewedIdsFromStorage(userId) ||
+    (options?.fetchMissing ? await fetchUserReviewedPreferenceOnce(userId) : hydrateReviewedIdsFromStorage(userId, true));
+
+  if (reviewedPref?.exists) {
+    const prefSet = new Set(reviewedPref.items);
+    for (const place of places) {
+      const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
+      if (isWishlist || place.reviewCount <= 0) continue;
+      if (prefSet.has(place.id) || (place.ownerId === userId && place.reviewCount === 1)) {
+        result.add(place.id);
+      }
+    }
+    return result;
+  }
+
+  // 2. One-time bootstrap fallback when preferences/reviewed hasn't been created yet
   const persisted = readPersistedReviewLookup(userId);
   let cacheDirty = false;
 
-  // Seed in-memory cache from persistent localStorage entries so reloads retain lookup state
   for (const [placeId, entry] of Object.entries(persisted)) {
     if (activeIds.has(placeId) && !cache.has(placeId)) {
       cache.set(placeId, entry);
@@ -862,7 +1082,6 @@ export async function findUserReviewedPlaceIds(
     const membershipSig = reviewMembershipSignature(place);
     const reviewSig = placeSignature(place);
 
-    // Owner with a single initial review already reviewed this place; no subcollection read needed.
     if (place.ownerId === userId && place.reviewCount === 1) {
       const prev = cache.get(place.id);
       if (!prev || prev.signature !== membershipSig || !prev.hasReview) {
@@ -894,7 +1113,6 @@ export async function findUserReviewedPlaceIds(
       }
     } else {
       if (cached?.hasReview) {
-        // Optimistically retain prior positive match until checked
         result.add(place.id);
       }
       if (options?.fetchMissing) {
@@ -903,6 +1121,7 @@ export async function findUserReviewedPlaceIds(
     }
   }
 
+  let fetchFailureCount = 0;
   if (options?.fetchMissing && targetsToFetch.length > 0) {
     for (let i = 0; i < targetsToFetch.length; i += 6) {
       const chunk = targetsToFetch.slice(i, i + 6);
@@ -919,6 +1138,7 @@ export async function findUserReviewedPlaceIds(
               result.delete(place.id);
             }
           } catch {
+            fetchFailureCount += 1;
             const fallback = cache.get(place.id);
             if (fallback?.hasReview) {
               result.add(place.id);
@@ -933,12 +1153,17 @@ export async function findUserReviewedPlaceIds(
     writePersistedReviewLookup(userId, cache);
   }
 
+  // Persist bootstrap index once all places are known and subcollection scan succeeded cleanly
+  if (options?.fetchMissing && places.length > 0 && fetchFailureCount === 0 && reviewedPref && !reviewedPref.exists) {
+    void syncUserReviewedPreference(userId, Array.from(result));
+  }
+
   return result;
 }
 
 async function fetchUserWishlistOnce(userId: string, force = false): Promise<PlaceItem[]> {
   if (!force) {
-    const cached = hydrateWishlistFromStorage(userId);
+    const cached = await hydrateWishlistAsync(userId, false);
     if (cached) return cached;
   }
 
@@ -964,6 +1189,12 @@ async function fetchUserWishlistOnce(userId: string, force = false): Promise<Pla
       persistWishlistPlaces(userId, items, Date.now());
       return items;
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        const stale = await hydrateWishlistAsync(userId, true);
+        if (stale) {
+          return stale;
+        }
+      }
       handleFirestoreError(error, OperationType.LIST, path);
     } finally {
       wishlistInFlight.delete(userId);
@@ -987,9 +1218,9 @@ export function subscribeUserWishlistPlaces(
   }
   set.add(onData);
 
-  const cached = hydrateWishlistFromStorage(userId);
-  if (cached) {
-    onData(cached);
+  const memCached = hydrateWishlistFromStorage(userId);
+  if (memCached) {
+    onData(memCached);
   } else {
     void fetchUserWishlistOnce(userId)
       .then((items) => {
@@ -1020,61 +1251,46 @@ export async function syncUserWishlistToShared(userId: string, authorName: strin
   }
 
   try {
-    const wishSnap = await getDocs(
-      query(collection(db, `users/${userId}/wishlist`), where('ownerId', '==', userId), limit(100))
-    );
-    if (wishSnap.empty) {
+    // Reuse cached/in-flight wishlist and shared places instead of issuing duplicate queries
+    const [wishPlaces, shared] = await Promise.all([
+      fetchUserWishlistOnce(userId),
+      fetchSharedPlacesOnce(),
+    ]);
+    if (wishPlaces.length === 0) {
       writeStorageFlag(flagKey, true);
       return 0;
     }
 
-    const shared = sharedPlacesState.items || (await fetchSharedPlacesOnce());
     const sharedIdSet = new Set(shared.map((p) => p.id));
-    const missingDocs = wishSnap.docs.filter((d) => !sharedIdSet.has(d.id));
+    const missingItems = wishPlaces.filter((p) => !sharedIdSet.has(p.id));
 
-    if (missingDocs.length === 0) {
+    if (missingItems.length === 0) {
       writeStorageFlag(flagKey, true);
       return 0;
     }
 
     let synced = 0;
-    for (let i = 0; i < missingDocs.length; i += 200) {
-      const chunk = missingDocs.slice(i, i + 200);
+    for (let i = 0; i < missingItems.length; i += 200) {
+      const chunk = missingItems.slice(i, i + 200);
       const batch = writeBatch(db);
 
-      for (const d of chunk) {
-        const data = d.data();
-        const { cuisineTypes, cuisineType } = normalizeCuisineTags(data.cuisineTypes, data.cuisineType);
+      for (const item of chunk) {
+        const { cuisineTypes, cuisineType } = normalizeCuisineTags(item.cuisineTypes, item.cuisineType);
         const cleanName =
-          typeof data.name === 'string' && data.name.trim().length >= STORAGE_LIMITS.NAME_MIN
-            ? data.name.trim().slice(0, STORAGE_LIMITS.NAME_MAX)
+          item.name && item.name.trim().length >= STORAGE_LIMITS.NAME_MIN
+            ? item.name.trim().slice(0, STORAGE_LIMITS.NAME_MAX)
             : 'Mekan';
-        const cleanAuthor = resolveSafeAuthorName(
-          typeof data.authorName === 'string' ? data.authorName : authorName
-        );
-        const cleanCategory = normalizeCategory(data.category);
-        const cleanArea =
-          typeof data.locationArea === 'string'
-            ? data.locationArea.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX)
-            : '';
-        const cleanLat = normalizeCoord(data.lat, -90, 90);
-        const cleanLng = normalizeCoord(data.lng, -180, 180);
-        const cleanMapsUrl =
-          typeof data.mapsUrl === 'string'
-            ? data.mapsUrl.trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX)
-            : '';
-        const cleanPromoUrl =
-          typeof data.promoUrl === 'string'
-            ? data.promoUrl.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX)
-            : '';
-        const cleanCover =
-          typeof data.coverImage === 'string' ? data.coverImage.slice(0, 160000) : '';
-        const cleanComment =
-          typeof data.latestComment === 'string'
-            ? data.latestComment.slice(0, STORAGE_LIMITS.COMMENT_MAX)
-            : '';
+        const cleanAuthor = resolveSafeAuthorName(item.authorName || authorName);
+        const cleanCategory = normalizeCategory(item.category);
+        const cleanArea = (item.locationArea || '').trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX);
+        const cleanLat = normalizeCoord(item.lat, -90, 90);
+        const cleanLng = normalizeCoord(item.lng, -180, 180);
+        const cleanMapsUrl = (item.mapsUrl || '').trim().slice(0, STORAGE_LIMITS.MAPS_URL_MAX);
+        const cleanPromoUrl = (item.promoUrl || '').trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
+        const cleanCover = typeof item.coverImage === 'string' ? item.coverImage.slice(0, 160000) : '';
+        const cleanComment = (item.latestComment || '').slice(0, STORAGE_LIMITS.COMMENT_MAX);
 
-        batch.set(doc(db, `places/${d.id}`), {
+        batch.set(doc(db, `places/${item.id}`), {
           ownerId: userId,
           authorName: cleanAuthor,
           visibility: 'shared',
@@ -1100,6 +1316,7 @@ export async function syncUserWishlistToShared(userId: string, authorName: strin
           hiddenByCount: 0,
           hasReceipt: false,
           likeCount: 0,
+          favoriteCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1125,6 +1342,42 @@ export async function migrateLegacySharedWishlistToPrivate(_userId: string): Pro
   return 0;
 }
 
+async function hydrateReviewsAsync(
+  placeId: string,
+  expectedSignature: string,
+  allowStale = false
+): Promise<ReviewItem[] | null> {
+  const mem = reviewsCache.get(placeId);
+  if (mem) {
+    const matches =
+      expectedSignature !== ''
+        ? mem.signature === expectedSignature
+        : isFresh(mem.fetchedAt, REVIEWS_TTL_MS);
+    if (matches || allowStale) {
+      return mem.items;
+    }
+  }
+
+  const snap = await readCacheSnapshot<{ signature: string; items: ReviewItem[] }>(
+    `${CACHE_KEY_REVIEWS_PREFIX}${placeId}`
+  );
+  if (snap && snap.data && Array.isArray(snap.data.items)) {
+    const matches =
+      expectedSignature !== ''
+        ? snap.data.signature === expectedSignature
+        : isFresh(snap.fetchedAt, REVIEWS_TTL_MS);
+    if (matches || allowStale) {
+      reviewsCache.set(placeId, {
+        signature: snap.data.signature,
+        fetchedAt: snap.fetchedAt,
+        items: snap.data.items,
+      });
+      return snap.data.items;
+    }
+  }
+  return null;
+}
+
 async function fetchPlaceReviewsOnce(
   placeId: string,
   expectedSignature?: string,
@@ -1143,16 +1396,8 @@ async function fetchPlaceReviewsOnce(
     expectedSignature || (sharedPlace ? placeSignature(sharedPlace) : '');
 
   if (!force) {
-    const cached = reviewsCache.get(placeId);
-    if (cached) {
-      const signatureMatches =
-        effectiveSignature !== ''
-          ? cached.signature === effectiveSignature
-          : isFresh(cached.fetchedAt, REVIEWS_TTL_MS);
-      if (signatureMatches) {
-        return cached.items;
-      }
-    }
+    const cached = await hydrateReviewsAsync(placeId, effectiveSignature, false);
+    if (cached) return cached;
   }
 
   const pending = reviewsInFlight.get(placeId);
@@ -1175,7 +1420,7 @@ async function fetchPlaceReviewsOnce(
       const sig =
         effectiveSignature ||
         (sharedPlace ? placeSignature(sharedPlace) : `${items.length}:${Date.now()}`);
-      reviewsCache.set(placeId, {
+      persistReviewsCacheEntry(placeId, {
         signature: sig,
         fetchedAt: Date.now(),
         items,
@@ -1193,6 +1438,10 @@ async function fetchPlaceReviewsOnce(
 
       return items;
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        const stale = await hydrateReviewsAsync(placeId, effectiveSignature, true);
+        if (stale) return stale;
+      }
       handleFirestoreError(error, OperationType.LIST, path);
     } finally {
       reviewsInFlight.delete(placeId);
@@ -1527,14 +1776,15 @@ export async function createPlaceWithInitialReview(
       updatedAt: now,
     };
 
-    const prevShared = sharedPlacesState.items || hydrateSharedPlacesFromStorage() || [];
+    const prevShared = sharedPlacesState.items || (await hydrateSharedPlacesAsync(true)) || [];
     persistSharedPlaces([newPlace, ...prevShared], now);
-    reviewsCache.set(placeId, {
+    persistReviewsCacheEntry(placeId, {
       signature: placeSignature(newPlace),
       fetchedAt: now,
       items: [newReview],
     });
     updateUserReviewLookupEntry(userId, placeId, reviewMembershipSignature(newPlace), true);
+    void updateUserReviewedPreferenceMembership(userId, placeId, true);
     notifySharedPlaces();
     notifyPlaceReviews(placeId);
 
@@ -1728,6 +1978,16 @@ function patchPlaceInLocalStores(
   patchPlacesBatchInLocalStores([{ placeId, patch }], userId, preserveUpdatedAt);
 }
 
+function shouldCheckWishlistDoc(userId: string | undefined, placeId: string, isWishlist?: boolean): boolean {
+  if (!userId) return false;
+  if (isWishlist) return true;
+  const memWish = wishlistStates.get(userId)?.items;
+  if (memWish) {
+    return memWish.some((p) => p.id === placeId);
+  }
+  return true;
+}
+
 export async function updatePlaceMapsUrl(
   placeId: string,
   mapsUrl: string,
@@ -1741,25 +2001,27 @@ export async function updatePlaceMapsUrl(
   let activePath = isWishlist && wishPath ? wishPath : sharedPath;
 
   try {
+    const checkWish = Boolean(wishPath && shouldCheckWishlistDoc(userId, placeId, isWishlist));
+    const [wishSnap, sharedSnap] = await Promise.all([
+      checkWish && wishPath ? getDoc(doc(db, wishPath)) : Promise.resolve(null),
+      getDoc(doc(db, sharedPath)),
+    ]);
+
     const batch = writeBatch(db);
     let writeCount = 0;
 
-    if (wishPath) {
+    if (wishSnap && wishSnap.exists() && wishPath) {
       activePath = wishPath;
-      const wishSnap = await getDoc(doc(db, wishPath));
-      if (wishSnap.exists()) {
-        const wishUpdate: Record<string, unknown> = {
-          mapsUrl: cleanUrl,
-          updatedAt: serverTimestamp(),
-        };
-        applyLegacyPlaceCleanup(wishUpdate, wishSnap.data());
-        batch.update(doc(db, wishPath), wishUpdate);
-        writeCount += 1;
-      }
+      const wishUpdate: Record<string, unknown> = {
+        mapsUrl: cleanUrl,
+        updatedAt: serverTimestamp(),
+      };
+      applyLegacyPlaceCleanup(wishUpdate, wishSnap.data());
+      batch.update(doc(db, wishPath), wishUpdate);
+      writeCount += 1;
     }
 
     activePath = sharedPath;
-    const sharedSnap = await getDoc(doc(db, sharedPath));
     if (sharedSnap.exists() && (!userId || sharedSnap.data().ownerId === userId)) {
       const sharedUpdate: Record<string, unknown> = {
         mapsUrl: cleanUrl,
@@ -1792,25 +2054,27 @@ export async function updatePlacePromoUrl(
   let activePath = isWishlist && wishPath ? wishPath : sharedPath;
 
   try {
+    const checkWish = Boolean(wishPath && shouldCheckWishlistDoc(userId, placeId, isWishlist));
+    const [wishSnap, sharedSnap] = await Promise.all([
+      checkWish && wishPath ? getDoc(doc(db, wishPath)) : Promise.resolve(null),
+      getDoc(doc(db, sharedPath)),
+    ]);
+
     const batch = writeBatch(db);
     let writeCount = 0;
 
-    if (wishPath) {
+    if (wishSnap && wishSnap.exists() && wishPath) {
       activePath = wishPath;
-      const wishSnap = await getDoc(doc(db, wishPath));
-      if (wishSnap.exists()) {
-        const wishUpdate: Record<string, unknown> = {
-          promoUrl: cleanUrl,
-          updatedAt: serverTimestamp(),
-        };
-        applyLegacyPlaceCleanup(wishUpdate, wishSnap.data());
-        batch.update(doc(db, wishPath), wishUpdate);
-        writeCount += 1;
-      }
+      const wishUpdate: Record<string, unknown> = {
+        promoUrl: cleanUrl,
+        updatedAt: serverTimestamp(),
+      };
+      applyLegacyPlaceCleanup(wishUpdate, wishSnap.data());
+      batch.update(doc(db, wishPath), wishUpdate);
+      writeCount += 1;
     }
 
     activePath = sharedPath;
-    const sharedSnap = await getDoc(doc(db, sharedPath));
     if (sharedSnap.exists()) {
       const sharedUpdate: Record<string, unknown> = {
         promoUrl: cleanUrl,
@@ -1884,22 +2148,24 @@ export async function updatePlaceTagsAndLocation(
   }
 
   try {
+    const checkWish = Boolean(wishPath && shouldCheckWishlistDoc(userId, placeId, isWishlist));
+    const [wishSnap, sharedSnap] = await Promise.all([
+      checkWish && wishPath ? getDoc(doc(db, wishPath)) : Promise.resolve(null),
+      getDoc(doc(db, sharedPath)),
+    ]);
+
     const batch = writeBatch(db);
     let writeCount = 0;
 
-    if (wishPath) {
+    if (wishSnap && wishSnap.exists() && wishPath) {
       activePath = wishPath;
-      const wishSnap = await getDoc(doc(db, wishPath));
-      if (wishSnap.exists()) {
-        const wishUpdate: Record<string, unknown> = { ...payload };
-        applyLegacyPlaceCleanup(wishUpdate, wishSnap.data());
-        batch.update(doc(db, wishPath), wishUpdate);
-        writeCount += 1;
-      }
+      const wishUpdate: Record<string, unknown> = { ...payload };
+      applyLegacyPlaceCleanup(wishUpdate, wishSnap.data());
+      batch.update(doc(db, wishPath), wishUpdate);
+      writeCount += 1;
     }
 
     activePath = sharedPath;
-    const sharedSnap = await getDoc(doc(db, sharedPath));
     if (sharedSnap.exists()) {
       const sharedUpdate: Record<string, unknown> = { ...payload };
       applyLegacyPlaceCleanup(sharedUpdate, sharedSnap.data());
@@ -1924,7 +2190,7 @@ export async function updatePlaceDetails(
   placeId: string,
   input: UpdatePlaceDetailsInput,
   userId?: string,
-  _isWishlist?: boolean
+  isWishlist?: boolean
 ): Promise<void> {
   assertValidId(placeId, 'mekân');
   const sharedPath = `places/${placeId}`;
@@ -1949,22 +2215,26 @@ export async function updatePlaceDetails(
   }
 
   try {
+    const checkWish = Boolean(
+      wishPath && hasWishUpdates && shouldCheckWishlistDoc(userId, placeId, isWishlist)
+    );
+    const [wishSnap, sharedSnap] = await Promise.all([
+      checkWish && wishPath ? getDoc(doc(db, wishPath)) : Promise.resolve(null),
+      hasWishUpdates ? getDoc(doc(db, sharedPath)) : Promise.resolve(null),
+    ]);
+
     const batch = writeBatch(db);
     let writeCount = 0;
 
-    if (wishPath && hasWishUpdates) {
+    if (wishSnap && wishSnap.exists() && wishPath) {
       activePath = wishPath;
-      const wishSnap = await getDoc(doc(db, wishPath));
-      if (wishSnap.exists()) {
-        applyLegacyPlaceCleanup(wishPayload, wishSnap.data());
-        batch.update(doc(db, wishPath), wishPayload);
-        writeCount += 1;
-      }
+      applyLegacyPlaceCleanup(wishPayload, wishSnap.data());
+      batch.update(doc(db, wishPath), wishPayload);
+      writeCount += 1;
     }
 
     activePath = sharedPath;
-    const sharedSnap = await getDoc(doc(db, sharedPath));
-    if (sharedSnap.exists() && hasWishUpdates) {
+    if (sharedSnap && sharedSnap.exists() && hasWishUpdates) {
       applyLegacyPlaceCleanup(sharedPayload, sharedSnap.data());
       batch.update(doc(db, sharedPath), sharedPayload);
       writeCount += 1;
@@ -2055,15 +2325,22 @@ export async function addReviewToPlace(
     const placeRef = doc(db, placePath);
     const wishRef = doc(db, wishPath);
 
+    const checkWish = shouldCheckWishlistDoc(userId, input.placeId);
     activePath = placePath;
-    const [placeSnap, wishSnap] = await Promise.all([getDoc(placeRef), getDoc(wishRef)]);
+    const [placeSnap, wishSnap] = await Promise.all([
+      getDoc(placeRef),
+      checkWish ? getDoc(wishRef) : Promise.resolve(null),
+    ]);
     activePath = wishPath;
 
     const existingReviews =
       placeSnap.exists() &&
       typeof placeSnap.data().reviewCount === 'number' &&
       placeSnap.data().reviewCount > 0
-        ? await fetchPlaceReviewsOnce(input.placeId, undefined, true).catch(() => [] as ReviewItem[])
+        ? await fetchPlaceReviewsOnce(
+            input.placeId,
+            placeSignature(mapPlaceDoc(input.placeId, placeSnap.data()))
+          ).catch(() => [] as ReviewItem[])
         : ([] as ReviewItem[]);
 
     let promotedFromWishlist = false;
@@ -2257,7 +2534,7 @@ export async function addReviewToPlace(
       batch.update(placeRef, placeUpdatePayload);
       batch.set(doc(db, reviewPath), reviewPayload);
 
-      const hasOwnWish = wishSnap.exists() && wishSnap.data().ownerId === userId;
+      const hasOwnWish = Boolean(wishSnap && wishSnap.exists() && wishSnap.data().ownerId === userId);
       if (hasOwnWish) {
         batch.delete(wishRef);
       }
@@ -2295,7 +2572,7 @@ export async function addReviewToPlace(
         updatedAt: now,
       };
     } else {
-      if (!wishSnap.exists()) {
+      if (!wishSnap || !wishSnap.exists()) {
         throw new Error('Mekan bulunamadı.');
       }
 
@@ -2415,7 +2692,7 @@ export async function addReviewToPlace(
 
     const nextReviews = reviewsAfter.sort((a, b) => b.createdAt - a.createdAt);
     const nextSig = placeSignature(updatedPlace);
-    reviewsCache.set(input.placeId, {
+    persistReviewsCacheEntry(input.placeId, {
       signature: nextSig,
       fetchedAt: now,
       items: nextReviews,
@@ -2426,9 +2703,10 @@ export async function addReviewToPlace(
       reviewMembershipSignature(updatedPlace),
       true
     );
+    void updateUserReviewedPreferenceMembership(userId, input.placeId, true);
 
     if (promotedFromWishlist) {
-      const wishList = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
+      const wishList = wishlistStates.get(userId)?.items || (await hydrateWishlistAsync(userId, true));
       if (wishList) {
         persistWishlistPlaces(
           userId,
@@ -2439,7 +2717,7 @@ export async function addReviewToPlace(
       }
     }
 
-    const shared = sharedPlacesState.items || hydrateSharedPlacesFromStorage() || [];
+    const shared = sharedPlacesState.items || (await hydrateSharedPlacesAsync(true)) || [];
     const withoutTarget = shared.filter((p) => p.id !== input.placeId);
     const nextShared = [updatedPlace, ...withoutTarget].sort((a, b) => b.updatedAt - a.updatedAt);
     persistSharedPlaces(nextShared, now);
@@ -2483,11 +2761,14 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
     .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
 
   try {
-    const [currentReviews, placeSnap, reviewSnap] = await Promise.all([
-      fetchPlaceReviewsOnce(input.placeId, undefined, true),
+    const [placeSnap, reviewSnap] = await Promise.all([
       getDoc(doc(db, placePath)),
       getDoc(doc(db, reviewPath)),
     ]);
+    const sig = placeSnap.exists()
+      ? placeSignature(mapPlaceDoc(input.placeId, placeSnap.data()))
+      : undefined;
+    const currentReviews = await fetchPlaceReviewsOnce(input.placeId, sig);
 
     const now = Date.now();
     const allReviews = currentReviews
@@ -2558,7 +2839,7 @@ export async function updateReviewInPlace(input: UpdateReviewInput): Promise<voi
     await batch.commit();
 
     const nextSig = `${aggs.reviewCount}:${now}`;
-    reviewsCache.set(input.placeId, {
+    persistReviewsCacheEntry(input.placeId, {
       signature: nextSig,
       fetchedAt: now,
       items: allReviews,
@@ -2603,10 +2884,11 @@ export async function deleteReviewFromPlace(
 
   try {
     const sharedPlace = getKnownSharedPlace(placeId);
-    const [currentReviews, placeSnap] = await Promise.all([
-      fetchPlaceReviewsOnce(placeId, undefined, true),
-      getDoc(doc(db, placePath)),
-    ]);
+    const placeSnap = await getDoc(doc(db, placePath));
+    const sig = placeSnap.exists()
+      ? placeSignature(mapPlaceDoc(placeId, placeSnap.data()))
+      : undefined;
+    const currentReviews = await fetchPlaceReviewsOnce(placeId, sig);
 
     const remaining = currentReviews
       .filter((r) => r.id !== reviewId)
@@ -2646,7 +2928,7 @@ export async function deleteReviewFromPlace(
 
     const now = Date.now();
     const nextSig = `${aggs.reviewCount}:${now}`;
-    reviewsCache.set(placeId, {
+    persistReviewsCacheEntry(placeId, {
       signature: nextSig,
       fetchedAt: now,
       items: remaining,
@@ -2667,12 +2949,9 @@ export async function deleteReviewFromPlace(
     });
     const uid = auth.currentUser?.uid;
     if (uid) {
-      updateUserReviewLookupEntry(
-        uid,
-        placeId,
-        `rc:${aggs.reviewCount}`,
-        remaining.some((r) => r.ownerId === uid)
-      );
+      const stillHasReview = remaining.some((r) => r.ownerId === uid);
+      updateUserReviewLookupEntry(uid, placeId, `rc:${aggs.reviewCount}`, stillHasReview);
+      void updateUserReviewedPreferenceMembership(uid, placeId, stillHasReview);
     }
     notifyPlaceReviews(placeId);
   } catch (error) {
@@ -2717,14 +2996,23 @@ export async function markVisitedPlaceAsWishlist(
   const now = Date.now();
 
   try {
-    // If the user previously favorited this place while visited, clear favorite before reverting
-    await togglePlaceFavorite(userId, sourcePlace, false).catch(() => {});
+    // Only clear favorite if user actually has it favorited in local state
+    const favCached = hydrateFavoriteIdsFromStorage(userId, true);
+    if (!favCached || favCached.includes(sourcePlace.id)) {
+      await togglePlaceFavorite(userId, sourcePlace, false).catch(() => {});
+    }
 
-    const [currentReviews, placeSnap, wishSnap] = await Promise.all([
-      fetchPlaceReviewsOnce(sourcePlace.id, undefined, true).catch(() => [] as ReviewItem[]),
+    const checkWish = shouldCheckWishlistDoc(userId, sourcePlace.id);
+    const [placeSnap, wishSnap] = await Promise.all([
       getDoc(doc(db, placePath)),
-      getDoc(doc(db, wishPath)),
+      checkWish ? getDoc(doc(db, wishPath)) : Promise.resolve(null),
     ]);
+    const sig = placeSnap.exists()
+      ? placeSignature(mapPlaceDoc(sourcePlace.id, placeSnap.data()))
+      : undefined;
+    const currentReviews = await fetchPlaceReviewsOnce(sourcePlace.id, sig).catch(
+      () => [] as ReviewItem[]
+    );
 
     const myReviews = currentReviews.filter((r) => r.ownerId === userId);
     const remaining = currentReviews
@@ -2738,7 +3026,7 @@ export async function markVisitedPlaceAsWishlist(
       batch.delete(doc(db, `${placePath}/reviews/${r.id}`));
     }
 
-    if (wishSnap.exists()) {
+    if (wishSnap && wishSnap.exists()) {
       const wishUpdate: Record<string, unknown> = {
         name: cleanName,
         category: cleanCategory,
@@ -2807,12 +3095,13 @@ export async function markVisitedPlaceAsWishlist(
     await batch.commit();
 
     const nextSig = `${aggs.reviewCount}:${now}`;
-    reviewsCache.set(sourcePlace.id, {
+    persistReviewsCacheEntry(sourcePlace.id, {
       signature: nextSig,
       fetchedAt: now,
       items: remaining,
     });
     updateUserReviewLookupEntry(userId, sourcePlace.id, `rc:${aggs.reviewCount}`, false);
+    void updateUserReviewedPreferenceMembership(userId, sourcePlace.id, false);
 
     if (placeSnap.exists()) {
       patchPlaceInLocalStores(sourcePlace.id, {
@@ -2858,7 +3147,7 @@ export async function markVisitedPlaceAsWishlist(
       updatedAt: now,
     };
 
-    const prevWish = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId) || [];
+    const prevWish = wishlistStates.get(userId)?.items || (await hydrateWishlistAsync(userId, true)) || [];
     const filteredWish = prevWish.filter((p) => p.id !== sourcePlace.id);
     persistWishlistPlaces(userId, [newWishPlace, ...filteredWish], now);
     notifyWishlist(userId);
@@ -2882,7 +3171,7 @@ export async function removeFromUserWishlist(
       await deleteDoc(wishRef);
     }
 
-    const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
+    const list = wishlistStates.get(userId)?.items || (await hydrateWishlistAsync(userId, true));
     if (list) {
       persistWishlistPlaces(
         userId,
@@ -2899,7 +3188,7 @@ export async function removeFromUserWishlist(
 export async function deletePlace(
   userId: string,
   placeId: string,
-  _isWishlist?: boolean
+  isWishlist?: boolean
 ): Promise<void> {
   assertValidId(placeId, 'mekân');
   const now = Date.now();
@@ -2911,15 +3200,15 @@ export async function deletePlace(
   try {
     const wishRef = doc(db, wishPath);
     const placeRef = doc(db, placePath);
+    const checkWish = shouldCheckWishlistDoc(userId, placeId, isWishlist);
 
-    activePath = wishPath;
-    const wishSnap = await getDoc(wishRef);
-
-    activePath = placePath;
-    const placeSnap = await getDoc(placeRef);
+    const [wishSnap, placeSnap] = await Promise.all([
+      checkWish ? getDoc(wishRef) : Promise.resolve(null),
+      getDoc(placeRef),
+    ]);
 
     const canDeleteShared = placeSnap.exists() && placeSnap.data().ownerId === userId;
-    const canDeleteWish = wishSnap.exists() && wishSnap.data().ownerId === userId;
+    const canDeleteWish = Boolean(wishSnap && wishSnap.exists() && wishSnap.data().ownerId === userId);
 
     const batch = writeBatch(db);
     let deleteCount = 0;
@@ -2930,18 +3219,22 @@ export async function deletePlace(
     }
 
     if (canDeleteShared) {
-      const reviewsSnap = await getDocs(
-        query(
-          collection(db, reviewsPath),
-          where('visibility', '==', 'shared'),
-          limit(REVIEWS_QUERY_LIMIT)
-        )
-      );
-      reviewsSnap.docs.forEach((d) => {
-        if (d.data().ownerId === userId) {
-          batch.delete(d.ref);
-        }
-      });
+      const reviewCount =
+        typeof placeSnap.data()?.reviewCount === 'number' ? placeSnap.data().reviewCount : 0;
+      if (reviewCount > 0) {
+        const reviewsSnap = await getDocs(
+          query(
+            collection(db, reviewsPath),
+            where('visibility', '==', 'shared'),
+            limit(REVIEWS_QUERY_LIMIT)
+          )
+        );
+        reviewsSnap.docs.forEach((d) => {
+          if (d.data().ownerId === userId) {
+            batch.delete(d.ref);
+          }
+        });
+      }
       batch.delete(placeRef);
       deleteCount += 1;
     }
@@ -2951,7 +3244,7 @@ export async function deletePlace(
       await batch.commit();
     }
 
-    const list = wishlistStates.get(userId)?.items || hydrateWishlistFromStorage(userId);
+    const list = wishlistStates.get(userId)?.items || (await hydrateWishlistAsync(userId, true));
     if (list) {
       const filteredWish = list.filter((p) => p.id !== placeId);
       if (filteredWish.length !== list.length) {
@@ -2961,7 +3254,7 @@ export async function deletePlace(
     }
 
     if (canDeleteShared) {
-      const shared = sharedPlacesState.items || hydrateSharedPlacesFromStorage();
+      const shared = sharedPlacesState.items || (await hydrateSharedPlacesAsync(true));
       if (shared) {
         persistSharedPlaces(
           shared.filter((p) => p.id !== placeId),
@@ -2970,7 +3263,9 @@ export async function deletePlace(
         notifySharedPlaces();
       }
       reviewsCache.delete(placeId);
+      void deleteCacheSnapshot(`${CACHE_KEY_REVIEWS_PREFIX}${placeId}`);
       removeUserReviewLookupEntry(userId, placeId);
+      void updateUserReviewedPreferenceMembership(userId, placeId, false);
     }
 
     const hiddenIds = hiddenIdsStates.get(userId)?.items || hydrateHiddenIdsFromStorage(userId);
@@ -3488,7 +3783,10 @@ async function fetchUserFavoritePlaceIdsOnce(
   const prefPath = `users/${userId}/preferences/favorites`;
   const req = (async () => {
     try {
-      const snap = await getDoc(doc(db, prefPath));
+      const prefDocRef = doc(db, prefPath);
+      const snap = force
+        ? await getDocFromServer(prefDocRef).catch(() => getDoc(prefDocRef))
+        : await getDoc(prefDocRef);
       if (!snap.exists()) {
         persistFavoriteIds(userId, [], Date.now());
         return [];
@@ -3497,6 +3795,10 @@ async function fetchUserFavoritePlaceIdsOnce(
       persistFavoriteIds(userId, ids, Date.now());
       return ids;
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        const stale = hydrateFavoriteIdsFromStorage(userId, true);
+        if (stale) return stale;
+      }
       handleFirestoreError(error, OperationType.GET, prefPath);
     } finally {
       favoriteIdsInFlight.delete(userId);
@@ -3568,122 +3870,114 @@ export async function togglePlaceFavorite(
   let activePath = placePath;
 
   try {
-    activePath = placePath;
-    const [placeSnap, favSnap, prefSnap] = await Promise.all([
-      getDoc(placeRef),
-      getDoc(favRef),
-      getDoc(prefRef),
-    ]);
+    activePath = favPath;
+    const txResult = await runTransaction(db, async (tx) => {
+      activePath = placePath;
+      const placeSnap = await tx.get(placeRef);
+      activePath = favPath;
+      const favSnap = await tx.get(favRef);
 
-    if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
-      throw new FavoriteValidationError('Mekân bulunamadı.');
-    }
+      if (!placeSnap.exists() || placeSnap.data().visibility !== 'shared') {
+        throw new FavoriteValidationError('Mekân bulunamadı.');
+      }
 
-    const placeData = placeSnap.data();
-    const isPlaceVisited =
-      (typeof placeData.reviewCount === 'number' && placeData.reviewCount > 0) ||
-      placeData.visitStatus !== 'wishlist';
-    if (!isPlaceVisited) {
-      throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
-    }
+      const placeData = placeSnap.data();
+      const isPlaceVisited =
+        (typeof placeData.reviewCount === 'number' && placeData.reviewCount > 0) ||
+        placeData.visitStatus !== 'wishlist';
+      if (!isPlaceVisited) {
+        throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
+      }
 
-    const currentlyFavorited = favSnap.exists();
-    const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
+      const currentlyFavorited = favSnap.exists();
+      const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
 
-    const prevCount =
-      typeof placeData.favoriteCount === 'number' && Number.isFinite(placeData.favoriteCount)
-        ? Math.max(0, Math.floor(placeData.favoriteCount))
-        : 0;
+      const prevCount =
+        typeof placeData.favoriteCount === 'number' && Number.isFinite(placeData.favoriteCount)
+          ? Math.max(0, Math.floor(placeData.favoriteCount))
+          : 0;
 
+      if (shouldFavorite === currentlyFavorited) {
+        return {
+          shouldFavorite,
+          nextCount: prevCount,
+        };
+      }
+
+      if (!shouldFavorite && prevCount < 1) {
+        throw new FavoriteValidationError(
+          'Favori sayısı senkronize ediliyor, lütfen sayfayı yenileyin.'
+        );
+      }
+
+      const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
+
+      activePath = favPath;
+      if (shouldFavorite) {
+        tx.set(favRef, {
+          ownerId: userId,
+          placeId: place.id,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        tx.delete(favRef);
+      }
+
+      activePath = placePath;
+      const placeUpdate: Record<string, unknown> = {
+        favoriteCount: nextCount,
+      };
+      applyLegacyPlaceCleanup(placeUpdate, placeData);
+      tx.update(placeRef, placeUpdate);
+
+      activePath = favPath;
+      return {
+        shouldFavorite,
+        nextCount,
+      };
+    });
+
+    activePath = prefPath;
+    const prefSnap = await getDocFromServer(prefRef).catch(() => getDoc(prefRef));
     const existingIds = prefSnap.exists()
       ? sanitizeFavoriteIds(prefSnap.data().favoritePlaceIds)
       : [];
-
-    if (shouldFavorite === currentlyFavorited) {
-      const nextIds = shouldFavorite
-        ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
-        : existingIds.filter((id) => id !== place.id);
-      const idsDiffer =
-        nextIds.length !== existingIds.length ||
-        nextIds.some((id, idx) => id !== existingIds[idx]);
-
-      if (idsDiffer) {
-        activePath = prefPath;
-        if (prefSnap.exists()) {
-          await updateDoc(prefRef, {
-            favoritePlaceIds: nextIds,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(prefRef, {
-            ownerId: userId,
-            favoritePlaceIds: nextIds,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      persistFavoriteIds(userId, nextIds, Date.now());
-      notifyFavoriteIds(userId);
-      return {
-        favorited: shouldFavorite,
-        favoriteCount: prevCount,
-        favoriteIds: nextIds,
-      };
-    }
-
-    if (!shouldFavorite && prevCount < 1) {
-      throw new FavoriteValidationError(
-        'Favori sayısı senkronize ediliyor, lütfen sayfayı yenileyin.'
-      );
-    }
-
-    const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
-    const nextIds = shouldFavorite
+    const nextIds = txResult.shouldFavorite
       ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
       : existingIds.filter((id) => id !== place.id);
+    const idsDiffer =
+      nextIds.length !== existingIds.length ||
+      nextIds.some((id, idx) => id !== existingIds[idx]);
 
-    const batch = writeBatch(db);
+    const prefData = prefSnap.exists() ? prefSnap.data() : null;
+    const hasCleanShape =
+      Boolean(prefData) &&
+      prefData?.ownerId === userId &&
+      Array.isArray(prefData?.favoritePlaceIds) &&
+      Object.keys(prefData as Record<string, unknown>).every(
+        (k) => k === 'ownerId' || k === 'favoritePlaceIds' || k === 'updatedAt'
+      );
 
-    if (shouldFavorite) {
-      batch.set(favRef, {
+    if (!prefSnap.exists() || !hasCleanShape) {
+      await setDoc(prefRef, {
         ownerId: userId,
-        placeId: place.id,
-        createdAt: serverTimestamp(),
-      });
-    } else {
-      batch.delete(favRef);
-    }
-
-    const placeUpdate: Record<string, unknown> = {
-      favoriteCount: nextCount,
-    };
-    applyLegacyPlaceCleanup(placeUpdate, placeData);
-    batch.update(placeRef, placeUpdate);
-
-    if (prefSnap.exists()) {
-      batch.update(prefRef, {
         favoritePlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
-    } else {
-      batch.set(prefRef, {
-        ownerId: userId,
+    } else if (idsDiffer) {
+      await updateDoc(prefRef, {
         favoritePlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     }
 
-    activePath = favPath;
-    await batch.commit();
-
-    patchPlaceInLocalStores(place.id, { favoriteCount: nextCount }, userId, true);
+    patchPlaceInLocalStores(place.id, { favoriteCount: txResult.nextCount }, userId, true);
     persistFavoriteIds(userId, nextIds, Date.now());
     notifyFavoriteIds(userId);
 
     return {
-      favorited: shouldFavorite,
-      favoriteCount: nextCount,
+      favorited: txResult.shouldFavorite,
+      favoriteCount: txResult.nextCount,
       favoriteIds: nextIds,
     };
   } catch (error) {
@@ -3699,25 +3993,22 @@ export async function migrateLegacyHamburgerCategories(userId: string): Promise<
   if (readStorageFlag(flagKey)) return 0;
 
   try {
-    const sharedSnap = await getDocs(
-      query(
-        collection(db, 'places'),
-        where('visibility', '==', 'shared'),
-        limit(SHARED_PLACES_QUERY_LIMIT)
-      )
-    );
+    // Reuse cached/in-flight collections instead of running extra collection scans on startup
+    const [sharedPlaces, wishPlaces] = await Promise.all([
+      fetchSharedPlacesOnce(),
+      fetchUserWishlistOnce(userId),
+    ]);
 
-    const targets = sharedSnap.docs.filter((d) => {
-      const data = d.data();
-      const rawCat = typeof data.category === 'string' ? data.category.trim().toLocaleLowerCase('tr') : '';
-      if (rawCat === 'hamburger' && d.data().category !== 'hamburger') {
+    const isLegacyHamburgerCategory = (place: PlaceItem): boolean => {
+      const rawCat = (place.category || '').trim().toLocaleLowerCase('tr');
+      if (rawCat === 'hamburger' && place.category !== 'hamburger') {
         return true;
       }
       if (rawCat === 'hamburger restorani' || rawCat === 'hamburger restoranı') {
         return true;
       }
       if (rawCat === 'restaurant') {
-        const cuisines = Array.isArray(data.cuisineTypes) ? data.cuisineTypes : [];
+        const cuisines = Array.isArray(place.cuisineTypes) ? place.cuisineTypes : [];
         if (
           cuisines.length === 1 &&
           typeof cuisines[0] === 'string' &&
@@ -3727,9 +4018,12 @@ export async function migrateLegacyHamburgerCategories(userId: string): Promise<
         }
       }
       return false;
-    });
+    };
 
-    if (targets.length === 0) {
+    const targets = sharedPlaces.filter(isLegacyHamburgerCategory);
+    const wishTargets = wishPlaces.filter(isLegacyHamburgerCategory);
+
+    if (targets.length === 0 && wishTargets.length === 0) {
       writeStorageFlag(flagKey, true);
       return 0;
     }
@@ -3739,48 +4033,25 @@ export async function migrateLegacyHamburgerCategories(userId: string): Promise<
     for (let i = 0; i < targets.length; i += 200) {
       const chunk = targets.slice(i, i + 200);
       const batch = writeBatch(db);
-      for (const d of chunk) {
-        const sharedCatUpdate: Record<string, unknown> = {
+      for (const p of chunk) {
+        batch.update(doc(db, `places/${p.id}`), {
           category: 'hamburger',
           updatedAt: serverTimestamp(),
-        };
-        applyLegacyPlaceCleanup(sharedCatUpdate, d.data());
-        batch.update(d.ref, sharedCatUpdate);
-        batchedPatches.push({ placeId: d.id, patch: { category: 'hamburger' } });
+        });
+        batchedPatches.push({ placeId: p.id, patch: { category: 'hamburger' } });
         updated += 1;
       }
       await batch.commit();
     }
 
-    const wishSnap = await getDocs(
-      query(collection(db, `users/${userId}/wishlist`), where('ownerId', '==', userId), limit(WISHLIST_QUERY_LIMIT))
-    );
-    const wishTargets = wishSnap.docs.filter((d) => {
-      const data = d.data();
-      const rawCat = typeof data.category === 'string' ? data.category.trim().toLocaleLowerCase('tr') : '';
-      if ((rawCat === 'hamburger' && data.category !== 'hamburger') || rawCat === 'hamburger restoranı') {
-        return true;
-      }
-      if (rawCat === 'restaurant') {
-        const cuisines = Array.isArray(data.cuisineTypes) ? data.cuisineTypes : [];
-        return (
-          cuisines.length === 1 &&
-          typeof cuisines[0] === 'string' &&
-          cuisines[0].trim().toLocaleLowerCase('tr') === 'hamburger'
-        );
-      }
-      return false;
-    });
     if (wishTargets.length > 0) {
       const wBatch = writeBatch(db);
-      for (const d of wishTargets) {
-        const wishCatUpdate: Record<string, unknown> = {
+      for (const w of wishTargets) {
+        wBatch.update(doc(db, `users/${userId}/wishlist/${w.id}`), {
           category: 'hamburger',
           updatedAt: serverTimestamp(),
-        };
-        applyLegacyPlaceCleanup(wishCatUpdate, d.data());
-        wBatch.update(d.ref, wishCatUpdate);
-        batchedPatches.push({ placeId: d.id, patch: { category: 'hamburger' } });
+        });
+        batchedPatches.push({ placeId: w.id, patch: { category: 'hamburger' } });
       }
       await wBatch.commit();
     }

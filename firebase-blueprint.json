@@ -315,7 +315,7 @@
     },
     "UserPreference": {
       "title": "UserPreference",
-      "description": "Per-user private preference document storing favorite visited place IDs ('favorites'), legacy hidden wishlist IDs ('wishlist'), or liked review keys ('likes').",
+      "description": "Per-user private preference document storing favorite visited place IDs ('favorites'), reviewed place IDs ('reviewed'), legacy hidden wishlist IDs ('wishlist'), or liked review keys ('likes').",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -328,6 +328,10 @@
         "favoritePlaceIds": {
           "type": "array",
           "description": "Bounded list of visited place IDs favorited by the user (max 500, used in 'favorites' pref doc)."
+        },
+        "reviewedPlaceIds": {
+          "type": "array",
+          "description": "Bounded list of shared place IDs reviewed by the user (max 500, used in 'reviewed' pref doc)."
         },
         "hiddenPlaceIds": {
           "type": "array",
