@@ -3860,20 +3860,17 @@ export async function togglePlaceFavorite(
   assertValidId(place.id, 'mekân');
 
   const placePath = `places/${place.id}`;
-  const favPath = `${placePath}/favorites/${userId}`;
   const prefPath = `users/${userId}/preferences/favorites`;
 
   const placeRef = doc(db, placePath);
-  const favRef = doc(db, favPath);
   const prefRef = doc(db, prefPath);
 
   let activePath = placePath;
 
   try {
-    activePath = `${placePath} | ${favPath}`;
-    const [placeSnap, favSnap, prefSnap] = await Promise.all([
+    activePath = `${placePath} | ${prefPath}`;
+    const [placeSnap, prefSnap] = await Promise.all([
       getDocFromServer(placeRef).catch(() => getDoc(placeRef)),
-      getDocFromServer(favRef).catch(() => getDoc(favRef)),
       getDocFromServer(prefRef).catch(() => getDoc(prefRef)),
     ]);
 
@@ -3889,7 +3886,10 @@ export async function togglePlaceFavorite(
       throw new FavoriteValidationError('Yalnızca gidilen mekânlar favorilere eklenebilir.');
     }
 
-    const currentlyFavorited = favSnap.exists();
+    const existingIds = prefSnap.exists()
+      ? sanitizeFavoriteIds(prefSnap.data().favoritePlaceIds)
+      : [];
+    const currentlyFavorited = existingIds.includes(place.id);
     const shouldFavorite = desiredFavorite ?? !currentlyFavorited;
 
     const prevCount =
@@ -3897,9 +3897,6 @@ export async function togglePlaceFavorite(
         ? Math.max(0, Math.floor(placeData.favoriteCount))
         : 0;
 
-    const existingIds = prefSnap.exists()
-      ? sanitizeFavoriteIds(prefSnap.data().favoritePlaceIds)
-      : [];
     const nextIds = shouldFavorite
       ? Array.from(new Set([place.id, ...existingIds])).slice(0, 500)
       : existingIds.filter((id) => id !== place.id);
@@ -3916,7 +3913,8 @@ export async function togglePlaceFavorite(
         (k) => k === 'ownerId' || k === 'favoritePlaceIds' || k === 'updatedAt'
       );
 
-    if (shouldFavorite === currentlyFavorited) {
+    // Self-heal if state already matches or if unfavoriting a doc whose counter is already 0
+    if (shouldFavorite === currentlyFavorited || (!shouldFavorite && prevCount < 1)) {
       activePath = prefPath;
       if (!prefSnap.exists() || !hasCleanShape) {
         await setDoc(prefRef, {
@@ -3941,24 +3939,8 @@ export async function togglePlaceFavorite(
       };
     }
 
-    if (!shouldFavorite && prevCount < 1) {
-      throw new FavoriteValidationError(
-        'Favori sayısı senkronize ediliyor, lütfen sayfayı yenileyin.'
-      );
-    }
-
     const nextCount = shouldFavorite ? prevCount + 1 : prevCount - 1;
     const batch = writeBatch(db);
-
-    if (shouldFavorite) {
-      batch.set(favRef, {
-        ownerId: userId,
-        placeId: place.id,
-        createdAt: serverTimestamp(),
-      });
-    } else {
-      batch.delete(favRef);
-    }
 
     const placeUpdate: Record<string, unknown> = {
       favoriteCount: nextCount,
@@ -3972,14 +3954,14 @@ export async function togglePlaceFavorite(
         favoritePlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
-    } else if (idsDiffer) {
+    } else {
       batch.update(prefRef, {
         favoritePlaceIds: nextIds,
         updatedAt: serverTimestamp(),
       });
     }
 
-    activePath = `${favPath} | ${placePath}`;
+    activePath = `${placePath} | ${prefPath}`;
     await batch.commit();
 
     patchPlaceInLocalStores(place.id, { favoriteCount: nextCount }, userId, true);

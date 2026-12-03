@@ -15,8 +15,7 @@
    - `/users/{userId}/preferences/{prefId}` (`prefId == 'favorites'`, `'reviewed'`, `'wishlist'`, or `'likes'`) is strictly restricted (`get`, `create`, `update`, `delete`) to `isVerifiedOwner(userId)` (`list` restricted to `resource.data.ownerId == request.auth.uid`), and allows the verified owner to normalize any legacy preference doc into the strict 3-key `UserPreference` schema. Unauthenticated or cross-user reads return `PERMISSION_DENIED`.
 7. **Master Gate & Atomicity:** A `Review` create or update under `/places/{placeId}/reviews/{reviewId}` verifies the shared parent `Place` via `getAfter(...)`.
 8. **Visited Place Favorites Integrity (Atomic Delta +/-1):**
-   - Verified signed-in users may `create` or `delete` `/places/{placeId}/favorites/{userId}` ONLY for their own `userId == request.auth.uid`, ONLY when the target shared `Place` exists and has been visited (`reviewCount > 0 || visitStatus != 'wishlist'`).
-   - Every `Place.favoriteCount` `+1` or `-1` update atomically verifies `!exists(...) && existsAfter(...)` or `exists(...) && !existsAfter(...)` on `/places/{placeId}/favorites/{userId}` without mutating `Place.updatedAt` and without circular `getAfter` dependencies.
+   - Verified signed-in users may favorite or unfavorite a shared visited place (`reviewCount > 0 || visitStatus != 'wishlist'`) ONLY by atomically updating `Place.favoriteCount` (`+1` or `-1`) together with their own `/users/{userId}/preferences/favorites` `favoritePlaceIds` membership and `updatedAt == request.time` in the same batch without mutating `Place.updatedAt` and without circular `getAfter` dependencies.
 9. **Review Likes Integrity (No Self-Likes, Atomic Delta +/-1):**
    - Retained for schema safety on `/places/{placeId}/reviews/{reviewId}/likes/{userId}`.
 10. **Query Enforcement:** All shared `allow list` rules explicitly enforce `resource.data.visibility == 'shared'`.

@@ -47,7 +47,7 @@ service cloud.firestore {
 
     function isSharedVisitedPlaceData(data) {
       return data.visibility == 'shared' &&
-        (('reviewCount' in data && data.reviewCount > 0) || ('visitStatus' in data && data.visitStatus != 'wishlist'));
+        (('reviewCount' in data && data.reviewCount > 0) || !('visitStatus' in data) || data.visitStatus != 'wishlist');
     }
 
     function isValidCuisineTag(tag) {
@@ -443,16 +443,28 @@ service cloud.firestore {
             incoming().favoriteCount is number &&
             (
               (
-                !exists(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
-                existsAfter(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
                 isSharedVisitedPlaceData(existing()) &&
-                incoming().favoriteCount == readFavoriteCount(existing()) + 1
+                incoming().favoriteCount == readFavoriteCount(existing()) + 1 &&
+                (
+                  !exists(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites) ||
+                  !('favoritePlaceIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data) ||
+                  !(get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list) ||
+                  !(placeId in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds)
+                ) &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list &&
+                placeId in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.updatedAt == request.time
               ) ||
               (
-                exists(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
-                !existsAfter(/databases/$(database)/documents/places/$(placeId)/favorites/$(request.auth.uid)) &&
                 readFavoriteCount(existing()) >= 1 &&
-                incoming().favoriteCount == readFavoriteCount(existing()) - 1
+                incoming().favoriteCount == readFavoriteCount(existing()) - 1 &&
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites) &&
+                'favoritePlaceIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data &&
+                get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list &&
+                placeId in get(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds is list &&
+                !(placeId in getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.favoritePlaceIds) &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/preferences/favorites).data.updatedAt == request.time
               )
             )
           )
