@@ -1,11 +1,31 @@
 {
+  "headers": [
+    {
+      "source": "/(sw\\.js|manifest\\.webmanifest)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/(favicon\\.ico|apple-touch-icon.*\\.png|pwa-.*\\.png|gurme-log-logo.*\\.png)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/__/auth/(.*)",
       "destination": "https://my-project-1520322965491.firebaseapp.com/__/auth/$1"
     },
     {
-      "source": "/((?!api/|__/).*)",
+      "source": "/((?!api/|__/|.*\\.(?:png|jpg|jpeg|svg|ico|webp|webmanifest|js|css|json|txt|woff|woff2)$).*)",
       "destination": "/index.html"
     }
   ]

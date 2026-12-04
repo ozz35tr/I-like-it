@@ -16,7 +16,16 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['gurme-log-logo2.png', 'apple-touch-icon2.png', 'pwa-192x192-2.png', 'pwa-512x512-2.png', 'pwa-maskable-512x512-2.png'],
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'apple-touch-icon-precomposed.png',
+          'gurme-log-logo2.png',
+          'apple-touch-icon2.png',
+          'pwa-192x192-2.png',
+          'pwa-512x512-2.png',
+          'pwa-maskable-512x512-2.png',
+        ],
         manifest: {
           id: basePath,
           lang: 'tr',
@@ -30,19 +39,19 @@ export default defineConfig(() => {
           scope: basePath,
           icons: [
             {
-              src: `${basePath}pwa-192x192-2.png`,
+              src: `${basePath}pwa-192x192-2.png?v=20261204`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: `${basePath}pwa-512x512-2.png`,
+              src: `${basePath}pwa-512x512-2.png?v=20261204`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: `${basePath}pwa-maskable-512x512-2.png`,
+              src: `${basePath}pwa-maskable-512x512-2.png?v=20261204`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -53,6 +62,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          ignoreURLParametersMatching: [/^v$/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,jpg}'],
