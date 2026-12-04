@@ -8,6 +8,7 @@ export const GourmandLogo: React.FC<GourmandLogoProps> = ({ className = 'w-8 h-8
   const rawId = useId().replace(/:/g, '');
   const flameYellowId = `glFlameYellow-${rawId}`;
   const flameRedId = `glFlameRed-${rawId}`;
+  const bgGradId = `glBgGrad-${rawId}`;
 
   return (
     <svg
@@ -17,6 +18,13 @@ export const GourmandLogo: React.FC<GourmandLogoProps> = ({ className = 'w-8 h-8
       className={`shrink-0 rounded-lg shadow-xs ${className}`}
     >
       <defs>
+        <linearGradient id={bgGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#52525B" />
+          <stop offset="28%" stopColor="#27272A" />
+          <stop offset="56%" stopColor="#09090B" />
+          <stop offset="82%" stopColor="#7C2D12" />
+          <stop offset="100%" stopColor="#EA580C" />
+        </linearGradient>
         <linearGradient id={flameYellowId} x1="15%" y1="10%" x2="85%" y2="90%">
           <stop offset="0%" stopColor="#FFF066" />
           <stop offset="50%" stopColor="#FACC15" />
@@ -29,8 +37,8 @@ export const GourmandLogo: React.FC<GourmandLogoProps> = ({ className = 'w-8 h-8
         </linearGradient>
       </defs>
 
-      {/* Pure Black Background */}
-      <rect width="512" height="512" rx="108" fill="#000000" />
+      {/* Gray-Black-Orange Gradient Background */}
+      <rect width="512" height="512" rx="108" fill={`url(#${bgGradId})`} />
       <rect
         x="6"
         y="6"
@@ -39,7 +47,7 @@ export const GourmandLogo: React.FC<GourmandLogoProps> = ({ className = 'w-8 h-8
         rx="102"
         fill="none"
         stroke="#ffffff"
-        strokeOpacity="0.18"
+        strokeOpacity="0.22"
         strokeWidth="4"
       />
 
