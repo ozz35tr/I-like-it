@@ -480,28 +480,38 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               </span>
             )}
           </p>
-          {!isWishlist && (visitorCount > 0 || place.hasReceipt) && (
-            <div className="inline-flex items-center gap-2 shrink-0">
-              {visitorCount > 0 && (
-                <span
-                  title={`Bu mekân ${visitorCount} kullanıcı tarafından tercih edildi.`}
-                  className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-zinc-300 tabular-nums whitespace-nowrap"
-                >
-                  <Users className="w-3 h-3 shrink-0 text-sky-600 dark:text-sky-400" />
-                  <span>{visitorCount} tercih</span>
-                </span>
-              )}
-              {place.hasReceipt && (
-                <span
-                  title="Adisyon / Fiş / Fiyat bilgisi mevcut"
-                  aria-label="Adisyon / Fiş / Fiyat bilgisi mevcut"
-                  className="inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400"
-                >
-                  <Receipt className="w-3.5 h-3.5 shrink-0" />
-                </span>
-              )}
-            </div>
-          )}
+          {!isWishlist &&
+            (visitorCount > 0 || (place.favoriteCount ?? 0) > 0 || place.hasReceipt) && (
+              <div className="inline-flex items-center gap-2 shrink-0">
+                {visitorCount > 0 && (
+                  <span
+                    title={`Bu mekân ${visitorCount} kullanıcı tarafından tercih edildi.`}
+                    className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-zinc-300 tabular-nums whitespace-nowrap"
+                  >
+                    <Users className="w-3 h-3 shrink-0 text-sky-600 dark:text-sky-400" />
+                    <span>{visitorCount} tercih</span>
+                  </span>
+                )}
+                {(place.favoriteCount ?? 0) > 0 && (
+                  <span
+                    title={`Bu mekân ${place.favoriteCount} kullanıcı tarafından favorilere eklendi.`}
+                    className="inline-flex items-center gap-1 font-medium text-rose-600 dark:text-rose-300 tabular-nums whitespace-nowrap"
+                  >
+                    <Heart className="w-3 h-3 shrink-0 fill-rose-500 text-rose-500" />
+                    <span>{place.favoriteCount}</span>
+                  </span>
+                )}
+                {place.hasReceipt && (
+                  <span
+                    title="Adisyon / Fiş / Fiyat bilgisi mevcut"
+                    aria-label="Adisyon / Fiş / Fiyat bilgisi mevcut"
+                    className="inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400"
+                  >
+                    <Receipt className="w-3.5 h-3.5 shrink-0" />
+                  </span>
+                )}
+              </div>
+            )}
         </div>
 
         {/* Action Bar */}

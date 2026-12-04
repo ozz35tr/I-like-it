@@ -1642,6 +1642,15 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <span>{isFavorited ? 'Favorimde' : 'Favoriye Ekle'}</span>
                     </button>
                   )}
+                  {!isWishlist && (place.favoriteCount ?? 0) > 0 && (
+                    <span
+                      title={`Toplam ${place.favoriteCount} kullanıcı bu mekânı favorilerine ekledi.`}
+                      className="min-h-[28px] inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-500/10 dark:bg-rose-500/20 border border-rose-200/80 dark:border-rose-400/35 text-rose-700 dark:text-rose-200 text-xs font-semibold tabular-nums"
+                    >
+                      <Heart className="w-3 h-3 fill-rose-500 text-rose-500 shrink-0" />
+                      <span>{place.favoriteCount} favori</span>
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1858,7 +1867,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                                 <Receipt className="w-3.5 h-3.5 shrink-0" />
-                                <span>Adisyon / Fiş / Ödeme Belgesi</span>
+                                <span>Adisyon / Fiş / Fiyat Bilgisi</span>
                               </span>
                               {rev.receiptNote && (
                                 <p className="text-xs text-slate-600 dark:text-zinc-300 break-words">

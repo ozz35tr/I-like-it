@@ -22,8 +22,8 @@ import {
   createPlaceWithInitialReview,
   deletePlace,
   deleteReviewFromPlace,
-  exportFirestoreBackup,
-  importBackupToFirestore,
+  exportTursoBackup,
+  importBackupToTurso,
   markVisitedPlaceAsWishlist,
   migrateLegacyHamburgerCategories,
   removeFromUserWishlist,
@@ -32,8 +32,8 @@ import {
   subscribeUserFavoritePlaceIds,
   subscribeUserWishlistPlaces,
   syncUserWishlistToShared,
-  togglePlaceFavorite as toggleFirestorePlaceFavorite,
-  updatePlaceDetails as updateFirestorePlaceDetails,
+  togglePlaceFavorite as toggleTursoPlaceFavorite,
+  updatePlaceDetails as updateTursoPlaceDetails,
   updatePlaceMapsUrl,
   updatePlacePromoUrl,
   updatePlaceTagsAndLocation,
@@ -44,7 +44,7 @@ import {
   type UpdatePlaceDetailsInput,
   type UpdatePlaceTagsAndLocationInput,
   type UpdateReviewInput,
-} from './placesService';
+} from './tursoService';
 
 export { clearFirestoreReadCaches, migrateLegacyHamburgerCategories, syncUserWishlistToShared };
 
@@ -59,23 +59,15 @@ export function isLocalDeviceRecord(ownerId?: string | null): boolean {
 
 function mergePlaces(cloudPlaces: PlaceItem[], localPlaces: PlaceItem[]): PlaceItem[] {
   const map = new Map<string, PlaceItem>();
-  for (const item of localPlaces) {
-    map.set(item.id, item);
-  }
-  for (const item of cloudPlaces) {
-    map.set(item.id, item);
-  }
+  for (const item of localPlaces) map.set(item.id, item);
+  for (const item of cloudPlaces) map.set(item.id, item);
   return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 function mergeReviews(cloudReviews: ReviewItem[], localReviews: ReviewItem[]): ReviewItem[] {
   const map = new Map<string, ReviewItem>();
-  for (const item of localReviews) {
-    map.set(item.id, item);
-  }
-  for (const item of cloudReviews) {
-    map.set(item.id, item);
-  }
+  for (const item of localReviews) map.set(item.id, item);
+  for (const item of cloudReviews) map.set(item.id, item);
   return Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -89,12 +81,8 @@ export function subscribeUserWishlistPlaceIds(
   }
   return subscribeUserWishlistPlaces(
     actor.uid,
-    (items) => {
-      onData(new Set(items.map((p) => p.id)));
-    },
-    () => {
-      onData(new Set());
-    }
+    (items) => onData(new Set(items.map((p) => p.id))),
+    () => onData(new Set())
   );
 }
 
@@ -112,13 +100,9 @@ export function subscribeUserOrLocalPlaces(
     const emit = () => {
       if (sharedReady || wishlistReady) {
         const map = new Map<string, PlaceItem>();
-        for (const item of sharedPlaces) {
-          map.set(item.id, item);
-        }
+        for (const item of sharedPlaces) map.set(item.id, item);
         for (const item of wishlistPlaces) {
-          if (!map.has(item.id)) {
-            map.set(item.id, item);
-          }
+          if (!map.has(item.id)) map.set(item.id, item);
         }
         onData(Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt));
       }
@@ -132,11 +116,8 @@ export function subscribeUserOrLocalPlaces(
       },
       (err) => {
         sharedReady = true;
-        if (wishlistReady) {
-          emit();
-        } else {
-          onError(err);
-        }
+        if (wishlistReady) emit();
+        else onError(err);
       }
     );
 
@@ -149,9 +130,7 @@ export function subscribeUserOrLocalPlaces(
       },
       (err) => {
         wishlistReady = true;
-        if (sharedReady) {
-          emit();
-        }
+        if (sharedReady) emit();
         onError(err);
       }
     );
@@ -181,11 +160,8 @@ export function subscribeUserOrLocalPlaces(
     },
     (err) => {
       cloudReady = true;
-      if (localReady && localPlaces.length > 0) {
-        emit();
-      } else {
-        onError(err);
-      }
+      if (localReady && localPlaces.length > 0) emit();
+      else onError(err);
     }
   );
 
@@ -237,11 +213,8 @@ export function subscribeUserOrLocalPlaceReviews(
     },
     (err) => {
       cloudReady = true;
-      if (localReady && localReviews.length > 0) {
-        emit();
-      } else {
-        onError(err);
-      }
+      if (localReady && localReviews.length > 0) emit();
+      else onError(err);
     }
   );
 
@@ -284,7 +257,7 @@ export async function toggleFavoritePlace(
   if (!actor) {
     throw new Error('Favorilere eklemek için giriş yapın.');
   }
-  return toggleFirestorePlaceFavorite(actor.uid, place, desiredFavorite);
+  return toggleTursoPlaceFavorite(actor.uid, place, desiredFavorite);
 }
 
 export async function createPlace(
@@ -343,7 +316,7 @@ export async function updatePlaceDetails(
   isWishlist?: boolean
 ): Promise<void> {
   if (actor) {
-    return updateFirestorePlaceDetails(placeId, input, actor.uid, isWishlist);
+    return updateTursoPlaceDetails(placeId, input, actor.uid, isWishlist);
   }
   return updateLocalPlaceDetails(placeId, input);
 }
@@ -413,11 +386,11 @@ export async function removePlace(
 
 export async function exportBackup(actor: CloudActor | null | undefined) {
   if (actor) {
-    return exportFirestoreBackup(actor.uid);
+    return exportTursoBackup();
   }
   const [cloud, local] = await Promise.all([
-    exportFirestoreBackup().catch(() => ({
-      version: 5,
+    exportTursoBackup().catch(() => ({
+      version: 6,
       exportedAt: new Date().toISOString(),
       places: [] as PlaceItem[],
       reviews: [] as ReviewItem[],
@@ -434,7 +407,7 @@ export async function exportBackup(actor: CloudActor | null | undefined) {
   for (const r of cloud.reviews) reviewMap.set(r.id, r);
 
   return {
-    version: 5,
+    version: 6,
     exportedAt: new Date().toISOString(),
     places: Array.from(placeMap.values()),
     reviews: Array.from(reviewMap.values()),
@@ -446,7 +419,7 @@ export async function importBackup(
   jsonText: string
 ): Promise<number> {
   if (actor) {
-    return importBackupToFirestore(actor.uid, actor.authorName, jsonText);
+    return importBackupToTurso(jsonText);
   }
   return importBackupToLocal(jsonText);
 }

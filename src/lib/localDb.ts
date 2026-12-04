@@ -9,7 +9,7 @@ import {
   computeReviewAggregates,
   normalizeCategory,
   normalizeCuisineTags,
-} from './placesService';
+} from './tursoService';
 
 export interface LegacyLocalPlace {
   id: string;

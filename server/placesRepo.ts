@@ -1,0 +1,1747 @@
+import type { Client, Row } from '@libsql/client';
+import { HttpError } from './httpUtils';
+import { ensureTursoSchema } from './turso';
+import {
+  assertValidDocId,
+  generateServerId,
+  normalizeCategory,
+  normalizeComment,
+  normalizeCoord,
+  normalizeCuisineTags,
+  normalizeImageDataUrl,
+  normalizeName,
+  normalizeOptionalRating,
+  normalizePhotoList,
+  normalizeRating,
+  normalizeSafeUrl,
+  normalizeTimestamp,
+  SERVER_LIMITS,
+} from './validators';
+
+export interface PlaceDto {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  name: string;
+  category: string;
+  visitStatus: 'visited' | 'wishlist';
+  cuisineType: string;
+  cuisineTypes: string[];
+  locationArea: string;
+  lat: number | null;
+  lng: number | null;
+  mapsUrl: string;
+  promoUrl?: string;
+  extraInfo?: string;
+  coverImage: string;
+  latestComment: string;
+  avgRating: number;
+  reviewCount: number;
+  ratingSum: number;
+  avgPriceRating?: number;
+  priceRatingCount?: number;
+  priceRatingSum?: number;
+  visitorCount?: number;
+  hiddenByCount?: number;
+  hasReceipt?: boolean;
+  likeCount?: number;
+  favoriteCount?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ReviewDto {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  placeId: string;
+  rating: 1 | 2 | 3 | 4 | 5;
+  priceRating?: 1 | 2 | 3 | 4 | 5;
+  comment: string;
+  photos: string[];
+  receiptImage?: string;
+  receiptNote?: string;
+  likeCount?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function parseJsonStringArray(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
+  const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
+  const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
+  const reviewCount = Number(row.review_count || 0);
+  const visitStatus = row.visit_status === 'wishlist' && reviewCount === 0 ? 'wishlist' : 'visited';
+  const favoriteCount =
+    typeof favoriteCountOverride === 'number'
+      ? Math.max(0, favoriteCountOverride)
+      : Number(row.favorite_count || 0);
+
+  return {
+    id: String(row.id),
+    ownerId: String(row.owner_id || ''),
+    authorName: String(row.author_name || 'Kullanıcı'),
+    name: String(row.name || ''),
+    category: normalizeCategory(row.category),
+    visitStatus,
+    cuisineType,
+    cuisineTypes,
+    locationArea: String(row.location_area || ''),
+    lat: typeof row.lat === 'number' && Number.isFinite(row.lat) ? row.lat : null,
+    lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
+    mapsUrl: String(row.maps_url || ''),
+    promoUrl: String(row.promo_url || ''),
+    extraInfo: String(row.extra_info || ''),
+    coverImage: String(row.cover_image || ''),
+    latestComment: String(row.latest_comment || ''),
+    avgRating: Number(row.avg_rating || 0),
+    reviewCount,
+    ratingSum: Number(row.rating_sum || 0),
+    avgPriceRating: Number(row.avg_price_rating || 0),
+    priceRatingCount: Number(row.price_rating_count || 0),
+    priceRatingSum: Number(row.price_rating_sum || 0),
+    visitorCount: Number(row.visitor_count || 0),
+    hiddenByCount: 0,
+    hasReceipt: Boolean(row.has_receipt),
+    likeCount: Math.max(0, Number(row.like_count || 0)),
+    favoriteCount,
+    createdAt: Number(row.created_at || Date.now()),
+    updatedAt: Number(row.updated_at || Date.now()),
+  };
+}
+
+function rowToWishlistPlace(row: Row): PlaceDto {
+  const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
+  const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
+  return {
+    id: String(row.place_id),
+    ownerId: String(row.owner_id || row.user_id || ''),
+    authorName: String(row.author_name || 'Kullanıcı'),
+    name: String(row.name || ''),
+    category: normalizeCategory(row.category),
+    visitStatus: 'wishlist',
+    cuisineType,
+    cuisineTypes,
+    locationArea: String(row.location_area || ''),
+    lat: typeof row.lat === 'number' && Number.isFinite(row.lat) ? row.lat : null,
+    lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
+    mapsUrl: String(row.maps_url || ''),
+    promoUrl: String(row.promo_url || ''),
+    extraInfo: String(row.extra_info || ''),
+    coverImage: String(row.cover_image || ''),
+    latestComment: String(row.latest_comment || ''),
+    avgRating: 0,
+    reviewCount: 0,
+    ratingSum: 0,
+    avgPriceRating: 0,
+    priceRatingCount: 0,
+    priceRatingSum: 0,
+    visitorCount: 0,
+    hiddenByCount: 0,
+    hasReceipt: false,
+    likeCount: 0,
+    favoriteCount: 0,
+    createdAt: Number(row.created_at || Date.now()),
+    updatedAt: Number(row.updated_at || Date.now()),
+  };
+}
+
+function rowToReview(row: Row): ReviewDto {
+  const photos = normalizePhotoList(parseJsonStringArray(row.photos_json));
+  const priceRating = normalizeOptionalRating(
+    typeof row.price_rating === 'number' ? Number(row.price_rating) : undefined
+  );
+  const receiptImage = String(row.receipt_image || '');
+  const receiptNote = String(row.receipt_note || '');
+
+  return {
+    id: String(row.id),
+    ownerId: String(row.owner_id || ''),
+    authorName: String(row.author_name || 'Kullanıcı'),
+    placeId: String(row.place_id),
+    rating: normalizeRating(Number(row.rating), 5),
+    ...(priceRating ? { priceRating } : {}),
+    comment: String(row.comment || ''),
+    photos,
+    ...(receiptImage ? { receiptImage } : {}),
+    ...(receiptNote ? { receiptNote } : {}),
+    likeCount: Math.max(0, Number(row.like_count || 0)),
+    createdAt: Number(row.created_at || Date.now()),
+    updatedAt: Number(row.updated_at || Date.now()),
+  };
+}
+
+async function recomputePlaceAggregates(
+  client: Client,
+  placeId: string,
+  now = Date.now(),
+  preserveUpdatedAt = false
+): Promise<PlaceDto | null> {
+  const placeRes = await client.execute({
+    sql: `SELECT * FROM places WHERE id = ?`,
+    args: [placeId],
+  });
+  const placeRow = placeRes.rows[0];
+  if (!placeRow) return null;
+
+  const revRes = await client.execute({
+    sql: `SELECT * FROM reviews WHERE place_id = ? ORDER BY created_at DESC`,
+    args: [placeId],
+  });
+  const reviews = revRes.rows.map(rowToReview);
+
+  const reviewCount = reviews.length;
+  const ratingSum = reviews.reduce((acc, r) => acc + r.rating, 0);
+  const avgRating = reviewCount > 0 ? Math.round((ratingSum / reviewCount) * 100) / 100 : 0;
+
+  const priceReviews = reviews.filter((r) => typeof r.priceRating === 'number');
+  const priceRatingCount = priceReviews.length;
+  const priceRatingSum = priceReviews.reduce((acc, r) => acc + (r.priceRating || 0), 0);
+  const avgPriceRating =
+    priceRatingCount > 0 ? Math.round((priceRatingSum / priceRatingCount) * 100) / 100 : 0;
+
+  const visitorCount = new Set(reviews.map((r) => r.ownerId).filter(Boolean)).size;
+  const hasReceipt = reviews.some((r) => Boolean(r.receiptImage || r.receiptNote)) ? 1 : 0;
+  const likeCount = reviews.reduce((acc, r) => acc + Math.max(0, r.likeCount || 0), 0);
+  const latestComment = reviews[0]?.comment ?? '';
+  const fallbackCover = String(placeRow.cover_image || '');
+  const coverImage = reviews.find((r) => r.photos.length > 0)?.photos[0] ?? fallbackCover;
+  const nextVisitStatus = reviewCount > 0 ? 'visited' : 'wishlist';
+  const nextUpdatedAt = preserveUpdatedAt ? Number(placeRow.updated_at || now) : now;
+
+  await client.execute({
+    sql: `UPDATE places
+          SET avg_rating = ?,
+              review_count = ?,
+              rating_sum = ?,
+              avg_price_rating = ?,
+              price_rating_count = ?,
+              price_rating_sum = ?,
+              visitor_count = ?,
+              has_receipt = ?,
+              like_count = ?,
+              latest_comment = ?,
+              cover_image = ?,
+              visit_status = ?,
+              updated_at = ?
+          WHERE id = ?`,
+    args: [
+      avgRating,
+      reviewCount,
+      ratingSum,
+      avgPriceRating,
+      priceRatingCount,
+      priceRatingSum,
+      visitorCount,
+      hasReceipt,
+      likeCount,
+      latestComment,
+      coverImage,
+      nextVisitStatus,
+      nextUpdatedAt,
+      placeId,
+    ],
+  });
+
+  const favRes = await client.execute({
+    sql: `SELECT COUNT(*) AS cnt FROM place_favorites WHERE place_id = ?`,
+    args: [placeId],
+  });
+  const favCount = Number(favRes.rows[0]?.cnt || 0);
+
+  const refreshed = await client.execute({
+    sql: `SELECT * FROM places WHERE id = ?`,
+    args: [placeId],
+  });
+  return refreshed.rows[0] ? rowToPlace(refreshed.rows[0], favCount) : null;
+}
+
+export interface BootstrapPayload {
+  places: PlaceDto[];
+  myWishlistPlaces: PlaceDto[];
+  myFavoritePlaceIds: string[];
+  myReviewedPlaceIds: string[];
+  myLikedReviewKeys: string[];
+}
+
+export async function getBootstrapData(userId?: string | null): Promise<BootstrapPayload> {
+  const client = await ensureTursoSchema();
+
+  const placesQuery = client.execute({
+    sql: `SELECT p.*, COALESCE(fc.cnt, 0) AS favorite_count
+          FROM places p
+          LEFT JOIN (
+            SELECT place_id, COUNT(*) AS cnt
+            FROM place_favorites
+            GROUP BY place_id
+          ) fc ON fc.place_id = p.id
+          ORDER BY p.updated_at DESC`,
+    args: [],
+  });
+
+  if (!userId) {
+    const res = await placesQuery;
+    return {
+      places: res.rows.map((row) => rowToPlace(row)),
+      myWishlistPlaces: [],
+      myFavoritePlaceIds: [],
+      myReviewedPlaceIds: [],
+      myLikedReviewKeys: [],
+    };
+  }
+
+  const [placesRes, wishlistRes, favRes, reviewedRes, likesRes] = await Promise.all([
+    placesQuery,
+    client.execute({
+      sql: `SELECT * FROM user_wishlist WHERE user_id = ? ORDER BY updated_at DESC`,
+      args: [userId],
+    }),
+    client.execute({
+      sql: `SELECT place_id FROM place_favorites WHERE user_id = ?`,
+      args: [userId],
+    }),
+    client.execute({
+      sql: `SELECT DISTINCT place_id FROM reviews WHERE owner_id = ?`,
+      args: [userId],
+    }),
+    client.execute({
+      sql: `SELECT place_id, review_id FROM review_likes WHERE user_id = ?`,
+      args: [userId],
+    }),
+  ]);
+
+  return {
+    places: placesRes.rows.map((row) => rowToPlace(row)),
+    myWishlistPlaces: wishlistRes.rows.map(rowToWishlistPlace),
+    myFavoritePlaceIds: favRes.rows.map((r) => String(r.place_id)),
+    myReviewedPlaceIds: reviewedRes.rows.map((r) => String(r.place_id)),
+    myLikedReviewKeys: likesRes.rows.map((r) => `${String(r.place_id)}:${String(r.review_id)}`),
+  };
+}
+
+export async function getPlaceReviews(placeIdRaw: string): Promise<ReviewDto[]> {
+  const placeId = assertValidDocId(placeIdRaw, 'mekân');
+  const client = await ensureTursoSchema();
+  const res = await client.execute({
+    sql: `SELECT * FROM reviews WHERE place_id = ? ORDER BY created_at DESC`,
+    args: [placeId],
+  });
+  return res.rows.map(rowToReview);
+}
+
+export interface CreatePlacePayload {
+  name?: unknown;
+  category?: unknown;
+  visitStatus?: unknown;
+  cuisineType?: unknown;
+  cuisineTypes?: unknown;
+  locationArea?: unknown;
+  lat?: unknown;
+  lng?: unknown;
+  mapsUrl?: unknown;
+  promoUrl?: unknown;
+  extraInfo?: unknown;
+  initialRating?: unknown;
+  initialPriceRating?: unknown;
+  initialComment?: unknown;
+  photos?: unknown;
+  receiptImage?: unknown;
+  receiptNote?: unknown;
+  isFavorite?: unknown;
+}
+
+export async function createPlace(
+  userId: string,
+  authorName: string,
+  input: CreatePlacePayload
+): Promise<{ placeId: string; place: PlaceDto }> {
+  const client = await ensureTursoSchema();
+  const placeId = generateServerId();
+  const now = Date.now();
+  const visitStatus: 'visited' | 'wishlist' =
+    input.visitStatus === 'wishlist' ? 'wishlist' : 'visited';
+
+  const cleanName = normalizeName(input.name);
+  const cleanCategory = normalizeCategory(input.category);
+  const { cuisineTypes, cuisineType } = normalizeCuisineTags(input.cuisineTypes, input.cuisineType);
+  const cleanArea =
+    typeof input.locationArea === 'string'
+      ? input.locationArea.trim().slice(0, SERVER_LIMITS.LOCATION_AREA_MAX)
+      : '';
+  const cleanLat = normalizeCoord(input.lat, -90, 90);
+  const cleanLng = normalizeCoord(input.lng, -180, 180);
+  const cleanMapsUrl = normalizeSafeUrl(input.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+  const cleanPromoUrl = normalizeSafeUrl(input.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+  const cleanExtraInfo =
+    typeof input.extraInfo === 'string'
+      ? input.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
+      : '';
+  const cleanPhotos = normalizePhotoList(input.photos);
+  const coverImage = cleanPhotos[0] || '';
+  const cleanCommentRaw =
+    typeof input.initialComment === 'string'
+      ? input.initialComment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
+      : '';
+
+  if (visitStatus === 'wishlist') {
+    await client.batch(
+      [
+        {
+          sql: `INSERT INTO places (
+                  id, owner_id, author_name, name, category, visit_status,
+                  cuisine_type, cuisine_types_json, location_area, lat, lng,
+                  maps_url, promo_url, extra_info, cover_image, latest_comment,
+                  avg_rating, review_count, rating_sum, avg_price_rating,
+                  price_rating_count, price_rating_sum, visitor_count,
+                  has_receipt, like_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
+          args: [
+            placeId,
+            userId,
+            authorName,
+            cleanName,
+            cleanCategory,
+            cuisineType,
+            JSON.stringify(cuisineTypes),
+            cleanArea,
+            cleanLat,
+            cleanLng,
+            cleanMapsUrl,
+            cleanPromoUrl,
+            cleanExtraInfo,
+            coverImage,
+            cleanCommentRaw,
+            now,
+            now,
+          ],
+        },
+        {
+          sql: `INSERT INTO user_wishlist (
+                  user_id, place_id, owner_id, author_name, name, category,
+                  cuisine_type, cuisine_types_json, location_area, lat, lng,
+                  maps_url, promo_url, extra_info, cover_image, latest_comment,
+                  created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            userId,
+            placeId,
+            userId,
+            authorName,
+            cleanName,
+            cleanCategory,
+            cuisineType,
+            JSON.stringify(cuisineTypes),
+            cleanArea,
+            cleanLat,
+            cleanLng,
+            cleanMapsUrl,
+            cleanPromoUrl,
+            cleanExtraInfo,
+            coverImage,
+            cleanCommentRaw,
+            now,
+            now,
+          ],
+        },
+      ],
+      'write'
+    );
+
+    const place: PlaceDto = {
+      id: placeId,
+      ownerId: userId,
+      authorName,
+      name: cleanName,
+      category: cleanCategory,
+      visitStatus: 'wishlist',
+      cuisineType,
+      cuisineTypes,
+      locationArea: cleanArea,
+      lat: cleanLat,
+      lng: cleanLng,
+      mapsUrl: cleanMapsUrl,
+      promoUrl: cleanPromoUrl,
+      extraInfo: cleanExtraInfo,
+      coverImage,
+      latestComment: cleanCommentRaw,
+      avgRating: 0,
+      reviewCount: 0,
+      ratingSum: 0,
+      avgPriceRating: 0,
+      priceRatingCount: 0,
+      priceRatingSum: 0,
+      visitorCount: 0,
+      hiddenByCount: 0,
+      hasReceipt: false,
+      likeCount: 0,
+      favoriteCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    return { placeId, place };
+  }
+
+  const reviewId = generateServerId();
+  const rating = normalizeRating(input.initialRating, 5);
+  const priceRating = normalizeOptionalRating(input.initialPriceRating);
+  const finalComment =
+    cleanCommentRaw.length >= SERVER_LIMITS.COMMENT_MIN ? cleanCommentRaw : 'Ziyaret notu';
+  const cleanReceiptImage = normalizeImageDataUrl(input.receiptImage);
+  const cleanReceiptNote =
+    typeof input.receiptNote === 'string'
+      ? input.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
+      : '';
+  const hasReceipt = Boolean(cleanReceiptImage || cleanReceiptNote) ? 1 : 0;
+  const wantFavorite = input.isFavorite === true;
+
+  const statements = [
+    {
+      sql: `INSERT INTO places (
+              id, owner_id, author_name, name, category, visit_status,
+              cuisine_type, cuisine_types_json, location_area, lat, lng,
+              maps_url, promo_url, extra_info, cover_image, latest_comment,
+              avg_rating, review_count, rating_sum, avg_price_rating,
+              price_rating_count, price_rating_sum, visitor_count,
+              has_receipt, like_count, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
+      args: [
+        placeId,
+        userId,
+        authorName,
+        cleanName,
+        cleanCategory,
+        cuisineType,
+        JSON.stringify(cuisineTypes),
+        cleanArea,
+        cleanLat,
+        cleanLng,
+        cleanMapsUrl,
+        cleanPromoUrl,
+        cleanExtraInfo,
+        coverImage,
+        finalComment,
+        rating,
+        rating,
+        priceRating ?? 0,
+        priceRating ? 1 : 0,
+        priceRating ?? 0,
+        hasReceipt,
+        now,
+        now,
+      ],
+    },
+    {
+      sql: `INSERT INTO reviews (
+              id, place_id, owner_id, author_name, rating, price_rating,
+              comment, photos_json, receipt_image, receipt_note, like_count,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      args: [
+        reviewId,
+        placeId,
+        userId,
+        authorName,
+        rating,
+        priceRating ?? null,
+        finalComment,
+        JSON.stringify(cleanPhotos),
+        cleanReceiptImage,
+        cleanReceiptNote,
+        now,
+        now,
+      ],
+    },
+  ];
+
+  if (wantFavorite) {
+    statements.push({
+      sql: `INSERT OR IGNORE INTO place_favorites (place_id, user_id, created_at) VALUES (?, ?, ?)`,
+      args: [placeId, userId, now],
+    });
+  }
+
+  await client.batch(statements, 'write');
+
+  const place: PlaceDto = {
+    id: placeId,
+    ownerId: userId,
+    authorName,
+    name: cleanName,
+    category: cleanCategory,
+    visitStatus: 'visited',
+    cuisineType,
+    cuisineTypes,
+    locationArea: cleanArea,
+    lat: cleanLat,
+    lng: cleanLng,
+    mapsUrl: cleanMapsUrl,
+    promoUrl: cleanPromoUrl,
+    extraInfo: cleanExtraInfo,
+    coverImage,
+    latestComment: finalComment,
+    avgRating: rating,
+    reviewCount: 1,
+    ratingSum: rating,
+    avgPriceRating: priceRating ?? 0,
+    priceRatingCount: priceRating ? 1 : 0,
+    priceRatingSum: priceRating ?? 0,
+    visitorCount: 1,
+    hiddenByCount: 0,
+    hasReceipt: Boolean(hasReceipt),
+    likeCount: 0,
+    favoriteCount: wantFavorite ? 1 : 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return { placeId, place };
+}
+
+export async function updatePlace(
+  userId: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(payload.placeId, 'mekân');
+  const mode = typeof payload.mode === 'string' ? payload.mode : '';
+  const isWishlist = payload.isWishlist === true;
+  const now = Date.now();
+
+  const [placeRes, wishRes] = await Promise.all([
+    client.execute({ sql: `SELECT * FROM places WHERE id = ?`, args: [placeId] }),
+    client.execute({
+      sql: `SELECT * FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+      args: [userId, placeId],
+    }),
+  ]);
+  const placeRow = placeRes.rows[0];
+  const wishRow = wishRes.rows[0];
+
+  if (!placeRow && !wishRow) {
+    throw new HttpError(404, 'Mekân kaydı bulunamadı.');
+  }
+
+  const canWriteShared = Boolean(placeRow);
+
+  if (mode === 'mapsUrl') {
+    const cleanMapsUrl = normalizeSafeUrl(payload.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+    const statements = [];
+    if (canWriteShared) {
+      statements.push({
+        sql: `UPDATE places SET maps_url = ?, updated_at = ? WHERE id = ?`,
+        args: [cleanMapsUrl, now, placeId],
+      });
+    }
+    if (wishRow || isWishlist) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET maps_url = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [cleanMapsUrl, now, userId, placeId],
+      });
+    }
+    if (statements.length > 0) await client.batch(statements, 'write');
+    return;
+  }
+
+  if (mode === 'promoUrl') {
+    const cleanPromoUrl = normalizeSafeUrl(payload.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+    const statements = [];
+    if (canWriteShared) {
+      statements.push({
+        sql: `UPDATE places SET promo_url = ?, updated_at = ? WHERE id = ?`,
+        args: [cleanPromoUrl, now, placeId],
+      });
+    }
+    if (wishRow || isWishlist) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET promo_url = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [cleanPromoUrl, now, userId, placeId],
+      });
+    }
+    if (statements.length > 0) await client.batch(statements, 'write');
+    return;
+  }
+
+  if (mode === 'metadata') {
+    const hasCuisine = 'cuisineTypes' in payload || 'cuisineType' in payload;
+    const { cuisineTypes, cuisineType } = hasCuisine
+      ? normalizeCuisineTags(payload.cuisineTypes, payload.cuisineType)
+      : { cuisineTypes: [], cuisineType: '' };
+    const hasArea = 'locationArea' in payload && typeof payload.locationArea === 'string';
+    const cleanArea = hasArea
+      ? String(payload.locationArea).trim().slice(0, SERVER_LIMITS.LOCATION_AREA_MAX)
+      : '';
+    const hasCategory = typeof payload.category === 'string' && payload.category.trim().length > 0;
+    const cleanCategory = hasCategory ? normalizeCategory(payload.category) : undefined;
+    const hasLatLng = 'lat' in payload || 'lng' in payload;
+    const cleanLat = normalizeCoord(payload.lat, -90, 90);
+    const cleanLng = normalizeCoord(payload.lng, -180, 180);
+
+    const buildMetaUpdate = (table: 'places' | 'user_wishlist') => {
+      const sets: string[] = ['updated_at = ?'];
+      const args: Array<string | number | null> = [now];
+      if (hasCuisine) {
+        sets.push('cuisine_type = ?', 'cuisine_types_json = ?');
+        args.push(cuisineType, JSON.stringify(cuisineTypes));
+      }
+      if (hasArea) {
+        sets.push('location_area = ?');
+        args.push(cleanArea);
+      }
+      if (cleanCategory !== undefined) {
+        sets.push('category = ?');
+        args.push(cleanCategory);
+      }
+      if (hasLatLng) {
+        sets.push('lat = ?', 'lng = ?');
+        args.push(cleanLat, cleanLng);
+      }
+      if (table === 'places') {
+        args.push(placeId);
+        return { sql: `UPDATE places SET ${sets.join(', ')} WHERE id = ?`, args };
+      }
+      args.push(userId, placeId);
+      return {
+        sql: `UPDATE user_wishlist SET ${sets.join(', ')} WHERE user_id = ? AND place_id = ?`,
+        args,
+      };
+    };
+
+    const statements = [];
+    if (canWriteShared) statements.push(buildMetaUpdate('places'));
+    if (wishRow || isWishlist) statements.push(buildMetaUpdate('user_wishlist'));
+    if (statements.length > 0) await client.batch(statements, 'write');
+    return;
+  }
+
+  if (mode === 'details') {
+    const cleanExtraInfo =
+      typeof payload.extraInfo === 'string'
+        ? payload.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
+        : '';
+    const cleanPromoUrl =
+      'promoUrl' in payload
+        ? normalizeSafeUrl(payload.promoUrl, SERVER_LIMITS.PROMO_URL_MAX)
+        : undefined;
+    const cleanName =
+      typeof payload.name === 'string' && payload.name.trim().length >= SERVER_LIMITS.NAME_MIN
+        ? payload.name.trim().slice(0, SERVER_LIMITS.NAME_MAX)
+        : undefined;
+    const cleanCategory =
+      typeof payload.category === 'string' && payload.category.trim()
+        ? normalizeCategory(payload.category)
+        : undefined;
+
+    const applyToTable = (table: 'places' | 'user_wishlist') => {
+      const sets: string[] = ['extra_info = ?', 'updated_at = ?'];
+      const args: Array<string | number | null> = [cleanExtraInfo, now];
+      if (cleanPromoUrl !== undefined) {
+        sets.push('promo_url = ?');
+        args.push(cleanPromoUrl);
+      }
+      if (cleanName !== undefined) {
+        sets.push('name = ?');
+        args.push(cleanName);
+      }
+      if (cleanCategory !== undefined) {
+        sets.push('category = ?');
+        args.push(cleanCategory);
+      }
+      if (table === 'places') {
+        args.push(placeId);
+        return { sql: `UPDATE places SET ${sets.join(', ')} WHERE id = ?`, args };
+      }
+      args.push(userId, placeId);
+      return {
+        sql: `UPDATE user_wishlist SET ${sets.join(', ')} WHERE user_id = ? AND place_id = ?`,
+        args,
+      };
+    };
+
+    const statements = [];
+    if (canWriteShared) statements.push(applyToTable('places'));
+    if (wishRow || isWishlist) statements.push(applyToTable('user_wishlist'));
+    if (statements.length > 0) await client.batch(statements, 'write');
+    return;
+  }
+
+  throw new HttpError(400, 'Geçersiz güncelleme modu.');
+}
+
+export async function deletePlace(
+  userId: string,
+  placeIdRaw: string,
+  isWishlist = false
+): Promise<void> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(placeIdRaw, 'mekân');
+
+  const [placeRes, wishRes] = await Promise.all([
+    client.execute({ sql: `SELECT id, owner_id, review_count FROM places WHERE id = ?`, args: [placeId] }),
+    client.execute({
+      sql: `SELECT place_id FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+      args: [userId, placeId],
+    }),
+  ]);
+
+  const placeRow = placeRes.rows[0];
+  const wishRow = wishRes.rows[0];
+  const isOwnerOfShared = Boolean(placeRow && String(placeRow.owner_id) === userId);
+  const sharedReviewCount = Number(placeRow?.review_count || 0);
+
+  if (!isOwnerOfShared && !wishRow) {
+    throw new HttpError(403, 'Yalnızca kendi eklediğiniz mekânı veya istek listenizdeki kaydı silebilirsiniz.');
+  }
+
+  const statements = [];
+  if (wishRow) {
+    statements.push({
+      sql: `DELETE FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+      args: [userId, placeId],
+    });
+  }
+
+  // Delete shared place if the caller owns it AND either it's not strictly a wishlist removal on a reviewed place
+  if (isOwnerOfShared && (!isWishlist || sharedReviewCount === 0)) {
+    statements.push(
+      { sql: `DELETE FROM review_likes WHERE place_id = ?`, args: [placeId] },
+      { sql: `DELETE FROM place_favorites WHERE place_id = ?`, args: [placeId] },
+      { sql: `DELETE FROM reviews WHERE place_id = ?`, args: [placeId] },
+      { sql: `DELETE FROM places WHERE id = ?`, args: [placeId] }
+    );
+  }
+
+  if (statements.length > 0) {
+    await client.batch(statements, 'write');
+  }
+}
+
+export async function addReviewToPlace(
+  userId: string,
+  authorName: string,
+  payload: Record<string, unknown>
+): Promise<{ review: ReviewDto; place: PlaceDto | null }> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(payload.placeId, 'mekân');
+  const placeRes = await client.execute({ sql: `SELECT id FROM places WHERE id = ?`, args: [placeId] });
+  if (!placeRes.rows[0]) {
+    throw new HttpError(404, 'Değerlendirilecek mekân bulunamadı.');
+  }
+
+  const reviewId = generateServerId();
+  const now = Date.now();
+  const rating = normalizeRating(payload.rating, 5);
+  const priceRating = normalizeOptionalRating(payload.priceRating);
+  const comment = normalizeComment(payload.comment, true);
+  const photos = normalizePhotoList(payload.photos);
+  const receiptImage = normalizeImageDataUrl(payload.receiptImage);
+  const receiptNote =
+    typeof payload.receiptNote === 'string'
+      ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
+      : '';
+
+  await client.batch(
+    [
+      {
+        sql: `INSERT INTO reviews (
+                id, place_id, owner_id, author_name, rating, price_rating,
+                comment, photos_json, receipt_image, receipt_note, like_count,
+                created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        args: [
+          reviewId,
+          placeId,
+          userId,
+          authorName,
+          rating,
+          priceRating ?? null,
+          comment,
+          JSON.stringify(photos),
+          receiptImage,
+          receiptNote,
+          now,
+          now,
+        ],
+      },
+      {
+        sql: `DELETE FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+        args: [userId, placeId],
+      },
+    ],
+    'write'
+  );
+
+  const updatedPlace = await recomputePlaceAggregates(client, placeId, now);
+  return {
+    review: {
+      id: reviewId,
+      ownerId: userId,
+      authorName,
+      placeId,
+      rating,
+      ...(priceRating ? { priceRating } : {}),
+      comment,
+      photos,
+      ...(receiptImage ? { receiptImage } : {}),
+      ...(receiptNote ? { receiptNote } : {}),
+      likeCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+    place: updatedPlace,
+  };
+}
+
+export async function updateReviewInPlace(
+  userId: string,
+  payload: Record<string, unknown>
+): Promise<{ place: PlaceDto | null }> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(payload.placeId, 'mekân');
+  const reviewId = assertValidDocId(payload.reviewId, 'yorum');
+
+  const existingRes = await client.execute({
+    sql: `SELECT * FROM reviews WHERE id = ? AND place_id = ?`,
+    args: [reviewId, placeId],
+  });
+  const existing = existingRes.rows[0];
+  if (!existing) {
+    throw new HttpError(404, 'Güncellenecek yorum bulunamadı.');
+  }
+  if (String(existing.owner_id) !== userId) {
+    throw new HttpError(403, 'Yalnızca kendi yorumunuzu düzenleyebilirsiniz.');
+  }
+
+  const now = Date.now();
+  const rating = normalizeRating(payload.rating, 5);
+  const priceRating = normalizeOptionalRating(payload.priceRating);
+  const comment = normalizeComment(payload.comment, true);
+  const photos = normalizePhotoList(payload.photos);
+  const receiptImage = normalizeImageDataUrl(payload.receiptImage);
+  const receiptNote =
+    typeof payload.receiptNote === 'string'
+      ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
+      : '';
+
+  await client.execute({
+    sql: `UPDATE reviews
+          SET rating = ?,
+              price_rating = ?,
+              comment = ?,
+              photos_json = ?,
+              receipt_image = ?,
+              receipt_note = ?,
+              updated_at = ?
+          WHERE id = ? AND place_id = ?`,
+    args: [
+      rating,
+      priceRating ?? null,
+      comment,
+      JSON.stringify(photos),
+      receiptImage,
+      receiptNote,
+      now,
+      reviewId,
+      placeId,
+    ],
+  });
+
+  const place = await recomputePlaceAggregates(client, placeId, now);
+  return { place };
+}
+
+export async function deleteReviewFromPlace(
+  userId: string,
+  placeIdRaw: string,
+  reviewIdRaw: string
+): Promise<{ place: PlaceDto | null }> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(placeIdRaw, 'mekân');
+  const reviewId = assertValidDocId(reviewIdRaw, 'yorum');
+
+  const existingRes = await client.execute({
+    sql: `SELECT owner_id FROM reviews WHERE id = ? AND place_id = ?`,
+    args: [reviewId, placeId],
+  });
+  const existing = existingRes.rows[0];
+  if (!existing) {
+    throw new HttpError(404, 'Silinecek yorum bulunamadı.');
+  }
+  if (String(existing.owner_id) !== userId) {
+    throw new HttpError(403, 'Yalnızca kendi yorumunuzu silebilirsiniz.');
+  }
+
+  await client.batch(
+    [
+      { sql: `DELETE FROM review_likes WHERE review_id = ?`, args: [reviewId] },
+      { sql: `DELETE FROM reviews WHERE id = ? AND place_id = ?`, args: [reviewId, placeId] },
+    ],
+    'write'
+  );
+
+  const place = await recomputePlaceAggregates(client, placeId, Date.now());
+  return { place };
+}
+
+export async function togglePlaceFavorite(
+  userId: string,
+  placeIdRaw: string,
+  desiredFavorite?: boolean
+): Promise<{ favorited: boolean; favoriteCount: number; favoriteIds: string[] }> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(placeIdRaw, 'mekân');
+
+  const [placeRes, existingFavRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT id, visit_status, review_count FROM places WHERE id = ?`,
+      args: [placeId],
+    }),
+    client.execute({
+      sql: `SELECT 1 AS ok FROM place_favorites WHERE place_id = ? AND user_id = ?`,
+      args: [placeId, userId],
+    }),
+  ]);
+
+  const placeRow = placeRes.rows[0];
+  if (!placeRow) {
+    throw new HttpError(404, 'Favoriye eklenecek mekân bulunamadı.');
+  }
+  const isWishlist = placeRow.visit_status === 'wishlist' && Number(placeRow.review_count || 0) === 0;
+  if (isWishlist) {
+    throw new HttpError(400, 'Yalnızca gidilen mekânlar favorilere eklenebilir.');
+  }
+
+  const currentlyFavorited = existingFavRes.rows.length > 0;
+  const targetFavorited =
+    typeof desiredFavorite === 'boolean' ? desiredFavorite : !currentlyFavorited;
+
+  if (targetFavorited !== currentlyFavorited) {
+    if (targetFavorited) {
+      await client.execute({
+        sql: `INSERT OR IGNORE INTO place_favorites (place_id, user_id, created_at) VALUES (?, ?, ?)`,
+        args: [placeId, userId, Date.now()],
+      });
+    } else {
+      await client.execute({
+        sql: `DELETE FROM place_favorites WHERE place_id = ? AND user_id = ?`,
+        args: [placeId, userId],
+      });
+    }
+  }
+
+  const [countRes, userFavsRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT COUNT(*) AS cnt FROM place_favorites WHERE place_id = ?`,
+      args: [placeId],
+    }),
+    client.execute({
+      sql: `SELECT place_id FROM place_favorites WHERE user_id = ?`,
+      args: [userId],
+    }),
+  ]);
+
+  return {
+    favorited: targetFavorited,
+    favoriteCount: Number(countRes.rows[0]?.cnt || 0),
+    favoriteIds: userFavsRes.rows.map((r) => String(r.place_id)),
+  };
+}
+
+export async function toggleReviewLike(
+  userId: string,
+  placeIdRaw: string,
+  reviewIdRaw: string,
+  desiredLiked?: boolean
+): Promise<{ liked: boolean; likeCount: number; placeLikeCount: number; likedKeys: string[] }> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(placeIdRaw, 'mekân');
+  const reviewId = assertValidDocId(reviewIdRaw, 'yorum');
+
+  const [reviewRes, existingLikeRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT id, owner_id FROM reviews WHERE id = ? AND place_id = ?`,
+      args: [reviewId, placeId],
+    }),
+    client.execute({
+      sql: `SELECT 1 AS ok FROM review_likes WHERE review_id = ? AND user_id = ?`,
+      args: [reviewId, userId],
+    }),
+  ]);
+
+  const reviewRow = reviewRes.rows[0];
+  if (!reviewRow) {
+    throw new HttpError(404, 'Beğenilecek yorum bulunamadı.');
+  }
+  if (String(reviewRow.owner_id) === userId) {
+    throw new HttpError(400, 'Kendi yorumunuzu beğenemezsiniz.');
+  }
+
+  const currentlyLiked = existingLikeRes.rows.length > 0;
+  const targetLiked = typeof desiredLiked === 'boolean' ? desiredLiked : !currentlyLiked;
+
+  if (targetLiked !== currentlyLiked) {
+    if (targetLiked) {
+      await client.execute({
+        sql: `INSERT OR IGNORE INTO review_likes (review_id, place_id, user_id, created_at) VALUES (?, ?, ?, ?)`,
+        args: [reviewId, placeId, userId, Date.now()],
+      });
+    } else {
+      await client.execute({
+        sql: `DELETE FROM review_likes WHERE review_id = ? AND user_id = ?`,
+        args: [reviewId, userId],
+      });
+    }
+  }
+
+  await client.batch(
+    [
+      {
+        sql: `UPDATE reviews
+              SET like_count = (SELECT COUNT(*) FROM review_likes WHERE review_id = ?)
+              WHERE id = ?`,
+        args: [reviewId, reviewId],
+      },
+      {
+        sql: `UPDATE places
+              SET like_count = (SELECT COALESCE(SUM(like_count), 0) FROM reviews WHERE place_id = ?)
+              WHERE id = ?`,
+        args: [placeId, placeId],
+      },
+    ],
+    'write'
+  );
+
+  const [revCntRes, placeCntRes, userLikesRes] = await Promise.all([
+    client.execute({ sql: `SELECT like_count FROM reviews WHERE id = ?`, args: [reviewId] }),
+    client.execute({ sql: `SELECT like_count FROM places WHERE id = ?`, args: [placeId] }),
+    client.execute({
+      sql: `SELECT place_id, review_id FROM review_likes WHERE user_id = ?`,
+      args: [userId],
+    }),
+  ]);
+
+  return {
+    liked: targetLiked,
+    likeCount: Number(revCntRes.rows[0]?.like_count || 0),
+    placeLikeCount: Number(placeCntRes.rows[0]?.like_count || 0),
+    likedKeys: userLikesRes.rows.map((r) => `${String(r.place_id)}:${String(r.review_id)}`),
+  };
+}
+
+export async function addOrMarkWishlist(
+  userId: string,
+  authorName: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  const client = await ensureTursoSchema();
+  const mode = payload.mode === 'revertVisited' ? 'revertVisited' : 'addExisting';
+  const source = (payload.place || payload) as Record<string, unknown>;
+  const placeId = assertValidDocId(source.id ?? payload.placeId, 'mekân');
+  const now = Date.now();
+
+  const rawName = typeof source.name === 'string' ? source.name.trim() : '';
+  const cleanName = (rawName.length >= SERVER_LIMITS.NAME_MIN ? rawName : 'Mekan').slice(
+    0,
+    SERVER_LIMITS.NAME_MAX
+  );
+  const cleanCategory = normalizeCategory(source.category);
+  const { cuisineTypes, cuisineType } = normalizeCuisineTags(
+    source.cuisineTypes,
+    source.cuisineType
+  );
+  const cleanArea =
+    typeof source.locationArea === 'string'
+      ? source.locationArea.trim().slice(0, SERVER_LIMITS.LOCATION_AREA_MAX)
+      : '';
+  const cleanLat = normalizeCoord(source.lat, -90, 90);
+  const cleanLng = normalizeCoord(source.lng, -180, 180);
+  const cleanMapsUrl = normalizeSafeUrl(source.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+  const cleanPromoUrl = normalizeSafeUrl(source.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+  const cleanExtraInfo =
+    typeof source.extraInfo === 'string'
+      ? source.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
+      : '';
+  const cleanCover = normalizeImageDataUrl(source.coverImage);
+
+  if (mode === 'revertVisited') {
+    await client.batch(
+      [
+        {
+          sql: `DELETE FROM place_favorites WHERE place_id = ? AND user_id = ?`,
+          args: [placeId, userId],
+        },
+        {
+          sql: `DELETE FROM review_likes WHERE review_id IN (SELECT id FROM reviews WHERE place_id = ? AND owner_id = ?)`,
+          args: [placeId, userId],
+        },
+        {
+          sql: `DELETE FROM reviews WHERE place_id = ? AND owner_id = ?`,
+          args: [placeId, userId],
+        },
+      ],
+      'write'
+    );
+    await recomputePlaceAggregates(client, placeId, now);
+  }
+
+  await client.execute({
+    sql: `INSERT INTO user_wishlist (
+            user_id, place_id, owner_id, author_name, name, category,
+            cuisine_type, cuisine_types_json, location_area, lat, lng,
+            maps_url, promo_url, extra_info, cover_image, latest_comment,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+          ON CONFLICT(user_id, place_id) DO UPDATE SET
+            name = excluded.name,
+            category = excluded.category,
+            cuisine_type = excluded.cuisine_type,
+            cuisine_types_json = excluded.cuisine_types_json,
+            location_area = excluded.location_area,
+            lat = excluded.lat,
+            lng = excluded.lng,
+            maps_url = excluded.maps_url,
+            promo_url = excluded.promo_url,
+            extra_info = excluded.extra_info,
+            cover_image = excluded.cover_image,
+            updated_at = excluded.updated_at`,
+    args: [
+      userId,
+      placeId,
+      userId,
+      authorName,
+      cleanName,
+      cleanCategory,
+      cuisineType,
+      JSON.stringify(cuisineTypes),
+      cleanArea,
+      cleanLat,
+      cleanLng,
+      cleanMapsUrl,
+      cleanPromoUrl,
+      cleanExtraInfo,
+      cleanCover,
+      now,
+      now,
+    ],
+  });
+}
+
+export async function removeFromWishlist(userId: string, placeIdRaw: string): Promise<void> {
+  const client = await ensureTursoSchema();
+  const placeId = assertValidDocId(placeIdRaw, 'mekân');
+  await client.execute({
+    sql: `DELETE FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+    args: [userId, placeId],
+  });
+}
+
+export async function getMigrationCounts(userId?: string | null): Promise<{
+  placesCount: number;
+  reviewsCount: number;
+  favoritesCount: number;
+  myFavoritesCount: number;
+  myWishlistCount: number;
+}> {
+  const client = await ensureTursoSchema();
+  const [pRes, rRes, fRes, myFRes, myWRes] = await Promise.all([
+    client.execute({ sql: `SELECT COUNT(*) AS cnt FROM places`, args: [] }),
+    client.execute({ sql: `SELECT COUNT(*) AS cnt FROM reviews`, args: [] }),
+    client.execute({ sql: `SELECT COUNT(*) AS cnt FROM place_favorites`, args: [] }),
+    userId
+      ? client.execute({
+          sql: `SELECT COUNT(*) AS cnt FROM place_favorites WHERE user_id = ?`,
+          args: [userId],
+        })
+      : Promise.resolve({ rows: [{ cnt: 0 }] }),
+    userId
+      ? client.execute({
+          sql: `SELECT COUNT(*) AS cnt FROM user_wishlist WHERE user_id = ?`,
+          args: [userId],
+        })
+      : Promise.resolve({ rows: [{ cnt: 0 }] }),
+  ]);
+
+  return {
+    placesCount: Number(pRes.rows[0]?.cnt || 0),
+    reviewsCount: Number(rRes.rows[0]?.cnt || 0),
+    favoritesCount: Number(fRes.rows[0]?.cnt || 0),
+    myFavoritesCount: Number(myFRes.rows[0]?.cnt || 0),
+    myWishlistCount: Number(myWRes.rows[0]?.cnt || 0),
+  };
+}
+
+export interface MigrationChunkInput {
+  places?: Array<Record<string, unknown>>;
+  reviews?: Array<Record<string, unknown>>;
+  wishlistPlaces?: Array<Record<string, unknown>>;
+  favoritePlaceIds?: unknown[];
+  likedReviewKeys?: unknown[];
+}
+
+export async function migrateChunkToTurso(
+  userId: string,
+  authorName: string,
+  chunk: MigrationChunkInput
+): Promise<{
+  placesUpserted: number;
+  reviewsUpserted: number;
+  wishlistUpserted: number;
+  favoritesUpserted: number;
+  reviewLikesUpserted: number;
+}> {
+  const client = await ensureTursoSchema();
+  const now = Date.now();
+  const affectedPlaceIds = new Set<string>();
+
+  let placesUpserted = 0;
+  let reviewsUpserted = 0;
+  let wishlistUpserted = 0;
+  let favoritesUpserted = 0;
+  let reviewLikesUpserted = 0;
+
+  const placesList = Array.isArray(chunk.places) ? chunk.places.slice(0, 25) : [];
+  if (placesList.length > 0) {
+    const placeStmts = [];
+    for (const raw of placesList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const placeId = assertValidDocId(raw.id, 'mekân');
+      const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+      if (rawName.length < SERVER_LIMITS.NAME_MIN) continue;
+
+      const ownerId =
+        typeof raw.ownerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.ownerId)
+          ? raw.ownerId
+          : userId;
+      const pAuthor =
+        typeof raw.authorName === 'string' && raw.authorName.trim()
+          ? raw.authorName.trim().slice(0, SERVER_LIMITS.AUTHOR_NAME_MAX)
+          : authorName;
+      const cleanName = rawName.slice(0, SERVER_LIMITS.NAME_MAX);
+      const cleanCategory = normalizeCategory(raw.category);
+      const { cuisineTypes, cuisineType } = normalizeCuisineTags(raw.cuisineTypes, raw.cuisineType);
+      const cleanArea =
+        typeof raw.locationArea === 'string'
+          ? raw.locationArea.trim().slice(0, SERVER_LIMITS.LOCATION_AREA_MAX)
+          : '';
+      const cleanLat = normalizeCoord(raw.lat, -90, 90);
+      const cleanLng = normalizeCoord(raw.lng, -180, 180);
+      const cleanMapsUrl = normalizeSafeUrl(raw.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+      const cleanPromoUrl = normalizeSafeUrl(raw.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+      const cleanExtraInfo =
+        typeof raw.extraInfo === 'string'
+          ? raw.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
+          : '';
+      const cleanCover = normalizeImageDataUrl(raw.coverImage);
+      const cleanComment =
+        typeof raw.latestComment === 'string'
+          ? raw.latestComment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
+          : '';
+      const reviewCount = Math.max(0, Math.round(Number(raw.reviewCount || 0)));
+      const visitStatus = raw.visitStatus === 'wishlist' && reviewCount === 0 ? 'wishlist' : 'visited';
+      const avgRating = Number(raw.avgRating || 0);
+      const ratingSum = Number(raw.ratingSum || 0);
+      const avgPriceRating = Number(raw.avgPriceRating || 0);
+      const priceRatingCount = Math.max(0, Math.round(Number(raw.priceRatingCount || 0)));
+      const priceRatingSum = Number(raw.priceRatingSum || 0);
+      const visitorCount = Math.max(0, Math.round(Number(raw.visitorCount || 0)));
+      const hasReceipt = raw.hasReceipt === true ? 1 : 0;
+      const likeCount = Math.max(0, Math.round(Number(raw.likeCount || 0)));
+      const createdAt = normalizeTimestamp(raw.createdAt, now);
+      const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
+
+      placeStmts.push({
+        sql: `INSERT INTO places (
+                id, owner_id, author_name, name, category, visit_status,
+                cuisine_type, cuisine_types_json, location_area, lat, lng,
+                maps_url, promo_url, extra_info, cover_image, latest_comment,
+                avg_rating, review_count, rating_sum, avg_price_rating,
+                price_rating_count, price_rating_sum, visitor_count,
+                has_receipt, like_count, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                category = excluded.category,
+                cuisine_type = excluded.cuisine_type,
+                cuisine_types_json = excluded.cuisine_types_json,
+                location_area = excluded.location_area,
+                lat = excluded.lat,
+                lng = excluded.lng,
+                maps_url = excluded.maps_url,
+                promo_url = excluded.promo_url,
+                extra_info = excluded.extra_info,
+                cover_image = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image ELSE places.cover_image END
+              WHERE places.updated_at <= excluded.updated_at`,
+        args: [
+          placeId,
+          ownerId,
+          pAuthor,
+          cleanName,
+          cleanCategory,
+          visitStatus,
+          cuisineType,
+          JSON.stringify(cuisineTypes),
+          cleanArea,
+          cleanLat,
+          cleanLng,
+          cleanMapsUrl,
+          cleanPromoUrl,
+          cleanExtraInfo,
+          cleanCover,
+          cleanComment,
+          avgRating,
+          reviewCount,
+          ratingSum,
+          avgPriceRating,
+          priceRatingCount,
+          priceRatingSum,
+          visitorCount,
+          hasReceipt,
+          likeCount,
+          createdAt,
+          updatedAt,
+        ],
+      });
+      affectedPlaceIds.add(placeId);
+      placesUpserted += 1;
+    }
+
+    if (placeStmts.length > 0) {
+      await client.batch(placeStmts, 'write');
+    }
+  }
+
+  const reviewsList = Array.isArray(chunk.reviews) ? chunk.reviews.slice(0, 100) : [];
+  if (reviewsList.length > 0) {
+    const revStmts = [];
+    for (const raw of reviewsList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const reviewId = assertValidDocId(raw.id, 'yorum');
+      const placeId = assertValidDocId(raw.placeId, 'mekân');
+      const ownerId =
+        typeof raw.ownerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.ownerId)
+          ? raw.ownerId
+          : userId;
+      const rAuthor =
+        typeof raw.authorName === 'string' && raw.authorName.trim()
+          ? raw.authorName.trim().slice(0, SERVER_LIMITS.AUTHOR_NAME_MAX)
+          : authorName;
+      const rating = normalizeRating(raw.rating, 5);
+      const priceRating = normalizeOptionalRating(raw.priceRating);
+      const rawComment =
+        typeof raw.comment === 'string'
+          ? raw.comment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
+          : '';
+      const comment = rawComment.length >= SERVER_LIMITS.COMMENT_MIN ? rawComment : 'Ziyaret notu';
+      const photos = normalizePhotoList(raw.photos);
+      const receiptImage = normalizeImageDataUrl(raw.receiptImage);
+      const receiptNote =
+        typeof raw.receiptNote === 'string'
+          ? raw.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
+          : '';
+      const likeCount = Math.max(0, Math.round(Number(raw.likeCount || 0)));
+      const createdAt = normalizeTimestamp(raw.createdAt, now);
+      const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
+
+      revStmts.push({
+        sql: `INSERT INTO reviews (
+                id, place_id, owner_id, author_name, rating, price_rating,
+                comment, photos_json, receipt_image, receipt_note, like_count,
+                created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                rating = excluded.rating,
+                price_rating = excluded.price_rating,
+                comment = excluded.comment,
+                photos_json = excluded.photos_json,
+                receipt_image = excluded.receipt_image,
+                receipt_note = excluded.receipt_note,
+                like_count = MAX(reviews.like_count, excluded.like_count),
+                updated_at = MAX(reviews.updated_at, excluded.updated_at)`,
+        args: [
+          reviewId,
+          placeId,
+          ownerId,
+          rAuthor,
+          rating,
+          priceRating ?? null,
+          comment,
+          JSON.stringify(photos),
+          receiptImage,
+          receiptNote,
+          likeCount,
+          createdAt,
+          updatedAt,
+        ],
+      });
+      affectedPlaceIds.add(placeId);
+      reviewsUpserted += 1;
+    }
+
+    if (revStmts.length > 0) {
+      await client.batch(revStmts, 'write');
+    }
+  }
+
+  for (const pid of affectedPlaceIds) {
+    await recomputePlaceAggregates(client, pid, now, true);
+  }
+
+  const wishlistList = Array.isArray(chunk.wishlistPlaces) ? chunk.wishlistPlaces.slice(0, 100) : [];
+  if (wishlistList.length > 0) {
+    const wishStmts = [];
+    for (const raw of wishlistList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const placeId = assertValidDocId(raw.id, 'mekân');
+      const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+      const cleanName = (rawName.length >= SERVER_LIMITS.NAME_MIN ? rawName : 'Mekan').slice(
+        0,
+        SERVER_LIMITS.NAME_MAX
+      );
+      const cleanCategory = normalizeCategory(raw.category);
+      const { cuisineTypes, cuisineType } = normalizeCuisineTags(raw.cuisineTypes, raw.cuisineType);
+      const cleanArea =
+        typeof raw.locationArea === 'string'
+          ? raw.locationArea.trim().slice(0, SERVER_LIMITS.LOCATION_AREA_MAX)
+          : '';
+      const cleanLat = normalizeCoord(raw.lat, -90, 90);
+      const cleanLng = normalizeCoord(raw.lng, -180, 180);
+      const cleanMapsUrl = normalizeSafeUrl(raw.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+      const cleanPromoUrl = normalizeSafeUrl(raw.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+      const cleanExtraInfo =
+        typeof raw.extraInfo === 'string'
+          ? raw.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
+          : '';
+      const cleanCover = normalizeImageDataUrl(raw.coverImage);
+      const cleanComment =
+        typeof raw.latestComment === 'string'
+          ? raw.latestComment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
+          : '';
+      const createdAt = normalizeTimestamp(raw.createdAt, now);
+      const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
+
+      wishStmts.push({
+        sql: `INSERT INTO user_wishlist (
+                user_id, place_id, owner_id, author_name, name, category,
+                cuisine_type, cuisine_types_json, location_area, lat, lng,
+                maps_url, promo_url, extra_info, cover_image, latest_comment,
+                created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(user_id, place_id) DO NOTHING`,
+        args: [
+          userId,
+          placeId,
+          userId,
+          authorName,
+          cleanName,
+          cleanCategory,
+          cuisineType,
+          JSON.stringify(cuisineTypes),
+          cleanArea,
+          cleanLat,
+          cleanLng,
+          cleanMapsUrl,
+          cleanPromoUrl,
+          cleanExtraInfo,
+          cleanCover,
+          cleanComment,
+          createdAt,
+          updatedAt,
+        ],
+      });
+      wishlistUpserted += 1;
+    }
+
+    if (wishStmts.length > 0) {
+      await client.batch(wishStmts, 'write');
+    }
+  }
+
+  const favIds = Array.isArray(chunk.favoritePlaceIds) ? chunk.favoritePlaceIds.slice(0, 500) : [];
+  if (favIds.length > 0) {
+    const favStmts = [];
+    for (const id of favIds) {
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) continue;
+      favStmts.push({
+        sql: `INSERT OR IGNORE INTO place_favorites (place_id, user_id, created_at)
+              SELECT id, ?, ? FROM places WHERE id = ? AND NOT (visit_status = 'wishlist' AND review_count = 0)`,
+        args: [userId, now, id],
+      });
+      favoritesUpserted += 1;
+    }
+    if (favStmts.length > 0) {
+      await client.batch(favStmts, 'write');
+    }
+  }
+
+  const likedKeys = Array.isArray(chunk.likedReviewKeys) ? chunk.likedReviewKeys.slice(0, 500) : [];
+  if (likedKeys.length > 0) {
+    const likeStmts = [];
+    for (const k of likedKeys) {
+      if (typeof k !== 'string' || !/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(k)) {
+        continue;
+      }
+      const [placeId, reviewId] = k.split(':');
+      likeStmts.push({
+        sql: `INSERT OR IGNORE INTO review_likes (review_id, place_id, user_id, created_at)
+              SELECT id, place_id, ?, ? FROM reviews WHERE id = ? AND place_id = ? AND owner_id != ?`,
+        args: [userId, now, reviewId, placeId, userId],
+      });
+      reviewLikesUpserted += 1;
+    }
+    if (likeStmts.length > 0) {
+      await client.batch(likeStmts, 'write');
+    }
+  }
+
+  return {
+    placesUpserted,
+    reviewsUpserted,
+    wishlistUpserted,
+    favoritesUpserted,
+    reviewLikesUpserted,
+  };
+}
+
+export async function exportBackupData(userId?: string | null): Promise<{
+  version: number;
+  exportedAt: string;
+  places: PlaceDto[];
+  reviews: ReviewDto[];
+}> {
+  const client = await ensureTursoSchema();
+  const [placesRes, reviewsRes, wishlistRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT p.*, COALESCE(fc.cnt, 0) AS favorite_count
+            FROM places p
+            LEFT JOIN (
+              SELECT place_id, COUNT(*) AS cnt FROM place_favorites GROUP BY place_id
+            ) fc ON fc.place_id = p.id
+            ORDER BY p.updated_at DESC`,
+      args: [],
+    }),
+    client.execute({ sql: `SELECT * FROM reviews ORDER BY created_at DESC`, args: [] }),
+    userId
+      ? client.execute({
+          sql: `SELECT * FROM user_wishlist WHERE user_id = ? ORDER BY updated_at DESC`,
+          args: [userId],
+        })
+      : Promise.resolve({ rows: [] }),
+  ]);
+
+  const placeMap = new Map<string, PlaceDto>();
+  for (const row of placesRes.rows) {
+    const p = rowToPlace(row);
+    placeMap.set(p.id, p);
+  }
+  for (const row of wishlistRes.rows) {
+    const wp = rowToWishlistPlace(row);
+    if (!placeMap.has(wp.id)) {
+      placeMap.set(wp.id, wp);
+    }
+  }
+
+  return {
+    version: 6,
+    exportedAt: new Date().toISOString(),
+    places: Array.from(placeMap.values()),
+    reviews: reviewsRes.rows.map(rowToReview),
+  };
+}
+
+export async function importBackupData(
+  userId: string,
+  authorName: string,
+  places: Array<Record<string, unknown>>,
+  reviews: Array<Record<string, unknown>>
+): Promise<number> {
+  const reviewsByPlace = new Map<string, Array<Record<string, unknown>>>();
+  for (const r of reviews) {
+    if (r && typeof r.placeId === 'string' && typeof r.comment === 'string') {
+      const list = reviewsByPlace.get(r.placeId) || [];
+      list.push(r);
+      reviewsByPlace.set(r.placeId, list);
+    }
+  }
+
+  let imported = 0;
+  for (const p of places) {
+    if (!p || typeof p.name !== 'string' || p.name.trim().length < SERVER_LIMITS.NAME_MIN) continue;
+    const oldId = typeof p.id === 'string' ? p.id : '';
+    const related = reviewsByPlace.get(oldId) || [];
+    const firstRev = related[0];
+    const isWishlist = p.visitStatus === 'wishlist' && related.length === 0;
+    const comment = String(
+      firstRev?.comment || p.latestComment || (isWishlist ? '' : 'Ziyaret notu')
+    ).trim();
+    const avgRating = Number(p.avgRating || 0);
+    const derivedRating =
+      normalizeOptionalRating(firstRev?.rating) ||
+      (avgRating >= 4.5 ? 5 : avgRating >= 3.5 ? 4 : avgRating >= 2.5 ? 3 : avgRating >= 1.5 ? 2 : 1);
+    const avgPrice = Number(p.avgPriceRating || 0);
+    const derivedPrice =
+      normalizeOptionalRating(firstRev?.priceRating) ||
+      (avgPrice > 0
+        ? avgPrice >= 4.5
+          ? 5
+          : avgPrice >= 3.5
+            ? 4
+            : avgPrice >= 2.5
+              ? 3
+              : avgPrice >= 1.5
+                ? 2
+                : 1
+        : undefined);
+
+    const { placeId } = await createPlace(userId, authorName, {
+      name: p.name,
+      category: p.category,
+      visitStatus: isWishlist ? 'wishlist' : 'visited',
+      cuisineType: p.cuisineType,
+      cuisineTypes: p.cuisineTypes,
+      locationArea: p.locationArea,
+      lat: p.lat,
+      lng: p.lng,
+      mapsUrl: p.mapsUrl,
+      promoUrl: p.promoUrl,
+      extraInfo: p.extraInfo,
+      initialRating: derivedRating,
+      initialPriceRating: isWishlist ? undefined : derivedPrice,
+      initialComment: isWishlist ? comment : comment.length >= 2 ? comment : 'Ziyaret notu',
+      photos: Array.isArray(firstRev?.photos)
+        ? firstRev.photos
+        : p.coverImage
+          ? [p.coverImage]
+          : [],
+      receiptImage: firstRev?.receiptImage,
+      receiptNote: firstRev?.receiptNote,
+    });
+
+    for (const extraRev of related.slice(1)) {
+      await addReviewToPlace(userId, authorName, {
+        placeId,
+        rating: extraRev.rating,
+        priceRating: extraRev.priceRating,
+        comment:
+          typeof extraRev.comment === 'string' && extraRev.comment.trim().length >= 2
+            ? extraRev.comment
+            : 'Ziyaret notu',
+        photos: extraRev.photos,
+        receiptImage: extraRev.receiptImage,
+        receiptNote: extraRev.receiptNote,
+      });
+    }
+
+    imported += 1;
+  }
+
+  return imported;
+}

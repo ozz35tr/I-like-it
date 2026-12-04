@@ -25,6 +25,7 @@ import {
   Check,
   CloudUpload,
   Compass,
+  Database,
   Download,
   ExternalLink,
   Heart,
@@ -46,6 +47,7 @@ import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { ChefHatWordmark, GourmandLogo } from './components/GourmandLogo';
+import { MigrationModal } from './components/MigrationModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaceCard } from './components/PlaceCard';
 import { PlaceDetailSheet } from './components/PlaceDetailSheet';
@@ -84,11 +86,11 @@ import {
 import {
   countLegacyPersonalCloudPlaces,
   findUserReviewedPlaceIds,
-  importBackupToFirestore,
+  importBackupToTurso,
   migrateLegacyPersonalCloudToShared,
   resolveSafeAuthorName,
   type UserReviewLookupCacheEntry,
-} from './lib/placesService';
+} from './lib/tursoService';
 import {
   PRODUCT_TYPE_PRESETS,
   getCategoryLabel,
@@ -224,6 +226,7 @@ export default function App() {
   const [detailPlace, setDetailPlace] = useState<PlaceItem | null>(null);
   const [detailDraftOptions, setDetailDraftOptions] = useState<SelectExistingPlaceOptions | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showMigrationModal, setShowMigrationModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [togglingWishlistId, setTogglingWishlistId] = useState<string | null>(null);
   const [togglingFavoriteId, setTogglingFavoriteId] = useState<string | null>(null);
@@ -611,14 +614,18 @@ export default function App() {
 
   useEffect(() => {
     const hasOverlayOpen =
-      showAddModal || authModalOpen || Boolean(liveDetailPlace) || Boolean(pendingDeletePlace);
+      showAddModal ||
+      showMigrationModal ||
+      authModalOpen ||
+      Boolean(liveDetailPlace) ||
+      Boolean(pendingDeletePlace);
     if (!hasOverlayOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [showAddModal, authModalOpen, liveDetailPlace, pendingDeletePlace]);
+  }, [showAddModal, showMigrationModal, authModalOpen, liveDetailPlace, pendingDeletePlace]);
 
   const handleCloseDetailPlace = () => {
     setDetailPlace(null);
@@ -989,11 +996,7 @@ export default function App() {
 
       if (localLegacyCount > 0) {
         const localPayload = await exportLocalBackup();
-        const importedLocal = await importBackupToFirestore(
-          actor.uid,
-          actor.authorName,
-          JSON.stringify(localPayload)
-        );
+        const importedLocal = await importBackupToTurso(JSON.stringify(localPayload));
         await clearLegacyLocalDatabase();
         setLocalLegacyCount(0);
         totalMoved += importedLocal;
@@ -1023,7 +1026,10 @@ export default function App() {
     } else {
       setSortField(field);
       setSortDir(
-        field === 'rating' || field === 'price' || field === 'date'
+        field === 'rating' ||
+          field === 'price' ||
+          field === 'date' ||
+          field === 'mostFavorited'
           ? 'desc'
           : 'asc'
       );
@@ -1354,6 +1360,13 @@ export default function App() {
           if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
           return a.name.localeCompare(b.name, 'tr');
         }
+        case 'mostFavorited': {
+          const favA = a.favoriteCount ?? 0;
+          const favB = b.favoriteCount ?? 0;
+          if (favA !== favB) return (favA - favB) * factor;
+          if (b.avgRating !== a.avgRating) return b.avgRating - a.avgRating;
+          return a.name.localeCompare(b.name, 'tr');
+        }
         case 'location': {
           const locA = a.locationArea || a.mapsUrl || '';
           const locB = b.locationArea || b.mapsUrl || '';
@@ -1476,6 +1489,16 @@ export default function App() {
               <Upload className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span className="hidden lg:inline">Yükle</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowMigrationModal(true)}
+              title="Turso Veritabanı Aktarımı"
+              aria-label="Turso Veritabanı Aktarımı"
+              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-medium shrink-0 transition-colors"
+            >
+              <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <span className="hidden xl:inline">Turso Aktarımı</span>
+            </button>
 
             <button
               type="button"
@@ -1592,6 +1615,18 @@ export default function App() {
                   >
                     <Upload className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span>Yedek Yükle</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setShowMigrationModal(true);
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-left"
+                  >
+                    <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    <span>Turso Aktarımı</span>
                   </button>
                 </div>
               )}
@@ -2256,6 +2291,7 @@ export default function App() {
                     ['date', 'Tarih'],
                     ['rating', 'Lokanta Puanı'],
                     ['price', 'Fiyat Puanı'],
+                    ['mostFavorited', 'En Çok Favorilenenler'],
                     ['name', 'Mekan Adı'],
                     ['product', 'Ürün Çeşidi'],
                     ['location', 'Bölge'],
@@ -2282,6 +2318,9 @@ export default function App() {
                             active ? 'text-emerald-300 dark:text-emerald-700' : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         />
+                      )}
+                      {field === 'mostFavorited' && (
+                        <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 shrink-0" />
                       )}
                       <span>{label}</span>
                       {active ? (
@@ -2454,6 +2493,20 @@ export default function App() {
           onDeleted={handleCloseDetailPlace}
         />
       )}
+
+      <MigrationModal
+        open={showMigrationModal}
+        actor={actor}
+        unverifiedEmail={unverifiedUser?.email ?? null}
+        onRequestSignIn={() => openAuthModal('login')}
+        onClose={() => setShowMigrationModal(false)}
+        onCompleted={(summary) => {
+          setNotice(
+            `${summary.placesUpserted} mekân ve ${summary.reviewsUpserted} yorum Turso'ya aktarıldı.`
+          );
+          window.setTimeout(() => setNotice(null), 3500);
+        }}
+      />
 
       <AuthModal
         open={authModalOpen}

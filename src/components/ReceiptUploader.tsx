@@ -44,7 +44,7 @@ export const ReceiptUploader: React.FC<ReceiptUploaderProps> = ({
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200">
           <Receipt className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
           <span>
-            Adisyon / Fiş / Ödeme Belgesi{' '}
+            Adisyon / Fiş / Fiyat Bilgisi{' '}
             <span className="font-normal text-slate-500 dark:text-zinc-400">(İsteğe Bağlı)</span>
           </span>
         </span>
