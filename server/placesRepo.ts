@@ -1,6 +1,6 @@
-import type { Client, Row } from '@libsql/client';
-import { HttpError } from './httpUtils';
-import { ensureTursoSchema } from './turso';
+import type { Client, Row } from '@libsql/client/http';
+import { HttpError } from './httpUtils.js';
+import { ensureTursoSchema } from './turso.js';
 import {
   assertValidDocId,
   generateServerId,
@@ -16,7 +16,7 @@ import {
   normalizeSafeUrl,
   normalizeTimestamp,
   SERVER_LIMITS,
-} from './validators';
+} from './validators.js';
 
 export interface PlaceDto {
   id: string;

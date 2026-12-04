@@ -1,5 +1,5 @@
-import { createClient, type Client } from '@libsql/client';
-import { HttpError } from './httpUtils';
+import { createClient, type Client } from '@libsql/client/http';
+import { HttpError } from './httpUtils.js';
 
 const globalForTurso = globalThis as unknown as {
   _tursoClient?: Client;
@@ -24,7 +24,7 @@ export function isTursoConfigured(): boolean {
   if (normalized.startsWith('https://') || normalized.startsWith('http://')) {
     return Boolean(authToken);
   }
-  return normalized.startsWith('file:');
+  return false;
 }
 
 export function getTursoClient(): Client {

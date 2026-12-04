@@ -11,13 +11,13 @@ import {
   handleReviewLikes,
   handleReviews,
   handleWishlist,
-} from './server/apiHandlers';
+} from './server/apiHandlers.js';
 import {
   handleAutofillPlace,
   handleResolveMapsLink,
   handleResolveSocialLink,
   handleReverseGeocode,
-} from './server/externalResolvers';
+} from './server/externalResolvers.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 

@@ -1,4 +1,4 @@
-import { optionalVerifiedActor, requireVerifiedActor } from './firebaseAuth';
+import { optionalVerifiedActor, requireVerifiedActor } from './firebaseAuth.js';
 import {
   getQueryParam,
   handleApiError,
@@ -7,7 +7,7 @@ import {
   sendJson,
   type UnifiedRequest,
   type UnifiedResponse,
-} from './httpUtils';
+} from './httpUtils.js';
 import {
   addOrMarkWishlist,
   addReviewToPlace,
@@ -27,8 +27,8 @@ import {
   updateReviewInPlace,
   type CreatePlacePayload,
   type MigrationChunkInput,
-} from './placesRepo';
-import { isTursoConfigured } from './turso';
+} from './placesRepo.js';
+import { isTursoConfigured } from './turso.js';
 
 const LARGE_BODY_LIMIT = 4 * 1024 * 1024; // 4 MB safe under Vercel 4.5 MB limit
 

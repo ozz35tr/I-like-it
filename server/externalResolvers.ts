@@ -1,5 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { getQueryParam, readJsonBody, sendJson, type UnifiedRequest, type UnifiedResponse } from './httpUtils';
+import { getQueryParam, readJsonBody, sendJson, type UnifiedRequest, type UnifiedResponse } from './httpUtils.js';
 
 const ALLOWED_MAPS_HOSTS = [
   'maps.app.goo.gl',

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { HttpError } from './httpUtils';
+import { HttpError } from './httpUtils.js';
 
 export const SERVER_LIMITS = {
   AUTHOR_NAME_MAX: 60,

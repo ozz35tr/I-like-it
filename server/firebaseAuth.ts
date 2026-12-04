@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { getBearerToken, HttpError, type UnifiedRequest } from './httpUtils';
+import { getBearerToken, HttpError, type UnifiedRequest } from './httpUtils.js';
 
 const FIREBASE_JWKS_URL = new URL(
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
