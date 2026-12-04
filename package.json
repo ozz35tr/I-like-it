@@ -4,11 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "rm -f server/*.js && tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "build": "vite build && esbuild server/*.ts --outdir=server --format=esm --platform=node",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist server.js server/*.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
