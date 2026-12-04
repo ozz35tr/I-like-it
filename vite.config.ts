@@ -18,6 +18,8 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'favicon.ico',
+          'gurme-touch-180-v3.png',
+          'gurme-favicon-v3.png',
           'apple-touch-icon.png',
           'apple-touch-icon-precomposed.png',
           'gurme-log-logo2.png',
