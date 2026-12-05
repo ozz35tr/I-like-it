@@ -2,10 +2,14 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, isInAppBrowser, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+    onClose: () => setShowIOSGuide(false),
+  });
 
   if (isInstalled) {
     return null;
@@ -40,6 +44,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
           typeof document !== 'undefined' &&
           createPortal(
             <div
+              ref={backdropRef}
               className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 dark:bg-black/70 backdrop-blur-sm sm:p-4"
               role="dialog"
               aria-modal="true"
@@ -47,14 +52,22 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
               onClick={() => setShowIOSGuide(false)}
             >
               <div
-                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[var(--app-surface)] p-6 pb-safe shadow-2xl border border-[var(--app-border)]"
+                ref={sheetRef}
+                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[var(--app-surface)] p-6 pb-safe shadow-2xl border border-[var(--app-border)] will-change-transform"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="sm:hidden pb-3 -mt-2 flex justify-center">
-                  <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+                <div
+                  {...dragHandlers}
+                  aria-label="Kapatmak için aşağı çekin"
+                  className="sm:hidden pb-3 -mt-2 flex justify-center touch-none cursor-grab active:cursor-grabbing select-none"
+                >
+                  <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
                 </div>
 
-                <div className="flex items-start justify-between gap-4">
+                <div
+                  {...dragHandlers}
+                  className="flex items-start justify-between gap-4 touch-none sm:touch-auto select-none sm:select-auto"
+                >
                   <h3 id="ios-install-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100">
                     iPhone’a Uygulama Olarak Ekle
                   </h3>

@@ -27,7 +27,7 @@ import {
   extractSharedMapsInput,
   resolveGoogleMapsLink,
 } from '../lib/mapsLink';
-import { fetchPlaceAutoFill } from '../lib/placeAutoFill';
+import { fetchPlaceAutoFill, type AutoFillPlaceCandidate } from '../lib/placeAutoFill';
 import { inferPlaceMetadataFromText, resolveSocialLink } from '../lib/socialLinkResolver';
 import { createPlace, type CloudActor } from '../lib/placeRepository';
 import {
@@ -45,6 +45,7 @@ import { PriceRatingInput } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
 import { ReceiptUploader } from './ReceiptUploader';
 import { StarRatingInput } from './StarRating';
+import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 
 export interface SelectExistingPlaceOptions {
   openReviewForm?: boolean;
@@ -116,6 +117,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const promoTouchedRef = useRef(false);
 
   const [autoFilling, setAutoFilling] = useState(false);
+  const [searchCandidates, setSearchCandidates] = useState<AutoFillPlaceCandidate[]>([]);
+  const [selectedCandidateIdx, setSelectedCandidateIdx] = useState<number | null>(null);
+  const [showCandidatesList, setShowCandidatesList] = useState(false);
   const [autoFillInfo, setAutoFillInfo] = useState<{
     filledLabels: string[];
     noteSnippet: string;
@@ -192,6 +196,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   };
 
   const [submitting, setSubmitting] = useState(false);
+  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+    onClose,
+    disabled: submitting,
+  });
   const [error, setError] = useState<string | null>(null);
   const [addingWishlistPlaceId, setAddingWishlistPlaceId] = useState<string | null>(null);
   const [overrideStrongDuplicate, setOverrideStrongDuplicate] = useState(false);
@@ -284,57 +292,67 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       source: 'name' | 'maps' | 'promo';
       sourceLabel: string;
       allowNameOverwrite?: boolean;
+      forceCandidateOverwrite?: boolean;
     }
   ): { filledLabels: string[]; noteSnippet: string } => {
     const current = latestFormRef.current;
     const filledLabels: string[] = [];
+    const force = Boolean(options.forceCandidateOverwrite);
 
     const nextName = data.name?.trim().slice(0, STORAGE_LIMITS.NAME_MAX) || '';
     if (
       nextName &&
-      (!current.name.trim() || (options.allowNameOverwrite && !nameTouchedRef.current))
+      (force || !current.name.trim() || (options.allowNameOverwrite && !nameTouchedRef.current))
     ) {
       autoFilledNameRef.current = nextName;
-      setName((prev) => (prev.trim() && !options.allowNameOverwrite ? prev : nextName));
+      nameTouchedRef.current = false;
+      setName((prev) => (prev.trim() && !options.allowNameOverwrite && !force ? prev : nextName));
       filledLabels.push('Mekan Adı');
     }
 
-    if (data.category && !categoryTouchedRef.current && current.category !== data.category) {
+    if (data.category && (force || (!categoryTouchedRef.current && current.category !== data.category))) {
+      categoryTouchedRef.current = false;
       setCategory(data.category);
       filledLabels.push('Mekan Türü');
     }
 
     const nextLocation = data.locationArea?.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX) || '';
-    if (nextLocation && !current.locationArea.trim() && !locationTouchedRef.current) {
-      setLocationArea((prev) => (prev.trim() ? prev : nextLocation));
+    if (nextLocation && (force || (!current.locationArea.trim() && !locationTouchedRef.current))) {
+      locationTouchedRef.current = false;
+      setLocationArea((prev) => (prev.trim() && !force ? prev : nextLocation));
       filledLabels.push('Bölge');
     }
 
     const nextCuisines = (data.cuisineTypes || []).slice(0, STORAGE_LIMITS.MAX_CUISINE_TYPES);
-    if (nextCuisines.length > 0 && current.selectedCuisines.length === 0 && !cuisinesTouchedRef.current) {
-      setSelectedCuisines((prev) => (prev.length > 0 ? prev : nextCuisines));
+    if (
+      nextCuisines.length > 0 &&
+      (force || (current.selectedCuisines.length === 0 && !cuisinesTouchedRef.current))
+    ) {
+      cuisinesTouchedRef.current = false;
+      setSelectedCuisines((prev) => (prev.length > 0 && !force ? prev : nextCuisines));
       filledLabels.push('Ürün Çeşidi');
     }
 
     const nextMaps = data.mapsUrl?.trim() || '';
-    if (nextMaps && !current.mapsInput.trim() && !mapsTouchedRef.current) {
+    if (nextMaps && (force || (!current.mapsInput.trim() && !mapsTouchedRef.current))) {
       autoFilledMapsUrlRef.current = nextMaps;
-      setMapsInput((prev) => (prev.trim() ? prev : nextMaps));
+      mapsTouchedRef.current = false;
+      setMapsInput((prev) => (prev.trim() && !force ? prev : nextMaps));
       filledLabels.push('Harita Linki');
     }
 
     const nextPromo = data.promoUrl?.trim() || '';
-    if (nextPromo && !current.promoInput.trim() && !promoTouchedRef.current) {
+    if (nextPromo && (force || (!current.promoInput.trim() && !promoTouchedRef.current))) {
       autoFilledPromoUrlRef.current = nextPromo;
-      setPromoInput((prev) => (prev.trim() ? prev : nextPromo));
+      promoTouchedRef.current = false;
+      setPromoInput((prev) => (prev.trim() && !force ? prev : nextPromo));
       filledLabels.push('Sosyal Medya');
     }
 
     if (
       typeof data.lat === 'number' &&
       typeof data.lng === 'number' &&
-      current.coords.lat === null &&
-      current.coords.lng === null
+      (force || (current.coords.lat === null && current.coords.lng === null))
     ) {
       setCoords({ lat: data.lat, lng: data.lng });
     }
@@ -346,16 +364,25 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     }
 
     if (filledLabels.length > 0 || snippet) {
-      setAutoFillInfo((prev) => ({
-        filledLabels: Array.from(
-          new Set([...(prev?.sourceLabel === options.sourceLabel ? prev.filledLabels : []), ...filledLabels])
-        ),
-        noteSnippet: snippet || prev?.noteSnippet || '',
+      setAutoFillInfo({
+        filledLabels: Array.from(new Set(filledLabels)),
+        noteSnippet: snippet,
         sourceLabel: options.sourceLabel,
-      }));
+      });
     }
 
     return { filledLabels, noteSnippet: snippet };
+  };
+
+  const handleSelectCandidate = (candidate: AutoFillPlaceCandidate, idx: number, sourceLabel = 'Google Arama') => {
+    setSelectedCandidateIdx(idx);
+    setShowCandidatesList(false);
+    applyAutoFillData(candidate, {
+      source: 'name',
+      sourceLabel,
+      allowNameOverwrite: true,
+      forceCandidateOverwrite: true,
+    });
   };
 
   const runSmartAutoFill = async (params: {
@@ -394,9 +421,12 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         ? 'Google Haritalar'
         : params.source === 'promo'
           ? 'Sosyal Medya'
-          : 'Mekân Adı';
+          : 'Google Arama';
 
     setAutoFilling(true);
+    setSearchCandidates([]);
+    setSelectedCandidateIdx(null);
+    setShowCandidatesList(false);
     if (params.manual) {
       setAutoFillInfo(null);
     }
@@ -419,33 +449,41 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       }
 
       if (result.error) {
+        setAutoFillInfo({
+          filledLabels: [],
+          noteSnippet: '',
+          sourceLabel,
+          error: result.error,
+        });
+        return;
+      }
+
+      if (!result.found || result.candidates.length === 0) {
         if (params.manual) {
           setAutoFillInfo({
             filledLabels: [],
             noteSnippet: '',
             sourceLabel,
-            error: result.error,
+            error: 'Bu mekân için Google’da eşleşen sonuç bulunamadı. Alanları manuel tamamlayabilirsiniz.',
           });
         }
         return;
       }
 
-      if (!result.found) {
-        if (params.manual) {
-          setAutoFillInfo({
-            filledLabels: [],
-            noteSnippet: '',
-            sourceLabel,
-            error: 'Bu mekân için otomatik doğrulanmış ek bilgi bulunamadı. Alanları manuel tamamlayabilirsiniz.',
-          });
-        }
+      setSearchCandidates(result.candidates);
+
+      if (result.candidates.length > 1 && params.source === 'name') {
+        setAutoFillInfo(null);
+        setShowCandidatesList(true);
         return;
       }
 
-      applyAutoFillData(result, {
+      setSelectedCandidateIdx(0);
+      setShowCandidatesList(false);
+      applyAutoFillData(result.candidates[0], {
         source: params.source,
         sourceLabel,
-        allowNameOverwrite: params.source === 'maps' || params.source === 'promo',
+        allowNameOverwrite: params.source === 'maps' || params.source === 'promo' || params.manual,
       });
     } finally {
       if (!controller.signal.aborted && seq === autoFillSeqRef.current) {
@@ -476,10 +514,18 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     }
 
     setCleanMapsUrl(url);
-    setResolvedMapsUrl('');
-    setCoords({ lat: null, lng: null });
     setLinkStatus('valid');
     setPasteHint(null);
+
+    // Keep auto-filled coordinates intact and avoid redundant lookups for Google-provided URLs
+    if (trimmed === autoFilledMapsUrlRef.current) {
+      setResolvedMapsUrl(url);
+      setResolvingLink(false);
+      return;
+    }
+
+    setResolvedMapsUrl('');
+    setCoords({ lat: null, lng: null });
 
     if (sharedLabel && !latestFormRef.current.name.trim() && !nameTouchedRef.current) {
       const trimmedLabel = sharedLabel.slice(0, STORAGE_LIMITS.NAME_MAX);
@@ -517,15 +563,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           }
         );
 
-        if (trimmed !== autoFilledMapsUrlRef.current) {
-          void runSmartAutoFill({
-            source: 'maps',
-            nameHint: resolvedName || latestFormRef.current.name.trim(),
-            mapsUrl: resolved?.resolvedUrl || url,
-            promoUrl: parsedPromo.url || undefined,
-            locationHint: resolvedArea || latestFormRef.current.locationArea.trim(),
-          });
-        }
+        void runSmartAutoFill({
+          source: 'maps',
+          nameHint: resolvedName || latestFormRef.current.name.trim(),
+          mapsUrl: resolved?.resolvedUrl || url,
+          promoUrl: parsedPromo.url || undefined,
+          locationHint: resolvedArea || latestFormRef.current.locationArea.trim(),
+        });
       } finally {
         if (!controller.signal.aborted) {
           setResolvingLink(false);
@@ -660,6 +704,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     const trimmed = name.trim();
     if (!trimmed) {
       setAutoFillInfo(null);
+      setSearchCandidates([]);
+      setSelectedCandidateIdx(null);
+      setShowCandidatesList(false);
       return;
     }
 
@@ -696,7 +743,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         promoUrl: parsedPromo.url || undefined,
         locationHint: latestFormRef.current.locationArea.trim() || undefined,
       });
-    }, 850);
+    }, 550);
 
     return () => {
       window.clearTimeout(timer);
@@ -832,17 +879,28 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
   return (
     <div
+      ref={backdropRef}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 dark:bg-black/70 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-place-title"
     >
-      <div className="w-full sm:max-w-lg max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden">
-        <div className="sm:hidden pt-3 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+      <div
+        ref={sheetRef}
+        className="w-full sm:max-w-lg max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
+      >
+        <div
+          {...dragHandlers}
+          aria-label="Kapatmak için aşağı çekin"
+          className="sm:hidden pt-3 pb-2 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+        >
+          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
         </div>
 
-        <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between shrink-0">
+        <div
+          {...dragHandlers}
+          className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between shrink-0 touch-none sm:touch-auto select-none sm:select-auto"
+        >
           <h2 id="add-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100">
             Yeni Mekan Ekle
           </h2>
@@ -973,7 +1031,75 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             {autoFilling && (
               <div className="rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border)] px-3 py-2 flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-400 shrink-0" />
-                <span>Mekân bilgileri araştırılıyor ve eksik alanlar dolduruluyor...</span>
+                <span>Google üzerinden mekân aranıyor...</span>
+              </div>
+            )}
+
+            {!autoFilling && searchCandidates.length > 1 && (
+              <div className="rounded-2xl border border-emerald-200/90 dark:border-emerald-400/35 bg-emerald-50/55 dark:bg-emerald-500/10 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-emerald-950 dark:text-emerald-100">
+                    {showCandidatesList
+                      ? `Google'da ${searchCandidates.length} mekân bulundu — seçmek istediğinize dokunun:`
+                      : `${searchCandidates.length} sonuç arasından biri seçildi`}
+                  </p>
+                  {!showCandidatesList && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCandidatesList(true)}
+                      className="shrink-0 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:underline"
+                    >
+                      Diğer Sonuçları Gör ({searchCandidates.length})
+                    </button>
+                  )}
+                </div>
+
+                {showCandidatesList && (
+                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                    {searchCandidates.map((cand, idx) => {
+                      const isPicked = selectedCandidateIdx === idx;
+                      const catLabel =
+                        cand.categoryLabel ||
+                        (cand.category ? getCategoryLabel(cand.category) : '');
+                      const subline = [catLabel, cand.address || cand.locationArea]
+                        .filter(Boolean)
+                        .join(' · ');
+
+                      return (
+                        <button
+                          key={`${cand.placeId || cand.name}-${idx}`}
+                          type="button"
+                          onClick={() => handleSelectCandidate(cand, idx)}
+                          className={`w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                            isPicked
+                              ? 'bg-emerald-100/80 dark:bg-emerald-500/20 border-emerald-400 dark:border-emerald-400/60'
+                              : 'bg-[var(--app-surface)] border-[var(--app-border)] hover:border-emerald-400/70 hover:bg-[var(--app-surface-subtle)]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                              {cand.name}
+                            </p>
+                            {subline && (
+                              <p className="text-[11px] text-slate-500 dark:text-zinc-400 line-clamp-1 mt-0.5">
+                                {subline}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                              isPicked
+                                ? 'bg-emerald-700 text-white'
+                                : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-400/35'
+                            }`}
+                          >
+                            {isPicked ? 'Seçildi' : 'Seç'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, Loader2, Trash2, X } from 'lucide-react';
+import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 
 interface ConfirmDeleteModalProps {
   open: boolean;
@@ -35,10 +36,16 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, deleting, onCancel]);
 
+  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+    onClose: onCancel,
+    disabled: deleting,
+  });
+
   if (!open) return null;
 
   return (
     <div
+      ref={backdropRef}
       className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/60 dark:bg-black/75 backdrop-blur-xs sm:p-4"
       role="alertdialog"
       aria-modal="true"
@@ -49,15 +56,23 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
       }}
     >
       <div
+        ref={sheetRef}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl overflow-hidden overscroll-contain"
+        className="w-full sm:max-w-md bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl overflow-hidden overscroll-contain will-change-transform"
       >
-        <div className="sm:hidden pt-3 pb-1 flex justify-center">
-          <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+        <div
+          {...dragHandlers}
+          aria-label="Kapatmak için aşağı çekin"
+          className="sm:hidden pt-3 pb-2 flex justify-center touch-none cursor-grab active:cursor-grabbing select-none"
+        >
+          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
         </div>
 
         <div className="p-5 sm:p-6 space-y-4 pb-safe">
-          <div className="flex items-start justify-between gap-3">
+          <div
+            {...dragHandlers}
+            className="flex items-start justify-between gap-3 touch-none sm:touch-auto select-none sm:select-auto"
+          >
             <div className="flex items-start gap-3 min-w-0">
               <div className="w-11 h-11 rounded-2xl bg-rose-500/12 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-400/35 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />

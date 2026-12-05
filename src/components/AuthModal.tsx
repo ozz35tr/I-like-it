@@ -16,6 +16,7 @@ import {
 import { GourmandLogo } from './GourmandLogo';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import type { AppTheme } from '../lib/theme';
+import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 
 export type AuthModalMode = 'login' | 'register' | 'reset';
 
@@ -88,10 +89,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, submitting, signingInWithGoogle, onClose]);
 
-  if (!open) return null;
-
   const activeError = localError || externalError || null;
   const busy = submitting || signingInWithGoogle || checkingVerify || resendingVerify;
+  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+    onClose,
+    disabled: busy,
+  });
+
+  if (!open) return null;
 
   const switchMode = (nextMode: AuthModalMode) => {
     setMode(nextMode);
@@ -206,6 +211,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   return (
     <div
+      ref={backdropRef}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 dark:bg-black/70 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
@@ -216,12 +222,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
       }}
     >
-      <div className="w-full sm:max-w-md max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden">
-        <div className="sm:hidden pt-3 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+      <div
+        ref={sheetRef}
+        className="w-full sm:max-w-md max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
+      >
+        <div
+          {...dragHandlers}
+          aria-label="Kapatmak için aşağı çekin"
+          className="sm:hidden pt-3 pb-2 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+        >
+          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
         </div>
 
-        <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between shrink-0">
+        <div
+          {...dragHandlers}
+          className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between shrink-0 touch-none sm:touch-auto select-none sm:select-auto"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <GourmandLogo className="w-7 h-7 shrink-0" />
             <h2

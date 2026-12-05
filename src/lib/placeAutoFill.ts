@@ -9,10 +9,12 @@ export interface AutoFillPlaceInput {
   knownRegions?: string[];
 }
 
-export interface AutoFillPlaceResult {
-  found: boolean;
+export interface AutoFillPlaceCandidate {
+  placeId?: string;
   name: string;
   category: PlaceCategory | null;
+  categoryLabel?: string;
+  address?: string;
   locationArea: string;
   cuisineTypes: string[];
   mapsUrl: string;
@@ -20,6 +22,12 @@ export interface AutoFillPlaceResult {
   noteSnippet: string;
   lat: number | null;
   lng: number | null;
+}
+
+export interface AutoFillPlaceResult extends AutoFillPlaceCandidate {
+  found: boolean;
+  provider?: 'google_places' | 'gemini';
+  candidates: AutoFillPlaceCandidate[];
   error?: string;
 }
 
@@ -38,6 +46,38 @@ const VALID_CATEGORIES = new Set<string>([
   'isletme',
 ]);
 
+function normalizeCandidate(raw: Record<string, unknown>): AutoFillPlaceCandidate {
+  const rawCategory = typeof raw.category === 'string' ? raw.category.trim() : '';
+  const lowerCategory = rawCategory.toLocaleLowerCase('tr');
+  const category: PlaceCategory | null =
+    lowerCategory === 'hamburger' || lowerCategory === 'hamburger restoranı'
+      ? 'hamburger'
+      : VALID_CATEGORIES.has(lowerCategory)
+        ? (lowerCategory as PlaceCategory)
+        : null;
+
+  const cuisineTypes = Array.isArray(raw.cuisineTypes)
+    ? raw.cuisineTypes
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
+    : [];
+
+  return {
+    placeId: typeof raw.placeId === 'string' ? raw.placeId.trim() : undefined,
+    name: typeof raw.name === 'string' ? raw.name.trim() : '',
+    category,
+    categoryLabel: typeof raw.categoryLabel === 'string' ? raw.categoryLabel.trim() : undefined,
+    address: typeof raw.address === 'string' ? raw.address.trim() : undefined,
+    locationArea: typeof raw.locationArea === 'string' ? raw.locationArea.trim() : '',
+    cuisineTypes,
+    mapsUrl: typeof raw.mapsUrl === 'string' ? raw.mapsUrl.trim() : '',
+    promoUrl: typeof raw.promoUrl === 'string' ? raw.promoUrl.trim() : '',
+    noteSnippet: typeof raw.noteSnippet === 'string' ? raw.noteSnippet.trim() : '',
+    lat: typeof raw.lat === 'number' && Number.isFinite(raw.lat) ? raw.lat : null,
+    lng: typeof raw.lng === 'number' && Number.isFinite(raw.lng) ? raw.lng : null,
+  };
+}
+
 export async function fetchPlaceAutoFill(
   input: AutoFillPlaceInput,
   signal?: AbortSignal
@@ -53,6 +93,7 @@ export async function fetchPlaceAutoFill(
     noteSnippet: '',
     lat: null,
     lng: null,
+    candidates: [],
   };
 
   try {
@@ -72,17 +113,10 @@ export async function fetchPlaceAutoFill(
 
     if (signal?.aborted) return empty;
 
-    const payload = (await response.json().catch(() => ({}))) as {
+    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
       found?: boolean;
-      name?: unknown;
-      category?: unknown;
-      locationArea?: unknown;
-      cuisineTypes?: unknown;
-      mapsUrl?: unknown;
-      promoUrl?: unknown;
-      noteSnippet?: unknown;
-      lat?: unknown;
-      lng?: unknown;
+      provider?: 'google_places' | 'gemini';
+      candidates?: unknown;
       error?: unknown;
     };
 
@@ -100,32 +134,23 @@ export async function fetchPlaceAutoFill(
       return empty;
     }
 
-    const rawCategory = typeof payload.category === 'string' ? payload.category.trim() : '';
-    const lowerCategory = rawCategory.toLocaleLowerCase('tr');
-    const category: PlaceCategory | null =
-      lowerCategory === 'hamburger' || lowerCategory === 'hamburger restoranı'
-        ? 'hamburger'
-        : VALID_CATEGORIES.has(lowerCategory)
-          ? (lowerCategory as PlaceCategory)
-          : null;
-
-    const cuisineTypes = Array.isArray(payload.cuisineTypes)
-      ? payload.cuisineTypes
-          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-          .map((item) => item.trim())
+    const rawCandidates = Array.isArray(payload.candidates)
+      ? payload.candidates.filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
       : [];
+    const candidates =
+      rawCandidates.length > 0
+        ? rawCandidates.map(normalizeCandidate).filter((c) => Boolean(c.name))
+        : [normalizeCandidate(payload)].filter((c) => Boolean(c.name));
+
+    if (candidates.length === 0) {
+      return empty;
+    }
 
     return {
       found: true,
-      name: typeof payload.name === 'string' ? payload.name.trim() : '',
-      category,
-      locationArea: typeof payload.locationArea === 'string' ? payload.locationArea.trim() : '',
-      cuisineTypes,
-      mapsUrl: typeof payload.mapsUrl === 'string' ? payload.mapsUrl.trim() : '',
-      promoUrl: typeof payload.promoUrl === 'string' ? payload.promoUrl.trim() : '',
-      noteSnippet: typeof payload.noteSnippet === 'string' ? payload.noteSnippet.trim() : '',
-      lat: typeof payload.lat === 'number' && Number.isFinite(payload.lat) ? payload.lat : null,
-      lng: typeof payload.lng === 'number' && Number.isFinite(payload.lng) ? payload.lng : null,
+      provider: payload.provider,
+      candidates,
+      ...candidates[0],
     };
   } catch (err) {
     if (signal?.aborted) return empty;

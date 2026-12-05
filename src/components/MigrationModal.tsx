@@ -20,6 +20,7 @@ import {
   type TursoStatusSummary,
 } from '../lib/firestoreMigration';
 import type { CloudActor } from '../lib/placeRepository';
+import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 
 interface MigrationModalProps {
   open: boolean;
@@ -69,6 +70,11 @@ export const MigrationModal: React.FC<MigrationModalProps> = ({
     setError(null);
     void loadStatus();
   }, [open, loadStatus]);
+
+  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+    onClose,
+    disabled: running,
+  });
 
   if (!open) return null;
 
@@ -133,13 +139,28 @@ export const MigrationModal: React.FC<MigrationModalProps> = ({
 
   return (
     <div
+      ref={backdropRef}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 dark:bg-black/70 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="turso-migration-title"
     >
-      <div className="w-full sm:max-w-lg max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between gap-3 shrink-0">
+      <div
+        ref={sheetRef}
+        className="w-full sm:max-w-lg max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
+      >
+        <div
+          {...dragHandlers}
+          aria-label="Kapatmak için aşağı çekin"
+          className="sm:hidden pt-3 pb-2 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+        >
+          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+        </div>
+
+        <div
+          {...dragHandlers}
+          className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between gap-3 shrink-0 touch-none sm:touch-auto select-none sm:select-auto"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/12 dark:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-400/35 flex items-center justify-center shrink-0">
               <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
