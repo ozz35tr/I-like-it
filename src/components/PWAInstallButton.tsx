@@ -7,7 +7,7 @@ import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, isInAppBrowser, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+  const { backdropRef, sheetRef, headerRef } = useSheetPullToDismiss({
     onClose: () => setShowIOSGuide(false),
   });
 
@@ -53,66 +53,69 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
             >
               <div
                 ref={sheetRef}
-                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[var(--app-surface)] p-6 pb-safe shadow-2xl border border-[var(--app-border)] will-change-transform"
+                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[var(--app-surface)] shadow-2xl border border-[var(--app-border)] overflow-hidden will-change-transform"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div
-                  {...dragHandlers}
-                  aria-label="Kapatmak için aşağı çekin"
-                  className="sm:hidden pb-3 -mt-2 flex justify-center touch-none cursor-grab active:cursor-grabbing select-none"
+                  ref={headerRef}
+                  className="px-6 pt-3 sm:pt-6 pb-2 touch-none sm:touch-auto select-none sm:select-auto cursor-grab active:cursor-grabbing sm:cursor-auto"
                 >
-                  <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+                  <div
+                    aria-label="Kapatmak için aşağı çekin"
+                    className="sm:hidden pb-3 flex justify-center"
+                  >
+                    <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+                  </div>
+
+                  <div className="flex items-start justify-between gap-4">
+                    <h3 id="ios-install-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100">
+                      iPhone’a Uygulama Olarak Ekle
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowIOSGuide(false)}
+                      className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
+                      aria-label="Kapat"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
                 </div>
 
-                <div
-                  {...dragHandlers}
-                  className="flex items-start justify-between gap-4 touch-none sm:touch-auto select-none sm:select-auto"
-                >
-                  <h3 id="ios-install-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100">
-                    iPhone’a Uygulama Olarak Ekle
-                  </h3>
+                <div className="px-6 pb-6 pb-safe">
+                  {isInAppBrowser && (
+                    <div className="mt-1 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/30 p-3 text-xs text-amber-950 dark:text-amber-200 leading-relaxed">
+                      Şu an uygulama içi tarayıcıdasınız. Bu adresi kopyalayıp doğrudan{' '}
+                      <strong>Safari</strong>’de açtıktan sonra aşağıdaki adımları uygulayın.
+                    </div>
+                  )}
+
+                  <ol className="mt-2 space-y-2.5 text-sm text-slate-600 dark:text-zinc-300 list-decimal list-inside leading-relaxed">
+                    <li>
+                      Sayfayı <strong>Safari</strong> ile açtığınızdan emin olun.
+                    </li>
+                    <li>
+                      Alt (veya üst) araç çubuğundaki <strong>Paylaş</strong> simgesine (yukarı ok
+                      çıkan kare) dokunun.
+                    </li>
+                    <li>
+                      Açılan menüyü yukarı kaydırıp <strong>Ana Ekrana Ekle</strong> seçeneğine
+                      dokunun.
+                    </li>
+                    <li>
+                      Sağ üstten <strong>Ekle</strong> deyin. Ana ekranınızdaki{' '}
+                      <strong>Gurme Log</strong> ikonuyla tam ekran açılacaktır.
+                    </li>
+                  </ol>
+
                   <button
                     type="button"
                     onClick={() => setShowIOSGuide(false)}
-                    className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
-                    aria-label="Kapat"
+                    className="mt-5 w-full min-h-[46px] rounded-xl bg-emerald-700 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors"
                   >
-                    <X className="w-5 h-5" />
+                    Anladım
                   </button>
                 </div>
-
-                {isInAppBrowser && (
-                  <div className="mt-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/30 p-3 text-xs text-amber-950 dark:text-amber-200 leading-relaxed">
-                    Şu an uygulama içi tarayıcıdasınız. Bu adresi kopyalayıp doğrudan{' '}
-                    <strong>Safari</strong>’de açtıktan sonra aşağıdaki adımları uygulayın.
-                  </div>
-                )}
-
-                <ol className="mt-3.5 space-y-2.5 text-sm text-slate-600 dark:text-zinc-300 list-decimal list-inside leading-relaxed">
-                  <li>
-                    Sayfayı <strong>Safari</strong> ile açtığınızdan emin olun.
-                  </li>
-                  <li>
-                    Alt (veya üst) araç çubuğundaki <strong>Paylaş</strong> simgesine (yukarı ok
-                    çıkan kare) dokunun.
-                  </li>
-                  <li>
-                    Açılan menüyü yukarı kaydırıp <strong>Ana Ekrana Ekle</strong> seçeneğine
-                    dokunun.
-                  </li>
-                  <li>
-                    Sağ üstten <strong>Ekle</strong> deyin. Ana ekranınızdaki{' '}
-                    <strong>Gurme Log</strong> ikonuyla tam ekran açılacaktır.
-                  </li>
-                </ol>
-
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(false)}
-                  className="mt-5 w-full min-h-[46px] rounded-xl bg-emerald-700 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors"
-                >
-                  Anladım
-                </button>
               </div>
             </div>,
             document.body

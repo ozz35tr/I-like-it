@@ -91,7 +91,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const activeError = localError || externalError || null;
   const busy = submitting || signingInWithGoogle || checkingVerify || resendingVerify;
-  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+  const { backdropRef, sheetRef, headerRef, contentScrollRef } = useSheetPullToDismiss({
     onClose,
     disabled: busy,
   });
@@ -227,38 +227,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         className="w-full sm:max-w-md max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
       >
         <div
-          {...dragHandlers}
-          aria-label="Kapatmak için aşağı çekin"
-          className="sm:hidden pt-3 pb-2 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+          ref={headerRef}
+          className="shrink-0 touch-none sm:touch-auto select-none sm:select-auto cursor-grab active:cursor-grabbing sm:cursor-auto"
         >
-          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
-        </div>
-
-        <div
-          {...dragHandlers}
-          className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between shrink-0 touch-none sm:touch-auto select-none sm:select-auto"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <GourmandLogo className="w-7 h-7 shrink-0" />
-            <h2
-              id="auth-modal-title"
-              className="text-base sm:text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate"
-            >
-              {modalTitle}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            aria-label="Kapat"
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)] disabled:opacity-50"
+          <div
+            aria-label="Kapatmak için aşağı çekin"
+            className="sm:hidden pt-3 pb-2 flex justify-center"
           >
-            <X className="w-5 h-5" />
-          </button>
+            <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+          </div>
+
+          <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <GourmandLogo className="w-7 h-7 shrink-0" />
+              <h2
+                id="auth-modal-title"
+                className="text-base sm:text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate"
+              >
+                {modalTitle}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              aria-label="Kapat"
+              className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)] disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
+        <div ref={contentScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
           {unverifiedUser ? (
             <div className="space-y-4">
               <div className="rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 p-4 space-y-2">

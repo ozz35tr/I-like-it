@@ -196,7 +196,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   };
 
   const [submitting, setSubmitting] = useState(false);
-  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+  const { backdropRef, sheetRef, headerRef, contentScrollRef } = useSheetPullToDismiss({
     onClose,
     disabled: submitting,
   });
@@ -890,31 +890,36 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         className="w-full sm:max-w-lg max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
       >
         <div
-          {...dragHandlers}
-          aria-label="Kapatmak için aşağı çekin"
-          className="sm:hidden pt-3 pb-2 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+          ref={headerRef}
+          className="shrink-0 touch-none sm:touch-auto select-none sm:select-auto cursor-grab active:cursor-grabbing sm:cursor-auto"
         >
-          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
-        </div>
-
-        <div
-          {...dragHandlers}
-          className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between shrink-0 touch-none sm:touch-auto select-none sm:select-auto"
-        >
-          <h2 id="add-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100">
-            Yeni Mekan Ekle
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Kapat"
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
+          <div
+            aria-label="Kapatmak için aşağı çekin"
+            className="sm:hidden pt-3 pb-2 flex justify-center"
           >
-            <X className="w-5 h-5" />
-          </button>
+            <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+          </div>
+
+          <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between">
+            <h2 id="add-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100">
+              Yeni Mekan Ekle
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Kapat"
+              className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+        <form
+          ref={contentScrollRef}
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4"
+        >
           {!actor && (
             <div className="rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 dark:text-amber-200">
               <span>

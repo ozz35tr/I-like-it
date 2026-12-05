@@ -65,6 +65,7 @@ import { PRICE_RATING_LABELS, PriceRatingDisplay, PriceRatingInput } from './Pri
 import { PromoPlatformIcon } from './PromoPlatformIcon';
 import { ReceiptUploader } from './ReceiptUploader';
 import { StarRatingDisplay, StarRatingInput } from './StarRating';
+import { useSheetPullToDismiss } from '../hooks/useSheetPullToDismiss';
 
 interface PlaceDetailSheetProps {
   actor?: CloudActor | null;
@@ -115,26 +116,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [showReviewForm, setShowReviewForm] = useState(initialShowReviewForm);
   const reviewFormContainerRef = useRef<HTMLDivElement | null>(null);
   const reviewCommentRef = useRef<HTMLTextAreaElement | null>(null);
-  const backdropRef = useRef<HTMLDivElement | null>(null);
-  const sheetRef = useRef<HTMLDivElement | null>(null);
-  const dragStateRef = useRef<{
-    active: boolean;
-    pointerId: number | null;
-    startY: number;
-    currentY: number;
-    lastY: number;
-    lastTime: number;
-    velocityY: number;
-  }>({
-    active: false,
-    pointerId: null,
-    startY: 0,
-    currentY: 0,
-    lastY: 0,
-    lastTime: 0,
-    velocityY: 0,
+  const { backdropRef, sheetRef, headerRef, contentScrollRef } = useSheetPullToDismiss({
+    onClose,
+    mouseBreakpointPx: 1024,
+    restrictTouchToBreakpoint: true,
   });
-  const closingTimerRef = useRef<number | null>(null);
   const [confirmRevertWishlist, setConfirmRevertWishlist] = useState(false);
   const [revertingToWishlist, setRevertingToWishlist] = useState(false);
 
@@ -268,116 +254,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       openReviewForm(true);
     }
   }, [initialShowReviewForm]);
-
-  useEffect(() => {
-    return () => {
-      if (closingTimerRef.current !== null) {
-        window.clearTimeout(closingTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleDragPointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const target = e.target as Element | null;
-    if (target?.closest('button, a, input, textarea, select')) return;
-    if (closingTimerRef.current !== null) return;
-
-    dragStateRef.current = {
-      active: true,
-      pointerId: e.pointerId,
-      startY: e.clientY,
-      currentY: 0,
-      lastY: e.clientY,
-      lastTime: performance.now(),
-      velocityY: 0,
-    };
-
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = 'none';
-    }
-    if (backdropRef.current) {
-      backdropRef.current.style.transition = 'none';
-    }
-
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore if pointer capture is unsupported
-    }
-  };
-
-  const handleDragPointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    const drag = dragStateRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-
-    const deltaY = Math.max(0, e.clientY - drag.startY);
-    const now = performance.now();
-    const dt = now - drag.lastTime;
-    if (dt > 0) {
-      drag.velocityY = (e.clientY - drag.lastY) / dt;
-    }
-    drag.lastY = e.clientY;
-    drag.lastTime = now;
-    drag.currentY = deltaY;
-
-    if (sheetRef.current) {
-      sheetRef.current.style.transform = `translate3d(0, ${deltaY}px, 0)`;
-    }
-    if (backdropRef.current) {
-      const sheetHeight = sheetRef.current?.offsetHeight || 520;
-      const progress = Math.min(1, deltaY / sheetHeight);
-      backdropRef.current.style.opacity = String(Math.max(0.15, 1 - progress * 0.85));
-    }
-  };
-
-  const finishDrag = (e: React.PointerEvent<HTMLElement>, cancelled = false) => {
-    const drag = dragStateRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-
-    const { currentY, velocityY } = drag;
-    drag.active = false;
-    drag.pointerId = null;
-
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore release failure
-    }
-
-    const sheetHeight = sheetRef.current?.offsetHeight || 520;
-    const dismissThreshold = Math.min(140, Math.max(80, sheetHeight * 0.22));
-    const shouldClose =
-      !cancelled && (currentY >= dismissThreshold || (currentY > 28 && velocityY > 0.45));
-
-    if (shouldClose) {
-      if (sheetRef.current) {
-        sheetRef.current.style.transition = 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)';
-        sheetRef.current.style.transform = 'translate3d(0, 100%, 0)';
-      }
-      if (backdropRef.current) {
-        backdropRef.current.style.transition = 'opacity 190ms ease-out';
-        backdropRef.current.style.opacity = '0';
-      }
-      closingTimerRef.current = window.setTimeout(() => {
-        closingTimerRef.current = null;
-        onClose();
-      }, 180);
-      return;
-    }
-
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
-      sheetRef.current.style.transform = 'translate3d(0, 0, 0)';
-    }
-    if (backdropRef.current) {
-      backdropRef.current.style.transition = 'opacity 220ms ease-out';
-      backdropRef.current.style.opacity = '1';
-    }
-  };
 
   const allPhotos = [
     ...(place.coverImage ? [place.coverImage] : []),
@@ -886,75 +762,70 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           className="w-full lg:max-w-lg max-h-[92dvh] lg:max-h-full bg-[var(--app-surface)] rounded-t-3xl lg:rounded-none lg:border-l border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
         >
           <div
-            onPointerDown={handleDragPointerDown}
-            onPointerMove={handleDragPointerMove}
-            onPointerUp={(e) => finishDrag(e, false)}
-            onPointerCancel={(e) => finishDrag(e, true)}
-            aria-label="Kapatmak için aşağı çekin"
-            className="lg:hidden pt-3 pb-2.5 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+            ref={headerRef}
+            className="shrink-0 touch-none lg:touch-auto select-none lg:select-auto cursor-grab active:cursor-grabbing lg:cursor-auto"
           >
-            <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
-          </div>
-
-          <div
-            onPointerDown={handleDragPointerDown}
-            onPointerMove={handleDragPointerMove}
-            onPointerUp={(e) => finishDrag(e, false)}
-            onPointerCancel={(e) => finishDrag(e, true)}
-            className="px-5 py-3 border-b border-[var(--app-border)] flex items-center justify-between gap-3 shrink-0 touch-none lg:touch-auto select-none lg:select-auto"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                {getCategoryLabel(place.category)}
-                {place.locationArea ? ` · ${place.locationArea}` : ''}
-                {place.cuisineType ? ` · ${place.cuisineType}` : ''}
-                {' · '}Ekleyen: <span className="font-medium text-slate-700 dark:text-zinc-200">{place.authorName}</span>
-              </p>
-              <h2 id="detail-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate">
-                {place.name}
-              </h2>
+            <div
+              aria-label="Kapatmak için aşağı çekin"
+              className="lg:hidden pt-3 pb-2.5 flex justify-center"
+            >
+              <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={sharing}
-                onClick={() => void handleSharePlace()}
-                aria-label={`${place.name} mekânını paylaş`}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-50 ${
-                  shareFeedback
-                    ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-200 dark:hover:border-emerald-400/40'
-                }`}
-              >
-                {sharing ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : shareFeedback ? (
-                  <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
-                ) : (
-                  <Share2 className="w-4 h-4" />
-                )}
-                <span>
-                  {shareFeedback === 'copied'
-                    ? 'Kopyalandı'
-                    : shareFeedback === 'shared'
-                      ? 'Paylaşıldı'
-                      : 'Paylaş'}
-                </span>
-              </button>
+            <div className="px-5 py-3 border-b border-[var(--app-border)] flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                  {getCategoryLabel(place.category)}
+                  {place.locationArea ? ` · ${place.locationArea}` : ''}
+                  {place.cuisineType ? ` · ${place.cuisineType}` : ''}
+                  {' · '}Ekleyen: <span className="font-medium text-slate-700 dark:text-zinc-200">{place.authorName}</span>
+                </p>
+                <h2 id="detail-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                  {place.name}
+                </h2>
+              </div>
 
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Kapat"
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={sharing}
+                  onClick={() => void handleSharePlace()}
+                  aria-label={`${place.name} mekânını paylaş`}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-50 ${
+                    shareFeedback
+                      ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/35 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-200 dark:hover:border-emerald-400/40'
+                  }`}
+                >
+                  {sharing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : shareFeedback ? (
+                    <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
+                  ) : (
+                    <Share2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {shareFeedback === 'copied'
+                      ? 'Kopyalandı'
+                      : shareFeedback === 'shared'
+                        ? 'Paylaşıldı'
+                        : 'Paylaş'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Kapat"
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
+          <div ref={contentScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
             {allPhotos.length > 0 && (
               <div className="grid grid-cols-3 gap-2">
                 {allPhotos.slice(0, 6).map((src, idx) => (

@@ -71,7 +71,7 @@ export const MigrationModal: React.FC<MigrationModalProps> = ({
     void loadStatus();
   }, [open, loadStatus]);
 
-  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+  const { backdropRef, sheetRef, headerRef, contentScrollRef } = useSheetPullToDismiss({
     onClose,
     disabled: running,
   });
@@ -150,46 +150,47 @@ export const MigrationModal: React.FC<MigrationModalProps> = ({
         className="w-full sm:max-w-lg max-h-[92dvh] bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl flex flex-col overflow-hidden will-change-transform"
       >
         <div
-          {...dragHandlers}
-          aria-label="Kapatmak için aşağı çekin"
-          className="sm:hidden pt-3 pb-2 flex justify-center shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+          ref={headerRef}
+          className="shrink-0 touch-none sm:touch-auto select-none sm:select-auto cursor-grab active:cursor-grabbing sm:cursor-auto"
         >
-          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
-        </div>
-
-        <div
-          {...dragHandlers}
-          className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between gap-3 shrink-0 touch-none sm:touch-auto select-none sm:select-auto"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/12 dark:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-400/35 flex items-center justify-center shrink-0">
-              <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
-            </div>
-            <div className="min-w-0">
-              <h2
-                id="turso-migration-title"
-                className="text-base font-semibold text-slate-900 dark:text-zinc-100 truncate"
-              >
-                Turso Veritabanı Aktarımı
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                Firestore kayıtlarını tek tıkla Turso&apos;ya taşıyın
-              </p>
-            </div>
+          <div
+            aria-label="Kapatmak için aşağı çekin"
+            className="sm:hidden pt-3 pb-2 flex justify-center"
+          >
+            <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
           </div>
 
-          <button
-            type="button"
-            disabled={running}
-            onClick={onClose}
-            aria-label="Kapat"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)] disabled:opacity-50"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="px-5 py-3.5 border-b border-[var(--app-border)] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/12 dark:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-400/35 flex items-center justify-center shrink-0">
+                <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="turso-migration-title"
+                  className="text-base font-semibold text-slate-900 dark:text-zinc-100 truncate"
+                >
+                  Turso Veritabanı Aktarımı
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                  Firestore kayıtlarını tek tıkla Turso&apos;ya taşıyın
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={running}
+              onClick={onClose}
+              aria-label="Kapat"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-[var(--app-surface-subtle)] disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
+        <div ref={contentScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
           {/* Turso Live Connection & Counts */}
           <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">

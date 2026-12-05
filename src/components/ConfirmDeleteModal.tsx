@@ -36,7 +36,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, deleting, onCancel]);
 
-  const { backdropRef, sheetRef, dragHandlers } = useSheetPullToDismiss({
+  const { backdropRef, sheetRef, headerRef } = useSheetPullToDismiss({
     onClose: onCancel,
     disabled: deleting,
   });
@@ -61,18 +61,17 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
         className="w-full sm:max-w-md bg-[var(--app-surface)] rounded-t-3xl sm:rounded-2xl border border-[var(--app-border)] shadow-2xl overflow-hidden overscroll-contain will-change-transform"
       >
         <div
-          {...dragHandlers}
-          aria-label="Kapatmak için aşağı çekin"
-          className="sm:hidden pt-3 pb-2 flex justify-center touch-none cursor-grab active:cursor-grabbing select-none"
+          ref={headerRef}
+          className="px-5 pt-3 sm:px-6 sm:pt-6 pb-3 touch-none sm:touch-auto select-none sm:select-auto cursor-grab active:cursor-grabbing sm:cursor-auto"
         >
-          <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
-        </div>
-
-        <div className="p-5 sm:p-6 space-y-4 pb-safe">
           <div
-            {...dragHandlers}
-            className="flex items-start justify-between gap-3 touch-none sm:touch-auto select-none sm:select-auto"
+            aria-label="Kapatmak için aşağı çekin"
+            className="sm:hidden pb-3 flex justify-center"
           >
+            <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
+          </div>
+
+          <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
               <div className="w-11 h-11 rounded-2xl bg-rose-500/12 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-400/35 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
@@ -103,6 +102,9 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        <div className="px-5 pb-5 sm:px-6 sm:pb-6 space-y-4 pb-safe">
 
           {error && (
             <p
