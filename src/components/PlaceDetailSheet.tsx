@@ -72,7 +72,6 @@ interface PlaceDetailSheetProps {
   place: PlaceItem;
   isInUserWishlist?: boolean;
   isFavorited?: boolean;
-  isTogglingFavorite?: boolean;
   initialShowReviewForm?: boolean;
   initialReviewRating?: 1 | 2 | 3 | 4 | 5;
   initialReviewPriceRating?: 1 | 2 | 3 | 4 | 5;
@@ -100,7 +99,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   place,
   isInUserWishlist = false,
   isFavorited = false,
-  isTogglingFavorite = false,
   initialShowReviewForm = false,
   initialReviewRating = 5,
   initialReviewPriceRating = 3,
@@ -117,7 +115,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [showReviewForm, setShowReviewForm] = useState(initialShowReviewForm);
   const reviewFormContainerRef = useRef<HTMLDivElement | null>(null);
   const reviewCommentRef = useRef<HTMLTextAreaElement | null>(null);
-  const [togglingUserWishlist, setTogglingUserWishlist] = useState(false);
   const [confirmRevertWishlist, setConfirmRevertWishlist] = useState(false);
   const [revertingToWishlist, setRevertingToWishlist] = useState(false);
 
@@ -877,24 +874,16 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     {onToggleUserWishlist && (
                       <button
                         type="button"
-                        disabled={togglingUserWishlist}
-                        onClick={async () => {
-                          setTogglingUserWishlist(true);
-                          try {
-                            await onToggleUserWishlist(place);
-                          } finally {
-                            setTogglingUserWishlist(false);
-                          }
+                        onClick={() => {
+                          void onToggleUserWishlist(place);
                         }}
-                        className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
+                        className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors active:scale-[0.98] ${
                           isInUserWishlist
                             ? 'bg-amber-100 dark:bg-orange-500/25 border-amber-300 dark:border-orange-400/45 text-amber-950 dark:text-orange-100 hover:bg-amber-200/70 dark:hover:bg-orange-500/35'
                             : 'bg-[var(--app-surface)] border-amber-300 dark:border-orange-400/40 text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15'
                         }`}
                       >
-                        {togglingUserWishlist ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : isInUserWishlist ? (
+                        {isInUserWishlist ? (
                           <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                         ) : (
                           <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
@@ -1068,24 +1057,16 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   {onToggleUserWishlist && (
                     <button
                       type="button"
-                      disabled={togglingUserWishlist}
-                      onClick={async () => {
-                        setTogglingUserWishlist(true);
-                        try {
-                          await onToggleUserWishlist(place);
-                        } finally {
-                          setTogglingUserWishlist(false);
-                        }
+                      onClick={() => {
+                        void onToggleUserWishlist(place);
                       }}
-                      className={`min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-50 ${
+                      className={`min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors active:scale-[0.98] ${
                         isInUserWishlist
                           ? 'bg-amber-100 dark:bg-orange-500/25 border-amber-300 dark:border-orange-400/45 text-amber-950 dark:text-orange-100 hover:bg-amber-200/70 dark:hover:bg-orange-500/35'
                           : 'bg-[var(--app-surface)] border-amber-300 dark:border-orange-400/40 text-amber-900 dark:text-orange-200 hover:bg-amber-100/70 dark:hover:bg-orange-500/15'
                       }`}
                     >
-                      {togglingUserWishlist ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : isInUserWishlist ? (
+                      {isInUserWishlist ? (
                         <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
                       ) : (
                         <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-orange-300" />
@@ -1621,24 +1602,19 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   {!isWishlist && actor && onToggleFavorite && (
                     <button
                       type="button"
-                      disabled={isTogglingFavorite}
                       aria-pressed={isFavorited}
                       onClick={() => void onToggleFavorite(place)}
-                      className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer ${
+                      className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-semibold transition-colors active:scale-95 cursor-pointer ${
                         isFavorited
                           ? 'bg-rose-500/12 dark:bg-rose-500/20 border-rose-300/90 dark:border-rose-400/50 text-rose-700 dark:text-rose-200 hover:bg-rose-500/20 dark:hover:bg-rose-500/30'
                           : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-700 dark:text-zinc-200 hover:border-rose-300 hover:text-rose-600 dark:hover:text-rose-300'
                       }`}
                     >
-                      {isTogglingFavorite ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600 shrink-0" />
-                      ) : (
-                        <Heart
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            isFavorited ? 'fill-rose-500 text-rose-500' : ''
-                          }`}
-                        />
-                      )}
+                      <Heart
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                          isFavorited ? 'fill-rose-500 text-rose-500 scale-110' : ''
+                        }`}
+                      />
                       <span>{isFavorited ? 'Favorimde' : 'Favoriye Ekle'}</span>
                     </button>
                   )}

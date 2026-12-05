@@ -838,16 +838,44 @@ export async function deleteReviewFromPlace(placeId: string, reviewId: string): 
 }
 
 export async function addExistingPlaceToWishlist(
-  _userId: string,
+  userId: string,
   _authorName: string,
   sourcePlace: PlaceItem
 ): Promise<void> {
-  await apiRequest('/api/wishlist', {
-    method: 'POST',
-    body: { mode: 'addExisting', place: sourcePlace },
-    requireAuth: true,
-  });
-  await refreshTursoBootstrap(true);
+  const prevData = bootstrapState.data;
+  if (prevData && bootstrapState.uid === userId) {
+    const nextWishlistEntry: PlaceItem = {
+      ...sourcePlace,
+      visitStatus: 'wishlist',
+      updatedAt: Date.now(),
+    };
+    const nextWishlist = [
+      nextWishlistEntry,
+      ...prevData.myWishlistPlaces.filter((p) => p.id !== sourcePlace.id),
+    ];
+    persistBootstrapToCache(userId, {
+      ...prevData,
+      myWishlistPlaces: nextWishlist,
+    });
+    notifyAllBootstrapSubscribers();
+  }
+
+  try {
+    await apiRequest('/api/wishlist', {
+      method: 'POST',
+      body: { mode: 'addExisting', place: sourcePlace },
+      requireAuth: true,
+    });
+    if (!prevData) {
+      await refreshTursoBootstrap(true);
+    }
+  } catch (err) {
+    if (prevData) {
+      persistBootstrapToCache(userId, prevData);
+      notifyAllBootstrapSubscribers();
+    }
+    throw err;
+  }
 }
 
 export async function markVisitedPlaceAsWishlist(
@@ -863,17 +891,27 @@ export async function markVisitedPlaceAsWishlist(
   await Promise.all([refreshTursoBootstrap(true), fetchReviewsOnce(sourcePlace.id, true)]);
 }
 
-export async function removeFromUserWishlist(_userId: string, placeId: string): Promise<void> {
-  await apiRequest(`/api/wishlist?placeId=${encodeURIComponent(placeId)}`, {
-    method: 'DELETE',
-    requireAuth: true,
-  });
-  if (bootstrapState.data) {
-    persistBootstrapToCache(bootstrapState.uid, {
-      ...bootstrapState.data,
-      myWishlistPlaces: bootstrapState.data.myWishlistPlaces.filter((p) => p.id !== placeId),
+export async function removeFromUserWishlist(userId: string, placeId: string): Promise<void> {
+  const prevData = bootstrapState.data;
+  if (prevData && bootstrapState.uid === userId) {
+    persistBootstrapToCache(userId, {
+      ...prevData,
+      myWishlistPlaces: prevData.myWishlistPlaces.filter((p) => p.id !== placeId),
     });
     notifyAllBootstrapSubscribers();
+  }
+
+  try {
+    await apiRequest(`/api/wishlist?placeId=${encodeURIComponent(placeId)}`, {
+      method: 'DELETE',
+      requireAuth: true,
+    });
+  } catch (err) {
+    if (prevData) {
+      persistBootstrapToCache(userId, prevData);
+      notifyAllBootstrapSubscribers();
+    }
+    throw err;
   }
 }
 
@@ -937,7 +975,7 @@ export async function togglePlaceFavorite(
       requireAuth: true,
     });
 
-    if (bootstrapState.data) {
+    if (bootstrapState.data && bootstrapState.uid === userId) {
       persistBootstrapToCache(userId, {
         ...bootstrapState.data,
         places: bootstrapState.data.places.map((p) =>
@@ -963,39 +1001,85 @@ export async function toggleReviewLike(
   reviewId: string,
   desiredLiked?: boolean
 ): Promise<ToggleReviewLikeResult> {
-  const res = await apiRequest<ToggleReviewLikeResult>('/api/review-likes', {
-    method: 'POST',
-    body: {
-      placeId,
-      reviewId,
-      ...(typeof desiredLiked === 'boolean' ? { desiredLiked } : {}),
-    },
-    requireAuth: true,
-  });
+  const key = `${placeId}:${reviewId}`;
+  const prevData = bootstrapState.data;
+  const prevReviewsEntry = reviewsState.get(placeId);
 
-  const cachedRev = reviewsState.get(placeId);
-  if (cachedRev) {
-    const nextItems = cachedRev.items.map((r) =>
-      r.id === reviewId ? { ...r, likeCount: res.likeCount } : r
-    );
-    const now = Date.now();
-    reviewsState.set(placeId, { items: nextItems, fetchedAt: now });
-    void writeCacheSnapshot(`${CACHE_KEY_REVIEWS_PREFIX}${placeId}`, nextItems, now);
-    notifyPlaceReviews(placeId);
+  if (prevData && bootstrapState.uid === userId) {
+    const currentlyLiked = prevData.myLikedReviewKeys.includes(key);
+    const targetLiked = typeof desiredLiked === 'boolean' ? desiredLiked : !currentlyLiked;
+    if (targetLiked !== currentlyLiked) {
+      const delta = targetLiked ? 1 : -1;
+      const nextKeys = targetLiked
+        ? [...prevData.myLikedReviewKeys, key]
+        : prevData.myLikedReviewKeys.filter((k) => k !== key);
+      persistBootstrapToCache(userId, {
+        ...prevData,
+        places: prevData.places.map((p) =>
+          p.id === placeId ? { ...p, likeCount: Math.max(0, (p.likeCount ?? 0) + delta) } : p
+        ),
+        myLikedReviewKeys: nextKeys,
+      });
+      notifyAllBootstrapSubscribers();
+
+      if (prevReviewsEntry) {
+        const nextItems = prevReviewsEntry.items.map((r) =>
+          r.id === reviewId
+            ? { ...r, likeCount: Math.max(0, (r.likeCount ?? 0) + delta) }
+            : r
+        );
+        const now = Date.now();
+        reviewsState.set(placeId, { items: nextItems, fetchedAt: now });
+        notifyPlaceReviews(placeId);
+      }
+    }
   }
 
-  if (bootstrapState.data) {
-    persistBootstrapToCache(userId, {
-      ...bootstrapState.data,
-      places: bootstrapState.data.places.map((p) =>
-        p.id === placeId ? { ...p, likeCount: res.placeLikeCount } : p
-      ),
-      myLikedReviewKeys: res.likedKeys,
+  try {
+    const res = await apiRequest<ToggleReviewLikeResult>('/api/review-likes', {
+      method: 'POST',
+      body: {
+        placeId,
+        reviewId,
+        ...(typeof desiredLiked === 'boolean' ? { desiredLiked } : {}),
+      },
+      requireAuth: true,
     });
-    notifyAllBootstrapSubscribers();
-  }
 
-  return res;
+    const cachedRev = reviewsState.get(placeId);
+    if (cachedRev) {
+      const nextItems = cachedRev.items.map((r) =>
+        r.id === reviewId ? { ...r, likeCount: res.likeCount } : r
+      );
+      const now = Date.now();
+      reviewsState.set(placeId, { items: nextItems, fetchedAt: now });
+      void writeCacheSnapshot(`${CACHE_KEY_REVIEWS_PREFIX}${placeId}`, nextItems, now);
+      notifyPlaceReviews(placeId);
+    }
+
+    if (bootstrapState.data && bootstrapState.uid === userId) {
+      persistBootstrapToCache(userId, {
+        ...bootstrapState.data,
+        places: bootstrapState.data.places.map((p) =>
+          p.id === placeId ? { ...p, likeCount: res.placeLikeCount } : p
+        ),
+        myLikedReviewKeys: res.likedKeys,
+      });
+      notifyAllBootstrapSubscribers();
+    }
+
+    return res;
+  } catch (err) {
+    if (prevData) {
+      persistBootstrapToCache(userId, prevData);
+      notifyAllBootstrapSubscribers();
+    }
+    if (prevReviewsEntry) {
+      reviewsState.set(placeId, prevReviewsEntry);
+      notifyPlaceReviews(placeId);
+    }
+    throw err;
+  }
 }
 
 export async function syncUserWishlistToShared(

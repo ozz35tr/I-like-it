@@ -228,8 +228,8 @@ export default function App() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showMigrationModal, setShowMigrationModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [togglingWishlistId, setTogglingWishlistId] = useState<string | null>(null);
-  const [togglingFavoriteId, setTogglingFavoriteId] = useState<string | null>(null);
+  const inFlightWishlistIdsRef = useRef<Set<string>>(new Set());
+  const inFlightFavoriteIdsRef = useRef<Set<string>>(new Set());
   const [localLegacyCount, setLocalLegacyCount] = useState(0);
   const [legacyCloudCount, setLegacyCloudCount] = useState(0);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
@@ -682,24 +682,36 @@ export default function App() {
       openAuthModal('login');
       return;
     }
-    if (togglingWishlistId === sourcePlace.id) return;
+    if (inFlightWishlistIdsRef.current.has(sourcePlace.id)) return;
+    inFlightWishlistIdsRef.current.add(sourcePlace.id);
+
     const currentlyInWishlist = wishlistPlaceIdSet.has(sourcePlace.id);
-    setTogglingWishlistId(sourcePlace.id);
+    const nextInWishlist = !currentlyInWishlist;
+    const prevWishlistSnapshot = new Set(wishlistPlaceIdSet);
+
+    setMyWishlistPlaceIds((prev) => {
+      const next = new Set(prev);
+      if (nextInWishlist) next.add(sourcePlace.id);
+      else next.delete(sourcePlace.id);
+      return next;
+    });
+    setNotice(
+      nextInWishlist
+        ? `${sourcePlace.name} Gitmek İstiyorum listenize eklendi.`
+        : `${sourcePlace.name} Gitmek İstiyorum listenizden çıkarıldı.`
+    );
+    window.setTimeout(() => setNotice(null), 2600);
+
     try {
-      await toggleExistingPlaceWishlist(actor, sourcePlace, !currentlyInWishlist);
-      setNotice(
-        currentlyInWishlist
-          ? `${sourcePlace.name} Gitmek İstiyorum listenizden çıkarıldı.`
-          : `${sourcePlace.name} Gitmek İstiyorum listenize eklendi.`
-      );
-      window.setTimeout(() => setNotice(null), 2600);
+      await toggleExistingPlaceWishlist(actor, sourcePlace, nextInWishlist);
     } catch (err) {
+      setMyWishlistPlaceIds(prevWishlistSnapshot);
       setNotice(
         formatFriendlyFirestoreError(err, 'Gitmek İstiyorum listesi güncellenemedi.')
       );
       window.setTimeout(() => setNotice(null), 4000);
     } finally {
-      setTogglingWishlistId((prev) => (prev === sourcePlace.id ? null : prev));
+      inFlightWishlistIdsRef.current.delete(sourcePlace.id);
     }
   };
 
@@ -714,24 +726,34 @@ export default function App() {
       openAuthModal('login');
       return;
     }
-    if (togglingFavoriteId === targetPlace.id) return;
+    if (inFlightFavoriteIdsRef.current.has(targetPlace.id)) return;
+    inFlightFavoriteIdsRef.current.add(targetPlace.id);
 
     const currentlyFavorited = favoritePlaceIdSet.has(targetPlace.id);
-    setTogglingFavoriteId(targetPlace.id);
+    const targetFavorited = !currentlyFavorited;
+    const prevFavIds = favoritePlaceIds;
+
+    setFavoritePlaceIds((prev) =>
+      targetFavorited
+        ? Array.from(new Set([...prev, targetPlace.id]))
+        : prev.filter((id) => id !== targetPlace.id)
+    );
+    setNotice(
+      targetFavorited
+        ? `${targetPlace.name} Favorilerim listenize eklendi!`
+        : `${targetPlace.name} Favorilerim listenizden çıkarıldı.`
+    );
+    window.setTimeout(() => setNotice(null), 2400);
+
     try {
-      const result = await toggleFavoritePlace(actor, targetPlace, !currentlyFavorited);
+      const result = await toggleFavoritePlace(actor, targetPlace, targetFavorited);
       setFavoritePlaceIds(result.favoriteIds);
-      setNotice(
-        result.favorited
-          ? `${targetPlace.name} Favorilerim listenize eklendi!`
-          : `${targetPlace.name} Favorilerim listenizden çıkarıldı.`
-      );
-      window.setTimeout(() => setNotice(null), 2400);
     } catch (err) {
+      setFavoritePlaceIds(prevFavIds);
       setNotice(formatFriendlyFirestoreError(err, 'Favori durumu güncellenemedi.'));
       window.setTimeout(() => setNotice(null), 3500);
     } finally {
-      setTogglingFavoriteId((prev) => (prev === targetPlace.id ? null : prev));
+      inFlightFavoriteIdsRef.current.delete(targetPlace.id);
     }
   };
 
@@ -2395,8 +2417,6 @@ export default function App() {
                     isMyReviewed={isMyReviewed}
                     isMarkedWishlist={isMarkedWishlist}
                     isFavorited={isFavorited}
-                    isTogglingWishlist={togglingWishlistId === place.id}
-                    isTogglingFavorite={togglingFavoriteId === place.id}
                     onOpenDetail={(targetPlace, options) => {
                       setDetailDraftOptions(options?.openReviewForm ? { openReviewForm: true } : null);
                       setDetailPlace(targetPlace);
@@ -2477,7 +2497,6 @@ export default function App() {
                 favoritePlaceIdSet.has(liveDetailPlace.id)
               : false
           }
-          isTogglingFavorite={togglingFavoriteId === liveDetailPlace.id}
           initialShowReviewForm={Boolean(detailDraftOptions?.openReviewForm)}
           initialReviewRating={detailDraftOptions?.rating ?? 5}
           initialReviewPriceRating={detailDraftOptions?.priceRating ?? 3}

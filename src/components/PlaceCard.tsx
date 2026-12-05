@@ -10,7 +10,6 @@ import {
   Croissant,
   Flame,
   Heart,
-  Loader2,
   MapPin,
   Receipt,
   Share2,
@@ -35,8 +34,6 @@ export interface PlaceCardProps {
   isMyReviewed: boolean;
   isMarkedWishlist: boolean;
   isFavorited: boolean;
-  isTogglingWishlist: boolean;
-  isTogglingFavorite: boolean;
   onOpenDetail: (place: PlaceItem, options?: { openReviewForm?: boolean }) => void;
   onToggleWishlist: (place: PlaceItem) => void;
   onToggleFavorite: (place: PlaceItem) => void;
@@ -111,8 +108,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   isMyReviewed,
   isMarkedWishlist,
   isFavorited,
-  isTogglingWishlist,
-  isTogglingFavorite,
   onOpenDetail,
   onToggleWishlist,
   onToggleFavorite,
@@ -197,7 +192,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           {Boolean(actor) && (
             <button
               type="button"
-              disabled={isTogglingFavorite}
               aria-pressed={isFavorited}
               onClick={(e) => {
                 e.stopPropagation();
@@ -213,21 +207,17 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                   ? `${place.name} kaydını favorilerimden çıkar`
                   : `${place.name} kaydını favorilerime ekle`
               }
-              className={`w-9 h-9 rounded-xl border shadow-sm backdrop-blur-md flex items-center justify-center transition-all cursor-pointer disabled:opacity-70 ${
+              className={`w-9 h-9 rounded-xl border shadow-sm backdrop-blur-md flex items-center justify-center transition-transform active:scale-90 cursor-pointer ${
                 isFavorited
                   ? 'bg-white/95 dark:bg-zinc-900/90 border-rose-300 dark:border-rose-400/55 text-rose-500 hover:scale-105'
                   : 'bg-white/85 dark:bg-zinc-900/75 border-white/75 dark:border-white/25 text-slate-600 dark:text-zinc-200 hover:border-rose-300 hover:text-rose-500'
               }`}
             >
-              {isTogglingFavorite ? (
-                <Loader2 className="w-4 h-4 animate-spin text-rose-500" />
-              ) : (
-                <Heart
-                  className={`w-5 h-5 transition-transform ${
-                    isFavorited ? 'fill-rose-500 text-rose-500 scale-105' : ''
-                  }`}
-                />
-              )}
+              <Heart
+                className={`w-5 h-5 transition-transform duration-150 ${
+                  isFavorited ? 'fill-rose-500 text-rose-500 scale-110' : ''
+                }`}
+              />
             </button>
           )}
           {visualTone === 'visited' && (
@@ -594,7 +584,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={isTogglingWishlist}
                 onClick={() => onToggleWishlist(place)}
                 title={
                   isMarkedWishlist
@@ -606,15 +595,13 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                     ? `${place.name} kaydını Gitmek İstiyorum listemden çıkar`
                     : `${place.name} kaydını Gitmek İstiyorum olarak işaretle`
                 }
-                className={`flex-1 h-10 sm:h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap disabled:opacity-50 ${
+                className={`flex-1 h-10 sm:h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl text-xs font-semibold border transition-colors active:scale-[0.98] whitespace-nowrap ${
                   isMarkedWishlist
                     ? 'bg-orange-500/15 dark:bg-orange-500/20 text-orange-900 dark:text-orange-200 border-orange-300 dark:border-orange-400/45 hover:bg-orange-500/25 dark:hover:bg-orange-500/30'
                     : 'bg-white/85 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-100 border-slate-900/10 dark:border-white/12 hover:text-orange-800 dark:hover:text-orange-300 hover:bg-white dark:hover:bg-white/[0.15]'
                 }`}
               >
-                {isTogglingWishlist ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-700 dark:text-orange-300 shrink-0" />
-                ) : isMarkedWishlist ? (
+                {isMarkedWishlist ? (
                   <BookmarkCheck className="w-3.5 h-3.5 text-orange-700 dark:text-orange-300 shrink-0" />
                 ) : (
                   <BookmarkPlus className="w-3.5 h-3.5 text-orange-700 dark:text-orange-300 shrink-0" />
