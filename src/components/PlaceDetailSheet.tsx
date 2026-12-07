@@ -4,6 +4,7 @@ import {
   Bookmark,
   BookmarkCheck,
   BookmarkPlus,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -42,6 +43,7 @@ import {
   markPlaceAsWishlist,
   removePlace,
   subscribeUserOrLocalPlaceReviews,
+  updateCoverImage,
   updateMapsUrl,
   updatePlaceDetails,
   updatePlaceMetadata,
@@ -164,6 +166,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [extraInfoDraft, setExtraInfoDraft] = useState(place.extraInfo || '');
   const [savingExtraInfo, setSavingExtraInfo] = useState(false);
 
+  // Cover photo editing (no rating/review required)
+  const [editingCoverPhoto, setEditingCoverPhoto] = useState(false);
+  const [coverPhotoDraft, setCoverPhotoDraft] = useState(place.coverImage || '');
+  const [savingCoverPhoto, setSavingCoverPhoto] = useState(false);
+  const [coverPhotoError, setCoverPhotoError] = useState<string | null>(null);
+
   // Multi-product, location & category metadata editing
   const [editingMeta, setEditingMeta] = useState(false);
   const [selectedCuisines, setSelectedCuisines] = useState<string[]>(place.cuisineTypes || []);
@@ -211,6 +219,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   useEffect(() => {
     setExtraInfoDraft(place.extraInfo || '');
   }, [place.extraInfo]);
+
+  useEffect(() => {
+    setCoverPhotoDraft(place.coverImage || '');
+    setEditingCoverPhoto(false);
+    setCoverPhotoError(null);
+  }, [place.id, place.coverImage]);
 
   useEffect(() => {
     setSelectedCuisines(place.cuisineTypes || []);
@@ -472,6 +486,21 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       setError(formatFriendlyFirestoreError(err, 'Ek bilgiler kaydedilemedi.'));
     } finally {
       setSavingExtraInfo(false);
+    }
+  };
+
+  const handleSaveCoverPhoto = async () => {
+    if (!canManagePlace || savingCoverPhoto) return;
+    setSavingCoverPhoto(true);
+    setCoverPhotoError(null);
+    setError(null);
+    try {
+      await updateCoverImage(actor, place.id, coverPhotoDraft, isWishlist);
+      setEditingCoverPhoto(false);
+    } catch (err) {
+      setCoverPhotoError(formatFriendlyFirestoreError(err, 'Mekân fotoğrafı kaydedilemedi.'));
+    } finally {
+      setSavingCoverPhoto(false);
     }
   };
 
@@ -826,23 +855,114 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           </div>
 
           <div ref={contentScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
-            {allPhotos.length > 0 && (
-              <div className="grid grid-cols-3 gap-2">
-                {allPhotos.slice(0, 6).map((src, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setLightboxImage(src)}
-                    className="aspect-[4/3] rounded-xl overflow-hidden bg-[var(--app-surface-subtle)] border border-[var(--app-border)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                  >
-                    <img
-                      src={src}
-                      alt={`${place.name} fotoğraf ${idx + 1}`}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </button>
-                ))}
+            {(allPhotos.length > 0 || canManagePlace) && (
+              <div className="space-y-2.5">
+                {allPhotos.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {allPhotos.slice(0, 6).map((src, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setLightboxImage(src)}
+                        className="aspect-[4/3] rounded-xl overflow-hidden bg-[var(--app-surface-subtle)] border border-[var(--app-border)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                      >
+                        <img
+                          src={src}
+                          alt={`${place.name} fotoğraf ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {canManagePlace &&
+                  (editingCoverPhoto ? (
+                    <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-emerald-500/40 dark:border-emerald-400/35 p-3.5 space-y-3">
+                      <PhotoUploader
+                        maxPhotos={1}
+                        photos={coverPhotoDraft ? [coverPhotoDraft] : []}
+                        onChange={(next) => {
+                          setCoverPhotoDraft(next[0] || '');
+                          setCoverPhotoError(null);
+                        }}
+                        label={place.coverImage ? 'Mekân Fotoğrafını Güncelle' : 'Mekân Fotoğrafı Ekle'}
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        Mekâna henüz gitmemiş olsanız da puan veya yorum eklemeden fotoğraf kaydedebilirsiniz.
+                      </p>
+                      {coverPhotoError && (
+                        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
+                          {coverPhotoError}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingCoverPhoto}
+                          onClick={() => {
+                            setEditingCoverPhoto(false);
+                            setCoverPhotoDraft(place.coverImage || '');
+                            setCoverPhotoError(null);
+                          }}
+                          className="min-h-[38px] px-3.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)] disabled:opacity-50"
+                        >
+                          İptal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingCoverPhoto || coverPhotoDraft === (place.coverImage || '')}
+                          onClick={() => void handleSaveCoverPhoto()}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          {savingCoverPhoto && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{savingCoverPhoto ? 'Kaydediliyor...' : 'Kaydet'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : allPhotos.length === 0 ? (
+                    <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2.5 flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Camera className="w-4 h-4 text-slate-400 dark:text-zinc-400 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-700 dark:text-zinc-200 truncate">
+                            Mekân fotoğrafı eklenmemiş
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                            Puan veya yorum olmadan da ekleyebilirsiniz
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCoverPhotoError(null);
+                          setCoverPhotoDraft(place.coverImage || '');
+                          setEditingCoverPhoto(true);
+                        }}
+                        className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Fotoğraf Ekle</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCoverPhotoError(null);
+                          setCoverPhotoDraft(place.coverImage || '');
+                          setEditingCoverPhoto(true);
+                        }}
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--app-surface-soft)] border border-[var(--app-border)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] hover:text-emerald-700 dark:hover:text-emerald-300"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>{place.coverImage ? 'Mekân Fotoğrafını Güncelle' : 'Mekân Fotoğrafı Ekle'}</span>
+                      </button>
+                    </div>
+                  ))}
               </div>
             )}
 

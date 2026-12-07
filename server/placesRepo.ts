@@ -752,6 +752,7 @@ export async function updatePlace(
   payload: Record<string, unknown>
 ): Promise<void> {
   const client = await ensureTursoSchema();
+  await ensureLegacyOwnerUidsConsolidated(client);
   const placeId = assertValidDocId(payload.placeId, 'mekân');
   const mode = typeof payload.mode === 'string' ? payload.mode : '';
   const isWishlist = payload.isWishlist === true;
@@ -772,6 +773,42 @@ export async function updatePlace(
   }
 
   const canWriteShared = Boolean(placeRow);
+  const isOwnerOfShared = Boolean(placeRow && String(placeRow.owner_id) === userId);
+
+  if (mode === 'coverImage') {
+    if (!isOwnerOfShared && !wishRow) {
+      throw new HttpError(
+        403,
+        'Yalnızca kendi eklediğiniz mekânın fotoğrafını ekleyebilir veya güncelleyebilirsiniz.'
+      );
+    }
+
+    if (typeof payload.coverImage !== 'string') {
+      throw new HttpError(400, 'Geçersiz fotoğraf verisi.');
+    }
+
+    const rawCover = payload.coverImage.trim();
+    const cleanCoverImage = rawCover ? normalizeImageDataUrl(rawCover) : '';
+    if (rawCover && !cleanCoverImage) {
+      throw new HttpError(400, 'Fotoğraf formatı geçersiz veya boyutu çok büyük.');
+    }
+
+    const statements = [];
+    if (isOwnerOfShared) {
+      statements.push({
+        sql: `UPDATE places SET cover_image = ?, updated_at = ? WHERE id = ?`,
+        args: [cleanCoverImage, now, placeId],
+      });
+    }
+    if (wishRow) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET cover_image = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [cleanCoverImage, now, userId, placeId],
+      });
+    }
+    if (statements.length > 0) await client.batch(statements, 'write');
+    return;
+  }
 
   if (mode === 'mapsUrl') {
     const cleanMapsUrl = normalizeSafeUrl(payload.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);

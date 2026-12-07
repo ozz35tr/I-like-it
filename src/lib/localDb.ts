@@ -751,6 +751,58 @@ export async function updateLocalPlaceDetails(
   notifyLocalChange();
 }
 
+export async function updateLocalPlaceCoverImage(
+  placeId: string,
+  coverImage: string
+): Promise<void> {
+  const trimmed = coverImage.trim();
+  const cleanCover =
+    trimmed &&
+    trimmed.length <= 160000 &&
+    (trimmed.startsWith('data:image/') ||
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://'))
+      ? trimmed
+      : '';
+  if (trimmed && !cleanCover) {
+    throw new Error('Fotoğraf formatı geçersiz veya boyutu çok büyük.');
+  }
+
+  const now = Date.now();
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PLACES, 'readwrite');
+      const store = tx.objectStore(STORE_PLACES);
+      const getReq = store.get(placeId);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
+        if (!existing) {
+          reject(new Error('Mekan bulunamadı.'));
+          return;
+        }
+        const updated = normalizePlace(existing);
+        updated.coverImage = cleanCover;
+        updated.updatedAt = now;
+        store.put(updated);
+      };
+      getReq.onerror = () => reject(getReq.error || new Error('Mekan güncellenemedi.'));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Yerel kayıt tamamlanamadı.'));
+      tx.onabort = () => reject(tx.error || new Error('Yerel işlem iptal edildi.'));
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Mekan bulunamadı.') throw err;
+    const data = readFallbackStore();
+    const idx = data.places.findIndex((p) => p.id === placeId);
+    if (idx === -1) throw new Error('Mekan bulunamadı.');
+    data.places[idx] = { ...normalizePlace(data.places[idx]), coverImage: cleanCover, updatedAt: now };
+    writeFallbackStore(data);
+  }
+
+  notifyLocalChange();
+}
+
 export async function addLocalReviewToPlace(input: {
   placeId: string;
   rating: 1 | 2 | 3 | 4 | 5;

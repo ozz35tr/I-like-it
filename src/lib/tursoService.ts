@@ -758,6 +758,26 @@ export async function updatePlaceDetails(
   });
 }
 
+export async function updatePlaceCoverImage(
+  placeId: string,
+  coverImage: string,
+  _userId?: string,
+  isWishlist?: boolean
+): Promise<void> {
+  const cleanCover = coverImage.trim();
+  await apiRequest('/api/places', {
+    method: 'PATCH',
+    body: {
+      mode: 'coverImage',
+      placeId,
+      coverImage: cleanCover,
+      isWishlist: Boolean(isWishlist),
+    },
+    requireAuth: true,
+  });
+  patchPlaceLocally(placeId, { coverImage: cleanCover });
+}
+
 export async function addReviewToPlace(
   userId: string,
   _authorName: string,

@@ -9,6 +9,7 @@ import {
   markLocalVisitedAsWishlist,
   subscribeLocalPlaceReviews,
   subscribeLocalPlaces,
+  updateLocalPlaceCoverImage,
   updateLocalPlaceDetails,
   updateLocalPlaceMapsUrl,
   updateLocalPlacePromoUrl,
@@ -33,6 +34,7 @@ import {
   subscribeUserWishlistPlaces,
   syncUserWishlistToShared,
   togglePlaceFavorite as toggleTursoPlaceFavorite,
+  updatePlaceCoverImage,
   updatePlaceDetails as updateTursoPlaceDetails,
   updatePlaceMapsUrl,
   updatePlacePromoUrl,
@@ -319,6 +321,18 @@ export async function updatePlaceDetails(
     return updateTursoPlaceDetails(placeId, input, actor.uid, isWishlist);
   }
   return updateLocalPlaceDetails(placeId, input);
+}
+
+export async function updateCoverImage(
+  actor: CloudActor | null | undefined,
+  placeId: string,
+  coverImage: string,
+  isWishlist?: boolean
+): Promise<void> {
+  if (actor) {
+    return updatePlaceCoverImage(placeId, coverImage, actor.uid, isWishlist);
+  }
+  return updateLocalPlaceCoverImage(placeId, coverImage);
 }
 
 export async function addReview(
