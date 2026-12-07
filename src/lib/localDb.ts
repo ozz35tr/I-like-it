@@ -708,14 +708,13 @@ export async function updateLocalPlacePromoUrl(
     const action = options?.action || '';
 
     if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
+      if (existingLinks.length > 0) {
+        throw new Error('Bu kartta zaten bir sosyal medya linki var; ek sosyal medya linki eklenemez.');
+      }
+      if ((place.ownerId || LOCAL_OWNER_ID) !== LOCAL_OWNER_ID) {
+        throw new Error('Sosyal medya linki yalnızca kart sahibi tarafından kendi kartına eklenebilir.');
+      }
       if (!cleanPromoUrl) throw new Error('Lütfen eklemek için geçerli bir sosyal medya linki girin.');
-      if (existingLinks.length >= STORAGE_LIMITS.MAX_PROMO_LINKS) {
-        throw new Error(`Bir mekâna en fazla ${STORAGE_LIMITS.MAX_PROMO_LINKS} sosyal medya linki eklenebilir.`);
-      }
-      const key = normalizeUrlKey(cleanPromoUrl);
-      if (existingLinks.some((item) => normalizeUrlKey(item.url) === key)) {
-        throw new Error('Bu sosyal medya linki zaten eklenmiş.');
-      }
       existingLinks.push({
         id: generateId(),
         url: cleanPromoUrl,
@@ -730,6 +729,10 @@ export async function updateLocalPlacePromoUrl(
           ? 0
           : -1;
       if (targetIdx === -1) throw new Error('Güncellenecek sosyal medya linki bulunamadı.');
+      const targetOwnerId = existingLinks[targetIdx].ownerId || place.ownerId || LOCAL_OWNER_ID;
+      if (targetOwnerId !== LOCAL_OWNER_ID) {
+        throw new Error('Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.');
+      }
       if (action === 'delete' || !cleanPromoUrl) {
         existingLinks.splice(targetIdx, 1);
       } else {
@@ -740,7 +743,7 @@ export async function updateLocalPlacePromoUrl(
         existingLinks[targetIdx] = {
           ...existingLinks[targetIdx],
           url: cleanPromoUrl,
-          ownerId: existingLinks[targetIdx].ownerId || LOCAL_OWNER_ID,
+          ownerId: LOCAL_OWNER_ID,
         };
       }
     }

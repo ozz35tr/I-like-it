@@ -718,8 +718,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             },
           ]
         : [];
-  const canAddSocialLink =
-    canWritePlaceOrReview && socialLinks.length < STORAGE_LIMITS.MAX_PROMO_LINKS;
+  const canAddSocialLink = canManagePlace && socialLinks.length === 0;
   const canManageSingleSocialLink = (link: PromoLinkItem): boolean => {
     const effectiveOwnerId = link.ownerId || place.ownerId;
     return actor ? effectiveOwnerId === actor.uid : isLocalPlace;
@@ -1654,7 +1653,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         Sosyal medya linki eklenmemiş
                       </span>
                     </div>
-                    {canAddSocialLink ? (
+                    {canAddSocialLink && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1668,41 +1667,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
                         <span>Sosyal Medya Ekle</span>
                       </button>
-                    ) : (
-                      onRequestSignIn && (
-                        <button
-                          type="button"
-                          onClick={onRequestSignIn}
-                          className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
-                        >
-                          Eklemek için giriş yap
-                        </button>
-                      )
                     )}
-                  </div>
-                ) : canAddSocialLink ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPromoLinkId(null);
-                      setPromoDraft('');
-                      setPromoError(null);
-                      setAddingPromoLink(true);
-                    }}
-                    className="w-full min-h-[36px] rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50/70 dark:hover:bg-emerald-500/10 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>Başka Sosyal Medya Linki Ekle</span>
-                  </button>
-                ) : !canWritePlaceOrReview && onRequestSignIn ? (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={onRequestSignIn}
-                      className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
-                    >
-                      Başka link eklemek için giriş yap
-                    </button>
                   </div>
                 ) : null}
               </div>

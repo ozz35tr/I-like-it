@@ -1142,18 +1142,20 @@ export async function updatePlace(
     const nextLinks = [...existingLinks];
 
     if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
-      if (!cleanPromoUrl) {
-        throw new HttpError(400, 'Lütfen eklemek için geçerli bir sosyal medya linki girin.');
-      }
-      if (existingLinks.length >= SERVER_LIMITS.MAX_PROMO_LINKS) {
+      if (existingLinks.length > 0) {
         throw new HttpError(
-          400,
-          `Bir mekâna en fazla ${SERVER_LIMITS.MAX_PROMO_LINKS} sosyal medya linki eklenebilir.`
+          403,
+          'Bu kartta zaten bir sosyal medya linki var; ek sosyal medya linki eklenemez.'
         );
       }
-      const newKey = normalizePromoUrlKey(cleanPromoUrl);
-      if (existingLinks.some((item) => normalizePromoUrlKey(item.url) === newKey)) {
-        throw new HttpError(400, 'Bu sosyal medya linki zaten eklenmiş.');
+      if (placeOwnerId !== userId) {
+        throw new HttpError(
+          403,
+          'Sosyal medya linki yalnızca kart sahibi tarafından kendi kartına eklenebilir.'
+        );
+      }
+      if (!cleanPromoUrl) {
+        throw new HttpError(400, 'Lütfen eklemek için geçerli bir sosyal medya linki girin.');
       }
       nextLinks.push({
         id: generateServerId(),
@@ -1305,16 +1307,20 @@ export async function updatePlace(
     const existingPromoOwnerId = existingPromoUrl
       ? existingLinks[0]?.ownerId || placeOwnerId
       : '';
-    if (
-      cleanPromoUrl !== undefined &&
-      existingPromoUrl &&
-      cleanPromoUrl !== existingPromoUrl &&
-      existingPromoOwnerId !== userId
-    ) {
-      throw new HttpError(
-        403,
-        'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
-      );
+    if (cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl) {
+      if (!existingPromoUrl) {
+        if (placeOwnerId !== userId) {
+          throw new HttpError(
+            403,
+            'Sosyal medya linki yalnızca kart sahibi tarafından kendi kartına eklenebilir.'
+          );
+        }
+      } else if (existingPromoOwnerId !== userId) {
+        throw new HttpError(
+          403,
+          'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
+        );
+      }
     }
     const shouldUpdatePromo = cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl;
     let nextLinks = [...existingLinks];
