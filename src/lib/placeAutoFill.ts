@@ -24,9 +24,11 @@ export interface AutoFillPlaceCandidate {
   lng: number | null;
 }
 
+export type AutoFillProvider = 'google_places' | 'gemini' | 'gemini_lite' | 'openstreetmap';
+
 export interface AutoFillPlaceResult extends AutoFillPlaceCandidate {
   found: boolean;
-  provider?: 'google_places' | 'gemini';
+  provider?: AutoFillProvider;
   candidates: AutoFillPlaceCandidate[];
   error?: string;
 }
@@ -140,7 +142,7 @@ export async function fetchPlaceAutoFill(
 
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
       found?: boolean;
-      provider?: 'google_places' | 'gemini';
+      provider?: AutoFillProvider;
       candidates?: unknown;
       error?: unknown;
     };

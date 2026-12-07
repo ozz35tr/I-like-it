@@ -28,7 +28,7 @@ import {
   extractSharedMapsInput,
   resolveGoogleMapsLink,
 } from '../lib/mapsLink';
-import { fetchPlaceAutoFill, type AutoFillPlaceCandidate } from '../lib/placeAutoFill';
+import { fetchPlaceAutoFill, type AutoFillPlaceCandidate, type AutoFillProvider } from '../lib/placeAutoFill';
 import { inferPlaceMetadataFromText, resolveSocialLink } from '../lib/socialLinkResolver';
 import { createPlace, type CloudActor } from '../lib/placeRepository';
 import {
@@ -119,6 +119,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
   const [autoFilling, setAutoFilling] = useState(false);
   const [searchCandidates, setSearchCandidates] = useState<AutoFillPlaceCandidate[]>([]);
+  const [searchProvider, setSearchProvider] = useState<AutoFillProvider | undefined>(undefined);
   const [selectedCandidateIdx, setSelectedCandidateIdx] = useState<number | null>(null);
   const [showCandidatesList, setShowCandidatesList] = useState(false);
   const [autoFillInfo, setAutoFillInfo] = useState<{
@@ -377,12 +378,27 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     return { filledLabels, noteSnippet: snippet };
   };
 
-  const handleSelectCandidate = (candidate: AutoFillPlaceCandidate, idx: number, sourceLabel = 'Google Arama') => {
+  const getProviderSourceLabel = (
+    provider: AutoFillProvider | undefined,
+    fallbackSource: 'name' | 'maps' | 'promo'
+  ): string => {
+    if (provider === 'openstreetmap') return 'OpenStreetMap';
+    if (provider === 'google_places') return 'Google Places';
+    if (provider === 'gemini_lite') return 'Akıllı Ayrıştırma';
+    if (provider === 'gemini') return 'Google Arama';
+    return fallbackSource === 'maps'
+      ? 'Google Haritalar'
+      : fallbackSource === 'promo'
+        ? 'Sosyal Medya'
+        : 'Google Arama';
+  };
+
+  const handleSelectCandidate = (candidate: AutoFillPlaceCandidate, idx: number) => {
     setSelectedCandidateIdx(idx);
     setShowCandidatesList(false);
     applyAutoFillData(candidate, {
       source: 'name',
-      sourceLabel,
+      sourceLabel: getProviderSourceLabel(searchProvider, 'name'),
       allowNameOverwrite: true,
       forceCandidateOverwrite: true,
     });
@@ -419,7 +435,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     autoFillAbortRef.current = controller;
     const seq = ++autoFillSeqRef.current;
 
-    const sourceLabel =
+    const fallbackLabel =
       params.source === 'maps'
         ? 'Google Haritalar'
         : params.source === 'promo'
@@ -428,6 +444,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
     setAutoFilling(true);
     setSearchCandidates([]);
+    setSearchProvider(undefined);
     setSelectedCandidateIdx(null);
     setShowCandidatesList(false);
     if (params.manual) {
@@ -451,11 +468,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         return;
       }
 
+      const resolvedSourceLabel = getProviderSourceLabel(result.provider, params.source);
+
       if (result.error) {
         setAutoFillInfo({
           filledLabels: [],
           noteSnippet: '',
-          sourceLabel,
+          sourceLabel: fallbackLabel,
           error: result.error,
         });
         return;
@@ -466,14 +485,15 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           setAutoFillInfo({
             filledLabels: [],
             noteSnippet: '',
-            sourceLabel,
-            error: 'Bu mekân için Google’da eşleşen sonuç bulunamadı. Alanları manuel tamamlayabilirsiniz.',
+            sourceLabel: resolvedSourceLabel,
+            error: 'Bu mekân için eşleşen sonuç bulunamadı. Alanları manuel tamamlayabilirsiniz.',
           });
         }
         return;
       }
 
       setSearchCandidates(result.candidates);
+      setSearchProvider(result.provider);
 
       if (result.candidates.length > 1 && params.source === 'name') {
         setAutoFillInfo(null);
@@ -485,7 +505,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       setShowCandidatesList(false);
       applyAutoFillData(result.candidates[0], {
         source: params.source,
-        sourceLabel,
+        sourceLabel: resolvedSourceLabel,
         allowNameOverwrite: params.source === 'maps' || params.source === 'promo' || params.manual,
       });
     } finally {
@@ -1091,7 +1111,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-emerald-950 dark:text-emerald-100">
                     {showCandidatesList
-                      ? `Google'da ${searchCandidates.length} mekân bulundu — seçmek istediğinize dokunun:`
+                      ? `${searchProvider === 'openstreetmap' ? 'OpenStreetMap’te' : 'Aramada'} ${searchCandidates.length} mekân bulundu — seçmek istediğinize dokunun:`
                       : `${searchCandidates.length} sonuç arasından biri seçildi`}
                   </p>
                   {!showCandidatesList && (
