@@ -274,6 +274,19 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     ...reviews.flatMap((r) => r.photos || []),
   ].filter((src, idx, arr) => arr.indexOf(src) === idx);
 
+  const hasAnyPhoto = allPhotos.length > 0 || Boolean(place.coverImage);
+  const effectiveCoverOwnerId = place.coverImage
+    ? place.coverImageOwnerId || place.ownerId
+    : '';
+  const canAddMissingCoverPhoto =
+    Boolean(actor || isLocalPlace) &&
+    !hasAnyPhoto &&
+    (!loadingReviews || place.reviewCount === 0);
+  const canEditExistingCoverPhoto = Boolean(
+    place.coverImage && (actor ? effectiveCoverOwnerId === actor.uid : isLocalPlace)
+  );
+  const canManageCoverPhoto = canAddMissingCoverPhoto || canEditExistingCoverPhoto;
+
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = comment.trim();
@@ -490,7 +503,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   };
 
   const handleSaveCoverPhoto = async () => {
-    if (!canManagePlace || savingCoverPhoto) return;
+    if (!canManageCoverPhoto || savingCoverPhoto) return;
+    if (!hasAnyPhoto && !coverPhotoDraft.trim()) {
+      setCoverPhotoError('Lütfen eklemek için bir fotoğraf seçin.');
+      return;
+    }
     setSavingCoverPhoto(true);
     setCoverPhotoError(null);
     setError(null);
@@ -855,7 +872,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           </div>
 
           <div ref={contentScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
-            {(allPhotos.length > 0 || canManagePlace) && (
+            {(allPhotos.length > 0 || canManageCoverPhoto || (!actor && !isLocalPlace && !hasAnyPhoto && onRequestSignIn)) && (
               <div className="space-y-2.5">
                 {allPhotos.length > 0 && (
                   <div className="grid grid-cols-3 gap-2">
@@ -877,8 +894,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   </div>
                 )}
 
-                {canManagePlace &&
-                  (editingCoverPhoto ? (
+                {canManageCoverPhoto ? (
+                  editingCoverPhoto ? (
                     <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-emerald-500/40 dark:border-emerald-400/35 p-3.5 space-y-3">
                       <PhotoUploader
                         maxPhotos={1}
@@ -921,7 +938,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         </button>
                       </div>
                     </div>
-                  ) : allPhotos.length === 0 ? (
+                  ) : !hasAnyPhoto ? (
                     <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2.5 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <Camera className="w-4 h-4 text-slate-400 dark:text-zinc-400 shrink-0" />
@@ -947,7 +964,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <span>Fotoğraf Ekle</span>
                       </button>
                     </div>
-                  ) : (
+                  ) : canEditExistingCoverPhoto ? (
                     <div className="flex justify-end">
                       <button
                         type="button"
@@ -959,10 +976,32 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--app-surface-soft)] border border-[var(--app-border)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] hover:text-emerald-700 dark:hover:text-emerald-300"
                       >
                         <Camera className="w-3.5 h-3.5" />
-                        <span>{place.coverImage ? 'Mekân Fotoğrafını Güncelle' : 'Mekân Fotoğrafı Ekle'}</span>
+                        <span>Mekân Fotoğrafını Güncelle</span>
                       </button>
                     </div>
-                  ))}
+                  ) : null
+                ) : (
+                  !actor &&
+                  !isLocalPlace &&
+                  !hasAnyPhoto &&
+                  onRequestSignIn && (
+                    <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2.5 flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Camera className="w-4 h-4 text-slate-400 dark:text-zinc-400 shrink-0" />
+                        <span className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                          Mekân fotoğrafı eklenmemiş
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onRequestSignIn}
+                        className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
+                      >
+                        Eklemek için giriş yap
+                      </button>
+                    </div>
+                  )
+                )}
               </div>
             )}
 

@@ -761,7 +761,7 @@ export async function updatePlaceDetails(
 export async function updatePlaceCoverImage(
   placeId: string,
   coverImage: string,
-  _userId?: string,
+  userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
   const cleanCover = coverImage.trim();
@@ -775,7 +775,11 @@ export async function updatePlaceCoverImage(
     },
     requireAuth: true,
   });
-  patchPlaceLocally(placeId, { coverImage: cleanCover });
+  const nextOwner = cleanCover ? userId || bootstrapState.uid || '' : '';
+  patchPlaceLocally(placeId, {
+    coverImage: cleanCover,
+    coverImageOwnerId: nextOwner,
+  });
 }
 
 export async function addReviewToPlace(

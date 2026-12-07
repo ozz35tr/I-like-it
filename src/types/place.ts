@@ -43,6 +43,7 @@ export interface PlaceItem {
   promoUrl?: string;
   extraInfo?: string;
   coverImage: string;
+  coverImageOwnerId?: string;
   latestComment: string;
   avgRating: number;
   reviewCount: number;

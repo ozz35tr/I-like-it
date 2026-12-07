@@ -77,6 +77,7 @@ const SCHEMA_STATEMENTS = [
     promo_url TEXT NOT NULL DEFAULT '',
     extra_info TEXT NOT NULL DEFAULT '',
     cover_image TEXT NOT NULL DEFAULT '',
+    cover_image_owner_id TEXT NOT NULL DEFAULT '',
     latest_comment TEXT NOT NULL DEFAULT '',
     avg_rating REAL NOT NULL DEFAULT 0,
     review_count INTEGER NOT NULL DEFAULT 0,
@@ -144,6 +145,7 @@ const SCHEMA_STATEMENTS = [
     promo_url TEXT NOT NULL DEFAULT '',
     extra_info TEXT NOT NULL DEFAULT '',
     cover_image TEXT NOT NULL DEFAULT '',
+    cover_image_owner_id TEXT NOT NULL DEFAULT '',
     latest_comment TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -161,6 +163,35 @@ export async function ensureTursoSchema(): Promise<Client> {
           SCHEMA_STATEMENTS.map((sql) => ({ sql, args: [] })),
           'write'
         );
+
+        const [placesCols, wishlistCols] = await Promise.all([
+          client.execute({ sql: `PRAGMA table_info(places)`, args: [] }),
+          client.execute({ sql: `PRAGMA table_info(user_wishlist)`, args: [] }),
+        ]);
+
+        const hasPlacesPhotoOwner = placesCols.rows.some(
+          (r) => String(r.name || '') === 'cover_image_owner_id'
+        );
+        const hasWishlistPhotoOwner = wishlistCols.rows.some(
+          (r) => String(r.name || '') === 'cover_image_owner_id'
+        );
+
+        const alterStmts = [];
+        if (!hasPlacesPhotoOwner) {
+          alterStmts.push({
+            sql: `ALTER TABLE places ADD COLUMN cover_image_owner_id TEXT NOT NULL DEFAULT ''`,
+            args: [],
+          });
+        }
+        if (!hasWishlistPhotoOwner) {
+          alterStmts.push({
+            sql: `ALTER TABLE user_wishlist ADD COLUMN cover_image_owner_id TEXT NOT NULL DEFAULT ''`,
+            args: [],
+          });
+        }
+        if (alterStmts.length > 0) {
+          await client.batch(alterStmts, 'write');
+        }
       } catch (err) {
         globalForTurso._tursoSchemaPromise = undefined;
         throw err;

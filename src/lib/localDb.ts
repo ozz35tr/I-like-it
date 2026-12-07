@@ -233,6 +233,14 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
         ? raw.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX)
         : '',
     coverImage: typeof raw.coverImage === 'string' ? raw.coverImage : '',
+    coverImageOwnerId:
+      typeof raw.coverImageOwnerId === 'string'
+        ? raw.coverImageOwnerId
+        : typeof raw.coverImage === 'string' && raw.coverImage
+          ? typeof raw.ownerId === 'string' && raw.ownerId
+            ? raw.ownerId
+            : LOCAL_OWNER_ID
+          : '',
     latestComment: typeof raw.latestComment === 'string' ? raw.latestComment : '',
     avgRating: typeof raw.avgRating === 'number' && Number.isFinite(raw.avgRating) ? raw.avgRating : 0,
     reviewCount,
@@ -783,6 +791,7 @@ export async function updateLocalPlaceCoverImage(
         }
         const updated = normalizePlace(existing);
         updated.coverImage = cleanCover;
+        updated.coverImageOwnerId = cleanCover ? LOCAL_OWNER_ID : '';
         updated.updatedAt = now;
         store.put(updated);
       };
@@ -796,7 +805,12 @@ export async function updateLocalPlaceCoverImage(
     const data = readFallbackStore();
     const idx = data.places.findIndex((p) => p.id === placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
-    data.places[idx] = { ...normalizePlace(data.places[idx]), coverImage: cleanCover, updatedAt: now };
+    data.places[idx] = {
+      ...normalizePlace(data.places[idx]),
+      coverImage: cleanCover,
+      coverImageOwnerId: cleanCover ? LOCAL_OWNER_ID : '',
+      updatedAt: now,
+    };
     writeFallbackStore(data);
   }
 

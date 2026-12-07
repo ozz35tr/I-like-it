@@ -34,6 +34,7 @@ export interface PlaceDto {
   promoUrl?: string;
   extraInfo?: string;
   coverImage: string;
+  coverImageOwnerId?: string;
   latestComment: string;
   avgRating: number;
   reviewCount: number;
@@ -102,6 +103,9 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     promoUrl: String(row.promo_url || ''),
     extraInfo: String(row.extra_info || ''),
     coverImage: String(row.cover_image || ''),
+    coverImageOwnerId: row.cover_image
+      ? String(row.cover_image_owner_id || row.owner_id || '')
+      : '',
     latestComment: String(row.latest_comment || ''),
     avgRating: Number(row.avg_rating || 0),
     reviewCount,
@@ -122,6 +126,7 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
 function rowToWishlistPlace(row: Row): PlaceDto {
   const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
+  const coverImage = String(row.cover_image || '');
   return {
     id: String(row.place_id),
     ownerId: String(row.owner_id || row.user_id || ''),
@@ -137,7 +142,10 @@ function rowToWishlistPlace(row: Row): PlaceDto {
     mapsUrl: String(row.maps_url || ''),
     promoUrl: String(row.promo_url || ''),
     extraInfo: String(row.extra_info || ''),
-    coverImage: String(row.cover_image || ''),
+    coverImage,
+    coverImageOwnerId: coverImage
+      ? String(row.cover_image_owner_id || row.owner_id || row.user_id || '')
+      : '',
     latestComment: String(row.latest_comment || ''),
     avgRating: 0,
     reviewCount: 0,
@@ -213,8 +221,17 @@ async function recomputePlaceAggregates(
   const hasReceipt = reviews.some((r) => Boolean(r.receiptImage || r.receiptNote)) ? 1 : 0;
   const likeCount = reviews.reduce((acc, r) => acc + Math.max(0, r.likeCount || 0), 0);
   const latestComment = reviews[0]?.comment ?? '';
+  const photoReview = reviews.find((r) => r.photos.length > 0);
   const fallbackCover = String(placeRow.cover_image || '');
-  const coverImage = reviews.find((r) => r.photos.length > 0)?.photos[0] ?? fallbackCover;
+  const fallbackCoverOwner = fallbackCover
+    ? String(placeRow.cover_image_owner_id || placeRow.owner_id || '')
+    : '';
+  const coverImage = fallbackCover || (photoReview?.photos[0] ?? '');
+  const coverImageOwnerId = fallbackCover
+    ? fallbackCoverOwner
+    : photoReview
+      ? photoReview.ownerId
+      : '';
   const nextVisitStatus = reviewCount > 0 ? 'visited' : 'wishlist';
   const nextUpdatedAt = preserveUpdatedAt ? Number(placeRow.updated_at || now) : now;
 
@@ -231,6 +248,7 @@ async function recomputePlaceAggregates(
               like_count = ?,
               latest_comment = ?,
               cover_image = ?,
+              cover_image_owner_id = ?,
               visit_status = ?,
               updated_at = ?
           WHERE id = ?`,
@@ -246,6 +264,7 @@ async function recomputePlaceAggregates(
       likeCount,
       latestComment,
       coverImage,
+      coverImageOwnerId,
       nextVisitStatus,
       nextUpdatedAt,
       placeId,
@@ -320,6 +339,10 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
           [
             {
               sql: `UPDATE places SET owner_id = ? WHERE owner_id IN (${placeholders})`,
+              args: [OZAN_PRIMARY_UID, ...legacyArgs],
+            },
+            {
+              sql: `UPDATE places SET cover_image_owner_id = ? WHERE cover_image_owner_id IN (${placeholders})`,
               args: [OZAN_PRIMARY_UID, ...legacyArgs],
             },
             {
@@ -527,6 +550,7 @@ export async function createPlace(
       : '';
   const cleanPhotos = normalizePhotoList(input.photos);
   const coverImage = cleanPhotos[0] || '';
+  const coverImageOwnerId = coverImage ? userId : '';
   const cleanCommentRaw =
     typeof input.initialComment === 'string'
       ? input.initialComment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
@@ -539,11 +563,11 @@ export async function createPlace(
           sql: `INSERT INTO places (
                   id, owner_id, author_name, name, category, visit_status,
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
-                  maps_url, promo_url, extra_info, cover_image, latest_comment,
+                  maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
                   avg_rating, review_count, rating_sum, avg_price_rating,
                   price_rating_count, price_rating_sum, visitor_count,
                   has_receipt, like_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
           args: [
             placeId,
             userId,
@@ -559,6 +583,7 @@ export async function createPlace(
             cleanPromoUrl,
             cleanExtraInfo,
             coverImage,
+            coverImageOwnerId,
             cleanCommentRaw,
             now,
             now,
@@ -568,9 +593,9 @@ export async function createPlace(
           sql: `INSERT INTO user_wishlist (
                   user_id, place_id, owner_id, author_name, name, category,
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
-                  maps_url, promo_url, extra_info, cover_image, latest_comment,
+                  maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
                   created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             userId,
             placeId,
@@ -587,6 +612,7 @@ export async function createPlace(
             cleanPromoUrl,
             cleanExtraInfo,
             coverImage,
+            coverImageOwnerId,
             cleanCommentRaw,
             now,
             now,
@@ -612,6 +638,7 @@ export async function createPlace(
       promoUrl: cleanPromoUrl,
       extraInfo: cleanExtraInfo,
       coverImage,
+      coverImageOwnerId,
       latestComment: cleanCommentRaw,
       avgRating: 0,
       reviewCount: 0,
@@ -649,11 +676,11 @@ export async function createPlace(
       sql: `INSERT INTO places (
               id, owner_id, author_name, name, category, visit_status,
               cuisine_type, cuisine_types_json, location_area, lat, lng,
-              maps_url, promo_url, extra_info, cover_image, latest_comment,
+              maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
               avg_rating, review_count, rating_sum, avg_price_rating,
               price_rating_count, price_rating_sum, visitor_count,
               has_receipt, like_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
       args: [
         placeId,
         userId,
@@ -669,6 +696,7 @@ export async function createPlace(
         cleanPromoUrl,
         cleanExtraInfo,
         coverImage,
+        coverImageOwnerId,
         finalComment,
         rating,
         rating,
@@ -728,6 +756,7 @@ export async function createPlace(
     promoUrl: cleanPromoUrl,
     extraInfo: cleanExtraInfo,
     coverImage,
+    coverImageOwnerId,
     latestComment: finalComment,
     avgRating: rating,
     reviewCount: 1,
@@ -773,16 +802,8 @@ export async function updatePlace(
   }
 
   const canWriteShared = Boolean(placeRow);
-  const isOwnerOfShared = Boolean(placeRow && String(placeRow.owner_id) === userId);
 
   if (mode === 'coverImage') {
-    if (!isOwnerOfShared && !wishRow) {
-      throw new HttpError(
-        403,
-        'Yalnızca kendi eklediğiniz mekânın fotoğrafını ekleyebilir veya güncelleyebilirsiniz.'
-      );
-    }
-
     if (typeof payload.coverImage !== 'string') {
       throw new HttpError(400, 'Geçersiz fotoğraf verisi.');
     }
@@ -793,17 +814,57 @@ export async function updatePlace(
       throw new HttpError(400, 'Fotoğraf formatı geçersiz veya boyutu çok büyük.');
     }
 
+    const revPhotosRes = await client.execute({
+      sql: `SELECT owner_id, photos_json FROM reviews WHERE place_id = ?`,
+      args: [placeId],
+    });
+    const firstReviewWithPhoto = revPhotosRes.rows.find(
+      (r) => normalizePhotoList(parseJsonStringArray(r.photos_json)).length > 0
+    );
+    const hasReviewPhoto = Boolean(firstReviewWithPhoto);
+
+    const existingCover = String(placeRow?.cover_image ?? wishRow?.cover_image ?? '').trim();
+    const hasExistingPhoto = Boolean(existingCover) || hasReviewPhoto;
+    const existingCoverOwnerId = existingCover
+      ? String(
+          placeRow?.cover_image_owner_id ||
+            wishRow?.cover_image_owner_id ||
+            placeRow?.owner_id ||
+            wishRow?.owner_id ||
+            ''
+        )
+      : firstReviewWithPhoto
+        ? String(firstReviewWithPhoto.owner_id || '')
+        : '';
+
+    if (!hasExistingPhoto) {
+      if (!cleanCoverImage) {
+        throw new HttpError(400, 'Lütfen eklemek için bir fotoğraf seçin.');
+      }
+    } else if (!existingCover || existingCoverOwnerId !== userId) {
+      throw new HttpError(
+        403,
+        'Başkası tarafından eklenmiş fotoğrafı silemez veya güncelleyemezsiniz.'
+      );
+    }
+
+    const nextCoverOwnerId = cleanCoverImage ? userId : '';
     const statements = [];
-    if (isOwnerOfShared) {
+    if (placeRow) {
       statements.push({
-        sql: `UPDATE places SET cover_image = ?, updated_at = ? WHERE id = ?`,
-        args: [cleanCoverImage, now, placeId],
+        sql: `UPDATE places SET cover_image = ?, cover_image_owner_id = ?, updated_at = ? WHERE id = ?`,
+        args: [cleanCoverImage, nextCoverOwnerId, now, placeId],
       });
     }
-    if (wishRow) {
+    if (!hasExistingPhoto) {
       statements.push({
-        sql: `UPDATE user_wishlist SET cover_image = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
-        args: [cleanCoverImage, now, userId, placeId],
+        sql: `UPDATE user_wishlist SET cover_image = ?, cover_image_owner_id = ?, updated_at = ? WHERE place_id = ? AND cover_image = ''`,
+        args: [cleanCoverImage, nextCoverOwnerId, now, placeId],
+      });
+    } else if (wishRow) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET cover_image = ?, cover_image_owner_id = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [cleanCoverImage, nextCoverOwnerId, now, userId, placeId],
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
@@ -1110,29 +1171,54 @@ export async function updateReviewInPlace(
     typeof payload.receiptNote === 'string'
       ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
-
-  await client.execute({
-    sql: `UPDATE reviews
-          SET rating = ?,
-              price_rating = ?,
-              comment = ?,
-              photos_json = ?,
-              receipt_image = ?,
-              receipt_note = ?,
-              updated_at = ?
-          WHERE id = ? AND place_id = ?`,
-    args: [
-      rating,
-      priceRating ?? null,
-      comment,
-      JSON.stringify(photos),
-      receiptImage,
-      receiptNote,
-      now,
-      reviewId,
-      placeId,
-    ],
+  const existingPhotos = normalizePhotoList(parseJsonStringArray(existing.photos_json));
+  const placeCoverRes = await client.execute({
+    sql: `SELECT cover_image, cover_image_owner_id, owner_id FROM places WHERE id = ?`,
+    args: [placeId],
   });
+  const placeCoverRow = placeCoverRes.rows[0];
+  const currentCover = String(placeCoverRow?.cover_image || '');
+  const currentCoverOwner = currentCover
+    ? String(placeCoverRow?.cover_image_owner_id || placeCoverRow?.owner_id || '')
+    : '';
+  const shouldRefreshCover =
+    Boolean(currentCover) &&
+    currentCoverOwner === userId &&
+    existingPhotos.includes(currentCover) &&
+    !photos.includes(currentCover);
+
+  const updateStmts = [
+    {
+      sql: `UPDATE reviews
+            SET rating = ?,
+                price_rating = ?,
+                comment = ?,
+                photos_json = ?,
+                receipt_image = ?,
+                receipt_note = ?,
+                updated_at = ?
+            WHERE id = ? AND place_id = ?`,
+      args: [
+        rating,
+        priceRating ?? null,
+        comment,
+        JSON.stringify(photos),
+        receiptImage,
+        receiptNote,
+        now,
+        reviewId,
+        placeId,
+      ],
+    },
+  ];
+  if (shouldRefreshCover) {
+    const replacementPhoto = photos[0] || '';
+    updateStmts.push({
+      sql: `UPDATE places SET cover_image = ?, cover_image_owner_id = ? WHERE id = ?`,
+      args: [replacementPhoto, replacementPhoto ? userId : '', placeId],
+    });
+  }
+  await client.batch(updateStmts, 'write');
 
   const place = await recomputePlaceAggregates(client, placeId, now);
   return { place };
@@ -1148,10 +1234,16 @@ export async function deleteReviewFromPlace(
   const placeId = assertValidDocId(placeIdRaw, 'mekân');
   const reviewId = assertValidDocId(reviewIdRaw, 'yorum');
 
-  const existingRes = await client.execute({
-    sql: `SELECT owner_id FROM reviews WHERE id = ? AND place_id = ?`,
-    args: [reviewId, placeId],
-  });
+  const [existingRes, placeCoverRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT owner_id, photos_json FROM reviews WHERE id = ? AND place_id = ?`,
+      args: [reviewId, placeId],
+    }),
+    client.execute({
+      sql: `SELECT cover_image, cover_image_owner_id, owner_id FROM places WHERE id = ?`,
+      args: [placeId],
+    }),
+  ]);
   const existing = existingRes.rows[0];
   if (!existing) {
     throw new HttpError(404, 'Silinecek yorum bulunamadı.');
@@ -1160,13 +1252,29 @@ export async function deleteReviewFromPlace(
     throw new HttpError(403, 'Yalnızca kendi yorumunuzu silebilirsiniz.');
   }
 
-  await client.batch(
-    [
-      { sql: `DELETE FROM review_likes WHERE review_id = ?`, args: [reviewId] },
-      { sql: `DELETE FROM reviews WHERE id = ? AND place_id = ?`, args: [reviewId, placeId] },
-    ],
-    'write'
-  );
+  const deletedPhotos = normalizePhotoList(parseJsonStringArray(existing.photos_json));
+  const placeCoverRow = placeCoverRes.rows[0];
+  const currentCover = String(placeCoverRow?.cover_image || '');
+  const currentCoverOwner = currentCover
+    ? String(placeCoverRow?.cover_image_owner_id || placeCoverRow?.owner_id || '')
+    : '';
+  const shouldClearCover =
+    Boolean(currentCover) &&
+    currentCoverOwner === userId &&
+    deletedPhotos.includes(currentCover);
+
+  const deleteStmts = [
+    { sql: `DELETE FROM review_likes WHERE review_id = ?`, args: [reviewId] },
+    { sql: `DELETE FROM reviews WHERE id = ? AND place_id = ?`, args: [reviewId, placeId] },
+  ];
+  if (shouldClearCover) {
+    deleteStmts.push({
+      sql: `UPDATE places SET cover_image = '', cover_image_owner_id = '' WHERE id = ?`,
+      args: [placeId],
+    });
+  }
+
+  await client.batch(deleteStmts, 'write');
 
   const place = await recomputePlaceAggregates(client, placeId, Date.now());
   return { place };
@@ -1419,13 +1527,29 @@ export async function addOrMarkWishlist(
     await recomputePlaceAggregates(client, placeId, now);
   }
 
+  const placeCoverRes = await client.execute({
+    sql: `SELECT cover_image, cover_image_owner_id, owner_id FROM places WHERE id = ?`,
+    args: [placeId],
+  });
+  const placeCoverRow = placeCoverRes.rows[0];
+  const effectiveCover = cleanCover || String(placeCoverRow?.cover_image || '');
+  const effectiveCoverOwner = effectiveCover
+    ? String(
+        placeCoverRow?.cover_image_owner_id ||
+          (typeof source.coverImageOwnerId === 'string' ? source.coverImageOwnerId : '') ||
+          placeCoverRow?.owner_id ||
+          (typeof source.ownerId === 'string' ? source.ownerId : '') ||
+          userId
+      )
+    : '';
+
   await client.execute({
     sql: `INSERT INTO user_wishlist (
             user_id, place_id, owner_id, author_name, name, category,
             cuisine_type, cuisine_types_json, location_area, lat, lng,
-            maps_url, promo_url, extra_info, cover_image, latest_comment,
+            maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
           ON CONFLICT(user_id, place_id) DO UPDATE SET
             name = excluded.name,
             category = excluded.category,
@@ -1438,6 +1562,7 @@ export async function addOrMarkWishlist(
             promo_url = excluded.promo_url,
             extra_info = excluded.extra_info,
             cover_image = excluded.cover_image,
+            cover_image_owner_id = excluded.cover_image_owner_id,
             updated_at = excluded.updated_at`,
     args: [
       userId,
@@ -1454,7 +1579,8 @@ export async function addOrMarkWishlist(
       cleanMapsUrl,
       cleanPromoUrl,
       cleanExtraInfo,
-      cleanCover,
+      effectiveCover,
+      effectiveCoverOwner,
       now,
       now,
     ],
