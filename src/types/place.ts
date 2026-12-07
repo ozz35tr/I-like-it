@@ -40,7 +40,9 @@ export interface PlaceItem {
   lat: number | null;
   lng: number | null;
   mapsUrl: string;
+  mapsUrlOwnerId?: string;
   promoUrl?: string;
+  promoUrlOwnerId?: string;
   extraInfo?: string;
   coverImage: string;
   coverImageOwnerId?: string;

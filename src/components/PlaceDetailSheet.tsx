@@ -154,6 +154,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [editingLink, setEditingLink] = useState(false);
   const [linkDraft, setLinkDraft] = useState(place.mapsUrl || '');
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [savingLink, setSavingLink] = useState(false);
 
   const [editingPromo, setEditingPromo] = useState(false);
   const [promoDraft, setPromoDraft] = useState(place.promoUrl || '');
@@ -210,11 +211,15 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   useEffect(() => {
     setLinkDraft(place.mapsUrl || '');
-  }, [place.mapsUrl]);
+    setEditingLink(false);
+    setLinkError(null);
+  }, [place.id, place.mapsUrl]);
 
   useEffect(() => {
     setPromoDraft(place.promoUrl || '');
-  }, [place.promoUrl]);
+    setEditingPromo(false);
+    setPromoError(null);
+  }, [place.id, place.promoUrl]);
 
   useEffect(() => {
     setExtraInfoDraft(place.extraInfo || '');
@@ -367,11 +372,23 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const handleSaveLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageMapsUrl || savingLink) return;
     const trimmed = linkDraft.trim();
     if (!trimmed) {
-      await updateMapsUrl(actor, place.id, '', isWishlist);
-      setEditingLink(false);
+      if (!hasSavedMapsUrl) {
+        setLinkError('Lütfen eklemek için geçerli bir Google Haritalar bağlantısı girin.');
+        return;
+      }
+      setSavingLink(true);
       setLinkError(null);
+      try {
+        await updateMapsUrl(actor, place.id, '', isWishlist);
+        setEditingLink(false);
+      } catch (err) {
+        setLinkError(formatFriendlyFirestoreError(err, 'Bağlantı güncellenemedi.'));
+      } finally {
+        setSavingLink(false);
+      }
       return;
     }
     const { url } = extractSharedMapsInput(trimmed);
@@ -379,6 +396,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       setLinkError('Geçerli bir Google Haritalar bağlantısı girin.');
       return;
     }
+    setSavingLink(true);
+    setLinkError(null);
     try {
       await updateMapsUrl(actor, place.id, url, isWishlist);
       const resolved = await resolveGoogleMapsLink(url);
@@ -399,22 +418,29 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           );
         }
       }
+      setLinkDraft(url);
       setEditingLink(false);
-      setLinkError(null);
     } catch (err) {
       setLinkError(formatFriendlyFirestoreError(err, 'Bağlantı güncellenemedi.'));
+    } finally {
+      setSavingLink(false);
     }
   };
 
   const handleSavePromoLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManagePromoUrl || savingPromo) return;
     const trimmed = promoDraft.trim();
     if (!trimmed) {
+      if (!hasSavedPromoUrl) {
+        setPromoError('Lütfen eklemek için geçerli bir sosyal medya bağlantısı girin.');
+        return;
+      }
       setSavingPromo(true);
+      setPromoError(null);
       try {
         await updatePromoUrl(actor, place.id, '', isWishlist);
         setEditingPromo(false);
-        setPromoError(null);
       } catch (err) {
         setPromoError(formatFriendlyFirestoreError(err, 'Sosyal medya linki güncellenemedi.'));
       } finally {
@@ -616,6 +642,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const hasSavedMapsUrl = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));
   const hasSavedPromoUrl = Boolean(place.promoUrl && /^https?:\/\//i.test(place.promoUrl));
+  const effectiveMapsUrlOwnerId = hasSavedMapsUrl ? place.mapsUrlOwnerId || place.ownerId : '';
+  const effectivePromoUrlOwnerId = hasSavedPromoUrl ? place.promoUrlOwnerId || place.ownerId : '';
+  const canManageMapsUrl = !hasSavedMapsUrl
+    ? canWritePlaceOrReview
+    : actor
+      ? effectiveMapsUrlOwnerId === actor.uid
+      : isLocalPlace;
+  const canManagePromoUrl = !hasSavedPromoUrl
+    ? canWritePlaceOrReview
+    : actor
+      ? effectivePromoUrlOwnerId === actor.uid
+      : isLocalPlace;
   const promoPlatform = hasSavedPromoUrl && place.promoUrl ? getPromoPlatformLabel(place.promoUrl) : null;
   const fallbackSearchUrl = getPlaceExternalMapsUrl(place);
 
@@ -1281,10 +1319,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         </>
                       )}
                     </button>
-                    {canManagePlace && (
+                    {canManageMapsUrl && (
                       <button
                         type="button"
-                        onClick={() => setEditingLink(true)}
+                        onClick={() => {
+                          setLinkDraft(place.mapsUrl || '');
+                          setLinkError(null);
+                          setEditingLink(true);
+                        }}
                         className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
                       >
                         Değiştir
@@ -1292,7 +1334,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     )}
                   </div>
                 </div>
-              ) : editingLink && canManagePlace ? (
+              ) : editingLink && canManageMapsUrl ? (
                 <form onSubmit={(e) => void handleSaveLink(e)} className="space-y-2">
                   <div className="flex flex-wrap sm:flex-nowrap gap-2">
                     <input
@@ -1305,14 +1347,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="submit"
-                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+                        disabled={savingLink}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
                       >
-                        Kaydet
+                        {savingLink && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Kaydet</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setEditingLink(false);
+                          setLinkDraft(place.mapsUrl || '');
                           setLinkError(null);
                         }}
                         className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
@@ -1326,15 +1371,29 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               ) : (
                 <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
                   <span className="text-xs text-slate-500 dark:text-zinc-400">Lokasyon linki eklenmemiş</span>
-                  {canManagePlace && (
+                  {canManageMapsUrl ? (
                     <button
                       type="button"
-                      onClick={() => setEditingLink(true)}
+                      onClick={() => {
+                        setLinkDraft('');
+                        setLinkError(null);
+                        setEditingLink(true);
+                      }}
                       className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
                     >
                       <Link2 className="w-3.5 h-3.5" />
                       <span>Link Ekle</span>
                     </button>
+                  ) : (
+                    onRequestSignIn && (
+                      <button
+                        type="button"
+                        onClick={onRequestSignIn}
+                        className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
+                      >
+                        Eklemek için giriş yap
+                      </button>
+                    )
                   )}
                 </div>
               )}
@@ -1380,10 +1439,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <Copy className="w-3.5 h-3.5" />
                       )}
                     </button>
-                    {canWritePlaceOrReview && (
+                    {canManagePromoUrl && (
                       <button
                         type="button"
-                        onClick={() => setEditingPromo(true)}
+                        onClick={() => {
+                          setPromoDraft(place.promoUrl || '');
+                          setPromoError(null);
+                          setEditingPromo(true);
+                        }}
                         className="min-h-[34px] px-2 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
                       >
                         Değiştir
@@ -1391,7 +1454,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     )}
                   </div>
                 </div>
-              ) : editingPromo && canWritePlaceOrReview ? (
+              ) : editingPromo && canManagePromoUrl ? (
                 <form onSubmit={(e) => void handleSavePromoLink(e)} className="space-y-2">
                   <div className="flex flex-wrap sm:flex-nowrap gap-2">
                     <input
@@ -1435,10 +1498,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       Sosyal medya linki eklenmemiş
                     </span>
                   </div>
-                  {canWritePlaceOrReview ? (
+                  {canManagePromoUrl ? (
                     <button
                       type="button"
-                      onClick={() => setEditingPromo(true)}
+                      onClick={() => {
+                        setPromoDraft('');
+                        setPromoError(null);
+                        setEditingPromo(true);
+                      }}
                       className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
                     >
                       <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />

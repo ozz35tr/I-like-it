@@ -227,7 +227,23 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
     lat: typeof raw.lat === 'number' && Number.isFinite(raw.lat) ? raw.lat : null,
     lng: typeof raw.lng === 'number' && Number.isFinite(raw.lng) ? raw.lng : null,
     mapsUrl: typeof raw.mapsUrl === 'string' ? raw.mapsUrl : '',
+    mapsUrlOwnerId:
+      typeof raw.mapsUrlOwnerId === 'string'
+        ? raw.mapsUrlOwnerId
+        : typeof raw.mapsUrl === 'string' && raw.mapsUrl
+          ? typeof raw.ownerId === 'string' && raw.ownerId
+            ? raw.ownerId
+            : LOCAL_OWNER_ID
+          : '',
     promoUrl: typeof raw.promoUrl === 'string' ? raw.promoUrl : '',
+    promoUrlOwnerId:
+      typeof raw.promoUrlOwnerId === 'string'
+        ? raw.promoUrlOwnerId
+        : typeof raw.promoUrl === 'string' && raw.promoUrl
+          ? typeof raw.ownerId === 'string' && raw.ownerId
+            ? raw.ownerId
+            : LOCAL_OWNER_ID
+          : '',
     extraInfo:
       typeof raw.extraInfo === 'string'
         ? raw.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX)
@@ -467,9 +483,12 @@ export async function createLocalPlaceWithInitialReview(input: {
       lat: cleanLat,
       lng: cleanLng,
       mapsUrl: cleanMapsUrl,
+      mapsUrlOwnerId: cleanMapsUrl ? LOCAL_OWNER_ID : '',
       promoUrl: cleanPromoUrl,
+      promoUrlOwnerId: cleanPromoUrl ? LOCAL_OWNER_ID : '',
       extraInfo: cleanExtraInfo,
       coverImage: cleanPhotos[0] || '',
+      coverImageOwnerId: cleanPhotos[0] ? LOCAL_OWNER_ID : '',
       latestComment: cleanComment,
       avgRating: 0,
       reviewCount: 0,
@@ -536,9 +555,12 @@ export async function createLocalPlaceWithInitialReview(input: {
     lat: cleanLat,
     lng: cleanLng,
     mapsUrl: cleanMapsUrl,
+    mapsUrlOwnerId: cleanMapsUrl ? LOCAL_OWNER_ID : '',
     promoUrl: cleanPromoUrl,
+    promoUrlOwnerId: cleanPromoUrl ? LOCAL_OWNER_ID : '',
     extraInfo: cleanExtraInfo,
     coverImage: aggs.coverImage,
+    coverImageOwnerId: aggs.coverImage ? LOCAL_OWNER_ID : '',
     latestComment: finalComment,
     avgRating: aggs.avgRating,
     reviewCount: aggs.reviewCount,
@@ -589,6 +611,7 @@ export async function updateLocalPlaceMapsUrl(placeId: string, mapsUrl: string):
         }
         const updated = normalizePlace(existing);
         updated.mapsUrl = cleanMapsUrl;
+        updated.mapsUrlOwnerId = cleanMapsUrl ? LOCAL_OWNER_ID : '';
         updated.updatedAt = now;
         store.put(updated);
       };
@@ -602,7 +625,12 @@ export async function updateLocalPlaceMapsUrl(placeId: string, mapsUrl: string):
     const data = readFallbackStore();
     const idx = data.places.findIndex((p) => p.id === placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
-    data.places[idx] = { ...normalizePlace(data.places[idx]), mapsUrl: cleanMapsUrl, updatedAt: now };
+    data.places[idx] = {
+      ...normalizePlace(data.places[idx]),
+      mapsUrl: cleanMapsUrl,
+      mapsUrlOwnerId: cleanMapsUrl ? LOCAL_OWNER_ID : '',
+      updatedAt: now,
+    };
     writeFallbackStore(data);
   }
 
@@ -627,6 +655,7 @@ export async function updateLocalPlacePromoUrl(placeId: string, promoUrl: string
         }
         const updated = normalizePlace(existing);
         updated.promoUrl = cleanPromoUrl;
+        updated.promoUrlOwnerId = cleanPromoUrl ? LOCAL_OWNER_ID : '';
         updated.updatedAt = now;
         store.put(updated);
       };
@@ -640,7 +669,12 @@ export async function updateLocalPlacePromoUrl(placeId: string, promoUrl: string
     const data = readFallbackStore();
     const idx = data.places.findIndex((p) => p.id === placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
-    data.places[idx] = { ...normalizePlace(data.places[idx]), promoUrl: cleanPromoUrl, updatedAt: now };
+    data.places[idx] = {
+      ...normalizePlace(data.places[idx]),
+      promoUrl: cleanPromoUrl,
+      promoUrlOwnerId: cleanPromoUrl ? LOCAL_OWNER_ID : '',
+      updatedAt: now,
+    };
     writeFallbackStore(data);
   }
 

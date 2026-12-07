@@ -31,7 +31,9 @@ export interface PlaceDto {
   lat: number | null;
   lng: number | null;
   mapsUrl: string;
+  mapsUrlOwnerId?: string;
   promoUrl?: string;
+  promoUrlOwnerId?: string;
   extraInfo?: string;
   coverImage: string;
   coverImageOwnerId?: string;
@@ -86,6 +88,8 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     typeof favoriteCountOverride === 'number'
       ? Math.max(0, favoriteCountOverride)
       : Number(row.favorite_count || 0);
+  const mapsUrl = String(row.maps_url || '');
+  const promoUrl = String(row.promo_url || '');
 
   return {
     id: String(row.id),
@@ -99,8 +103,14 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     locationArea: String(row.location_area || ''),
     lat: typeof row.lat === 'number' && Number.isFinite(row.lat) ? row.lat : null,
     lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
-    mapsUrl: String(row.maps_url || ''),
-    promoUrl: String(row.promo_url || ''),
+    mapsUrl,
+    mapsUrlOwnerId: mapsUrl
+      ? String(row.maps_url_owner_id || row.owner_id || '')
+      : '',
+    promoUrl,
+    promoUrlOwnerId: promoUrl
+      ? String(row.promo_url_owner_id || row.owner_id || '')
+      : '',
     extraInfo: String(row.extra_info || ''),
     coverImage: String(row.cover_image || ''),
     coverImageOwnerId: row.cover_image
@@ -127,6 +137,8 @@ function rowToWishlistPlace(row: Row): PlaceDto {
   const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
   const coverImage = String(row.cover_image || '');
+  const mapsUrl = String(row.maps_url || '');
+  const promoUrl = String(row.promo_url || '');
   return {
     id: String(row.place_id),
     ownerId: String(row.owner_id || row.user_id || ''),
@@ -139,8 +151,14 @@ function rowToWishlistPlace(row: Row): PlaceDto {
     locationArea: String(row.location_area || ''),
     lat: typeof row.lat === 'number' && Number.isFinite(row.lat) ? row.lat : null,
     lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
-    mapsUrl: String(row.maps_url || ''),
-    promoUrl: String(row.promo_url || ''),
+    mapsUrl,
+    mapsUrlOwnerId: mapsUrl
+      ? String(row.maps_url_owner_id || row.owner_id || row.user_id || '')
+      : '',
+    promoUrl,
+    promoUrlOwnerId: promoUrl
+      ? String(row.promo_url_owner_id || row.owner_id || row.user_id || '')
+      : '',
     extraInfo: String(row.extra_info || ''),
     coverImage,
     coverImageOwnerId: coverImage
@@ -306,12 +324,18 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
 
         const checkRes = await client.execute({
           sql: `SELECT
-                  (SELECT COUNT(*) FROM places WHERE owner_id IN (${placeholders})) +
+                  (SELECT COUNT(*) FROM places WHERE owner_id IN (${placeholders}) OR cover_image_owner_id IN (${placeholders}) OR maps_url_owner_id IN (${placeholders}) OR promo_url_owner_id IN (${placeholders})) +
                   (SELECT COUNT(*) FROM reviews WHERE owner_id IN (${placeholders})) +
-                  (SELECT COUNT(*) FROM user_wishlist WHERE user_id IN (${placeholders}) OR owner_id IN (${placeholders})) +
+                  (SELECT COUNT(*) FROM user_wishlist WHERE user_id IN (${placeholders}) OR owner_id IN (${placeholders}) OR cover_image_owner_id IN (${placeholders}) OR maps_url_owner_id IN (${placeholders}) OR promo_url_owner_id IN (${placeholders})) +
                   (SELECT COUNT(*) FROM place_favorites WHERE user_id IN (${placeholders})) +
                   (SELECT COUNT(*) FROM review_likes WHERE user_id IN (${placeholders})) AS total`,
           args: [
+            ...legacyArgs,
+            ...legacyArgs,
+            ...legacyArgs,
+            ...legacyArgs,
+            ...legacyArgs,
+            ...legacyArgs,
             ...legacyArgs,
             ...legacyArgs,
             ...legacyArgs,
@@ -346,6 +370,14 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
               args: [OZAN_PRIMARY_UID, ...legacyArgs],
             },
             {
+              sql: `UPDATE places SET maps_url_owner_id = ? WHERE maps_url_owner_id IN (${placeholders})`,
+              args: [OZAN_PRIMARY_UID, ...legacyArgs],
+            },
+            {
+              sql: `UPDATE places SET promo_url_owner_id = ? WHERE promo_url_owner_id IN (${placeholders})`,
+              args: [OZAN_PRIMARY_UID, ...legacyArgs],
+            },
+            {
               sql: `UPDATE reviews SET owner_id = ? WHERE owner_id IN (${placeholders})`,
               args: [OZAN_PRIMARY_UID, ...legacyArgs],
             },
@@ -377,13 +409,15 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
               sql: `INSERT OR IGNORE INTO user_wishlist (
                       user_id, place_id, owner_id, author_name, name, category,
                       cuisine_type, cuisine_types_json, location_area, lat, lng,
-                      maps_url, promo_url, extra_info, cover_image, latest_comment,
+                      maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                      extra_info, cover_image, cover_image_owner_id, latest_comment,
                       created_at, updated_at
                     )
                     SELECT
                       ?, place_id, ?, author_name, name, category,
                       cuisine_type, cuisine_types_json, location_area, lat, lng,
-                      maps_url, promo_url, extra_info, cover_image, latest_comment,
+                      maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                      extra_info, cover_image, cover_image_owner_id, latest_comment,
                       created_at, updated_at
                     FROM user_wishlist
                     WHERE user_id IN (${placeholders})`,
@@ -395,6 +429,18 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
             },
             {
               sql: `UPDATE user_wishlist SET owner_id = ? WHERE owner_id IN (${placeholders})`,
+              args: [OZAN_PRIMARY_UID, ...legacyArgs],
+            },
+            {
+              sql: `UPDATE user_wishlist SET cover_image_owner_id = ? WHERE cover_image_owner_id IN (${placeholders})`,
+              args: [OZAN_PRIMARY_UID, ...legacyArgs],
+            },
+            {
+              sql: `UPDATE user_wishlist SET maps_url_owner_id = ? WHERE maps_url_owner_id IN (${placeholders})`,
+              args: [OZAN_PRIMARY_UID, ...legacyArgs],
+            },
+            {
+              sql: `UPDATE user_wishlist SET promo_url_owner_id = ? WHERE promo_url_owner_id IN (${placeholders})`,
               args: [OZAN_PRIMARY_UID, ...legacyArgs],
             },
             {
@@ -543,7 +589,9 @@ export async function createPlace(
   const cleanLat = normalizeCoord(input.lat, -90, 90);
   const cleanLng = normalizeCoord(input.lng, -180, 180);
   const cleanMapsUrl = normalizeSafeUrl(input.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+  const mapsUrlOwnerId = cleanMapsUrl ? userId : '';
   const cleanPromoUrl = normalizeSafeUrl(input.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+  const promoUrlOwnerId = cleanPromoUrl ? userId : '';
   const cleanExtraInfo =
     typeof input.extraInfo === 'string'
       ? input.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
@@ -563,11 +611,12 @@ export async function createPlace(
           sql: `INSERT INTO places (
                   id, owner_id, author_name, name, category, visit_status,
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
-                  maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
+                  maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                  extra_info, cover_image, cover_image_owner_id, latest_comment,
                   avg_rating, review_count, rating_sum, avg_price_rating,
                   price_rating_count, price_rating_sum, visitor_count,
                   has_receipt, like_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
           args: [
             placeId,
             userId,
@@ -580,7 +629,9 @@ export async function createPlace(
             cleanLat,
             cleanLng,
             cleanMapsUrl,
+            mapsUrlOwnerId,
             cleanPromoUrl,
+            promoUrlOwnerId,
             cleanExtraInfo,
             coverImage,
             coverImageOwnerId,
@@ -593,9 +644,10 @@ export async function createPlace(
           sql: `INSERT INTO user_wishlist (
                   user_id, place_id, owner_id, author_name, name, category,
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
-                  maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
+                  maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                  extra_info, cover_image, cover_image_owner_id, latest_comment,
                   created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             userId,
             placeId,
@@ -609,7 +661,9 @@ export async function createPlace(
             cleanLat,
             cleanLng,
             cleanMapsUrl,
+            mapsUrlOwnerId,
             cleanPromoUrl,
+            promoUrlOwnerId,
             cleanExtraInfo,
             coverImage,
             coverImageOwnerId,
@@ -635,7 +689,9 @@ export async function createPlace(
       lat: cleanLat,
       lng: cleanLng,
       mapsUrl: cleanMapsUrl,
+      mapsUrlOwnerId,
       promoUrl: cleanPromoUrl,
+      promoUrlOwnerId,
       extraInfo: cleanExtraInfo,
       coverImage,
       coverImageOwnerId,
@@ -676,11 +732,12 @@ export async function createPlace(
       sql: `INSERT INTO places (
               id, owner_id, author_name, name, category, visit_status,
               cuisine_type, cuisine_types_json, location_area, lat, lng,
-              maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
+              maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+              extra_info, cover_image, cover_image_owner_id, latest_comment,
               avg_rating, review_count, rating_sum, avg_price_rating,
               price_rating_count, price_rating_sum, visitor_count,
               has_receipt, like_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
       args: [
         placeId,
         userId,
@@ -693,7 +750,9 @@ export async function createPlace(
         cleanLat,
         cleanLng,
         cleanMapsUrl,
+        mapsUrlOwnerId,
         cleanPromoUrl,
+        promoUrlOwnerId,
         cleanExtraInfo,
         coverImage,
         coverImageOwnerId,
@@ -753,7 +812,9 @@ export async function createPlace(
     lat: cleanLat,
     lng: cleanLng,
     mapsUrl: cleanMapsUrl,
+    mapsUrlOwnerId,
     promoUrl: cleanPromoUrl,
+    promoUrlOwnerId,
     extraInfo: cleanExtraInfo,
     coverImage,
     coverImageOwnerId,
@@ -872,18 +933,51 @@ export async function updatePlace(
   }
 
   if (mode === 'mapsUrl') {
-    const cleanMapsUrl = normalizeSafeUrl(payload.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+    const rawMapsInput = typeof payload.mapsUrl === 'string' ? payload.mapsUrl.trim() : '';
+    const cleanMapsUrl = normalizeSafeUrl(rawMapsInput, SERVER_LIMITS.MAPS_URL_MAX);
+    if (rawMapsInput && !cleanMapsUrl) {
+      throw new HttpError(400, 'Geçerli bir Google Haritalar bağlantısı girin.');
+    }
+
+    const existingMapsUrl = String(placeRow?.maps_url ?? wishRow?.maps_url ?? '').trim();
+    const existingMapsOwnerId = existingMapsUrl
+      ? String(
+          placeRow?.maps_url_owner_id ||
+            wishRow?.maps_url_owner_id ||
+            placeRow?.owner_id ||
+            wishRow?.owner_id ||
+            ''
+        )
+      : '';
+
+    if (!existingMapsUrl) {
+      if (!cleanMapsUrl) {
+        throw new HttpError(400, 'Lütfen eklemek için geçerli bir Google Haritalar linki girin.');
+      }
+    } else if (existingMapsOwnerId !== userId) {
+      throw new HttpError(
+        403,
+        'Başkası tarafından eklenmiş Google Haritalar linkini güncelleyemez veya silemezsiniz.'
+      );
+    }
+
+    const nextMapsOwnerId = cleanMapsUrl ? userId : '';
     const statements = [];
     if (canWriteShared) {
       statements.push({
-        sql: `UPDATE places SET maps_url = ?, updated_at = ? WHERE id = ?`,
-        args: [cleanMapsUrl, now, placeId],
+        sql: `UPDATE places SET maps_url = ?, maps_url_owner_id = ?, updated_at = ? WHERE id = ?`,
+        args: [cleanMapsUrl, nextMapsOwnerId, now, placeId],
       });
     }
-    if (wishRow || isWishlist) {
+    if (!existingMapsUrl) {
       statements.push({
-        sql: `UPDATE user_wishlist SET maps_url = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
-        args: [cleanMapsUrl, now, userId, placeId],
+        sql: `UPDATE user_wishlist SET maps_url = ?, maps_url_owner_id = ?, updated_at = ? WHERE place_id = ? AND maps_url = ''`,
+        args: [cleanMapsUrl, nextMapsOwnerId, now, placeId],
+      });
+    } else if (wishRow || isWishlist) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET maps_url = ?, maps_url_owner_id = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [cleanMapsUrl, nextMapsOwnerId, now, userId, placeId],
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
@@ -891,18 +985,51 @@ export async function updatePlace(
   }
 
   if (mode === 'promoUrl') {
-    const cleanPromoUrl = normalizeSafeUrl(payload.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+    const rawPromoInput = typeof payload.promoUrl === 'string' ? payload.promoUrl.trim() : '';
+    const cleanPromoUrl = normalizeSafeUrl(rawPromoInput, SERVER_LIMITS.PROMO_URL_MAX);
+    if (rawPromoInput && !cleanPromoUrl) {
+      throw new HttpError(400, 'Geçerli bir sosyal medya veya web bağlantısı girin.');
+    }
+
+    const existingPromoUrl = String(placeRow?.promo_url ?? wishRow?.promo_url ?? '').trim();
+    const existingPromoOwnerId = existingPromoUrl
+      ? String(
+          placeRow?.promo_url_owner_id ||
+            wishRow?.promo_url_owner_id ||
+            placeRow?.owner_id ||
+            wishRow?.owner_id ||
+            ''
+        )
+      : '';
+
+    if (!existingPromoUrl) {
+      if (!cleanPromoUrl) {
+        throw new HttpError(400, 'Lütfen eklemek için geçerli bir sosyal medya linki girin.');
+      }
+    } else if (existingPromoOwnerId !== userId) {
+      throw new HttpError(
+        403,
+        'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
+      );
+    }
+
+    const nextPromoOwnerId = cleanPromoUrl ? userId : '';
     const statements = [];
     if (canWriteShared) {
       statements.push({
-        sql: `UPDATE places SET promo_url = ?, updated_at = ? WHERE id = ?`,
-        args: [cleanPromoUrl, now, placeId],
+        sql: `UPDATE places SET promo_url = ?, promo_url_owner_id = ?, updated_at = ? WHERE id = ?`,
+        args: [cleanPromoUrl, nextPromoOwnerId, now, placeId],
       });
     }
-    if (wishRow || isWishlist) {
+    if (!existingPromoUrl) {
       statements.push({
-        sql: `UPDATE user_wishlist SET promo_url = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
-        args: [cleanPromoUrl, now, userId, placeId],
+        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, updated_at = ? WHERE place_id = ? AND promo_url = ''`,
+        args: [cleanPromoUrl, nextPromoOwnerId, now, placeId],
+      });
+    } else if (wishRow || isWishlist) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [cleanPromoUrl, nextPromoOwnerId, now, userId, placeId],
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
@@ -970,6 +1097,29 @@ export async function updatePlace(
       'promoUrl' in payload
         ? normalizeSafeUrl(payload.promoUrl, SERVER_LIMITS.PROMO_URL_MAX)
         : undefined;
+    const existingPromoUrl = String(placeRow?.promo_url ?? wishRow?.promo_url ?? '').trim();
+    const existingPromoOwnerId = existingPromoUrl
+      ? String(
+          placeRow?.promo_url_owner_id ||
+            wishRow?.promo_url_owner_id ||
+            placeRow?.owner_id ||
+            wishRow?.owner_id ||
+            ''
+        )
+      : '';
+    if (
+      cleanPromoUrl !== undefined &&
+      existingPromoUrl &&
+      cleanPromoUrl !== existingPromoUrl &&
+      existingPromoOwnerId !== userId
+    ) {
+      throw new HttpError(
+        403,
+        'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
+      );
+    }
+    const shouldUpdatePromo = cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl;
+    const nextPromoOwnerId = cleanPromoUrl ? userId : '';
     const cleanName =
       typeof payload.name === 'string' && payload.name.trim().length >= SERVER_LIMITS.NAME_MIN
         ? payload.name.trim().slice(0, SERVER_LIMITS.NAME_MAX)
@@ -982,9 +1132,9 @@ export async function updatePlace(
     const applyToTable = (table: 'places' | 'user_wishlist') => {
       const sets: string[] = ['extra_info = ?', 'updated_at = ?'];
       const args: Array<string | number | null> = [cleanExtraInfo, now];
-      if (cleanPromoUrl !== undefined) {
-        sets.push('promo_url = ?');
-        args.push(cleanPromoUrl);
+      if (shouldUpdatePromo && cleanPromoUrl !== undefined) {
+        sets.push('promo_url = ?', 'promo_url_owner_id = ?');
+        args.push(cleanPromoUrl, nextPromoOwnerId);
       }
       if (cleanName !== undefined) {
         sets.push('name = ?');
@@ -1527,17 +1677,37 @@ export async function addOrMarkWishlist(
     await recomputePlaceAggregates(client, placeId, now);
   }
 
-  const placeCoverRes = await client.execute({
-    sql: `SELECT cover_image, cover_image_owner_id, owner_id FROM places WHERE id = ?`,
+  const placeMetaRes = await client.execute({
+    sql: `SELECT cover_image, cover_image_owner_id, maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, owner_id FROM places WHERE id = ?`,
     args: [placeId],
   });
-  const placeCoverRow = placeCoverRes.rows[0];
-  const effectiveCover = cleanCover || String(placeCoverRow?.cover_image || '');
+  const placeMetaRow = placeMetaRes.rows[0];
+  const effectiveCover = cleanCover || String(placeMetaRow?.cover_image || '');
   const effectiveCoverOwner = effectiveCover
     ? String(
-        placeCoverRow?.cover_image_owner_id ||
+        placeMetaRow?.cover_image_owner_id ||
           (typeof source.coverImageOwnerId === 'string' ? source.coverImageOwnerId : '') ||
-          placeCoverRow?.owner_id ||
+          placeMetaRow?.owner_id ||
+          (typeof source.ownerId === 'string' ? source.ownerId : '') ||
+          userId
+      )
+    : '';
+  const effectiveMapsUrl = String(placeMetaRow?.maps_url || cleanMapsUrl || '');
+  const effectiveMapsOwner = effectiveMapsUrl
+    ? String(
+        placeMetaRow?.maps_url_owner_id ||
+          (typeof source.mapsUrlOwnerId === 'string' ? source.mapsUrlOwnerId : '') ||
+          placeMetaRow?.owner_id ||
+          (typeof source.ownerId === 'string' ? source.ownerId : '') ||
+          userId
+      )
+    : '';
+  const effectivePromoUrl = String(placeMetaRow?.promo_url || cleanPromoUrl || '');
+  const effectivePromoOwner = effectivePromoUrl
+    ? String(
+        placeMetaRow?.promo_url_owner_id ||
+          (typeof source.promoUrlOwnerId === 'string' ? source.promoUrlOwnerId : '') ||
+          placeMetaRow?.owner_id ||
           (typeof source.ownerId === 'string' ? source.ownerId : '') ||
           userId
       )
@@ -1547,9 +1717,10 @@ export async function addOrMarkWishlist(
     sql: `INSERT INTO user_wishlist (
             user_id, place_id, owner_id, author_name, name, category,
             cuisine_type, cuisine_types_json, location_area, lat, lng,
-            maps_url, promo_url, extra_info, cover_image, cover_image_owner_id, latest_comment,
+            maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+            extra_info, cover_image, cover_image_owner_id, latest_comment,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
           ON CONFLICT(user_id, place_id) DO UPDATE SET
             name = excluded.name,
             category = excluded.category,
@@ -1559,7 +1730,9 @@ export async function addOrMarkWishlist(
             lat = excluded.lat,
             lng = excluded.lng,
             maps_url = excluded.maps_url,
+            maps_url_owner_id = excluded.maps_url_owner_id,
             promo_url = excluded.promo_url,
+            promo_url_owner_id = excluded.promo_url_owner_id,
             extra_info = excluded.extra_info,
             cover_image = excluded.cover_image,
             cover_image_owner_id = excluded.cover_image_owner_id,
@@ -1576,8 +1749,10 @@ export async function addOrMarkWishlist(
       cleanArea,
       cleanLat,
       cleanLng,
-      cleanMapsUrl,
-      cleanPromoUrl,
+      effectiveMapsUrl,
+      effectiveMapsOwner,
+      effectivePromoUrl,
+      effectivePromoOwner,
       cleanExtraInfo,
       effectiveCover,
       effectiveCoverOwner,
@@ -1687,12 +1862,27 @@ export async function migrateChunkToTurso(
       const cleanLat = normalizeCoord(raw.lat, -90, 90);
       const cleanLng = normalizeCoord(raw.lng, -180, 180);
       const cleanMapsUrl = normalizeSafeUrl(raw.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+      const cleanMapsUrlOwnerId = cleanMapsUrl
+        ? typeof raw.mapsUrlOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.mapsUrlOwnerId)
+          ? raw.mapsUrlOwnerId
+          : ownerId
+        : '';
       const cleanPromoUrl = normalizeSafeUrl(raw.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+      const cleanPromoUrlOwnerId = cleanPromoUrl
+        ? typeof raw.promoUrlOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.promoUrlOwnerId)
+          ? raw.promoUrlOwnerId
+          : ownerId
+        : '';
       const cleanExtraInfo =
         typeof raw.extraInfo === 'string'
           ? raw.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
           : '';
       const cleanCover = normalizeImageDataUrl(raw.coverImage);
+      const cleanCoverOwnerId = cleanCover
+        ? typeof raw.coverImageOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.coverImageOwnerId)
+          ? raw.coverImageOwnerId
+          : ownerId
+        : '';
       const cleanComment =
         typeof raw.latestComment === 'string'
           ? raw.latestComment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
@@ -1714,11 +1904,12 @@ export async function migrateChunkToTurso(
         sql: `INSERT INTO places (
                 id, owner_id, author_name, name, category, visit_status,
                 cuisine_type, cuisine_types_json, location_area, lat, lng,
-                maps_url, promo_url, extra_info, cover_image, latest_comment,
+                maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                extra_info, cover_image, cover_image_owner_id, latest_comment,
                 avg_rating, review_count, rating_sum, avg_price_rating,
                 price_rating_count, price_rating_sum, visitor_count,
                 has_receipt, like_count, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 category = excluded.category,
@@ -1728,9 +1919,12 @@ export async function migrateChunkToTurso(
                 lat = excluded.lat,
                 lng = excluded.lng,
                 maps_url = excluded.maps_url,
+                maps_url_owner_id = CASE WHEN excluded.maps_url != '' THEN excluded.maps_url_owner_id ELSE '' END,
                 promo_url = excluded.promo_url,
+                promo_url_owner_id = CASE WHEN excluded.promo_url != '' THEN excluded.promo_url_owner_id ELSE '' END,
                 extra_info = excluded.extra_info,
-                cover_image = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image ELSE places.cover_image END
+                cover_image = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image ELSE places.cover_image END,
+                cover_image_owner_id = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image_owner_id ELSE places.cover_image_owner_id END
               WHERE places.updated_at <= excluded.updated_at`,
         args: [
           placeId,
@@ -1745,9 +1939,12 @@ export async function migrateChunkToTurso(
           cleanLat,
           cleanLng,
           cleanMapsUrl,
+          cleanMapsUrlOwnerId,
           cleanPromoUrl,
+          cleanPromoUrlOwnerId,
           cleanExtraInfo,
           cleanCover,
+          cleanCoverOwnerId,
           cleanComment,
           avgRating,
           reviewCount,
@@ -1867,12 +2064,27 @@ export async function migrateChunkToTurso(
       const cleanLat = normalizeCoord(raw.lat, -90, 90);
       const cleanLng = normalizeCoord(raw.lng, -180, 180);
       const cleanMapsUrl = normalizeSafeUrl(raw.mapsUrl, SERVER_LIMITS.MAPS_URL_MAX);
+      const cleanMapsUrlOwnerId = cleanMapsUrl
+        ? typeof raw.mapsUrlOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.mapsUrlOwnerId)
+          ? raw.mapsUrlOwnerId
+          : userId
+        : '';
       const cleanPromoUrl = normalizeSafeUrl(raw.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+      const cleanPromoUrlOwnerId = cleanPromoUrl
+        ? typeof raw.promoUrlOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.promoUrlOwnerId)
+          ? raw.promoUrlOwnerId
+          : userId
+        : '';
       const cleanExtraInfo =
         typeof raw.extraInfo === 'string'
           ? raw.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
           : '';
       const cleanCover = normalizeImageDataUrl(raw.coverImage);
+      const cleanCoverOwnerId = cleanCover
+        ? typeof raw.coverImageOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.coverImageOwnerId)
+          ? raw.coverImageOwnerId
+          : userId
+        : '';
       const cleanComment =
         typeof raw.latestComment === 'string'
           ? raw.latestComment.trim().slice(0, SERVER_LIMITS.COMMENT_MAX)
@@ -1884,9 +2096,10 @@ export async function migrateChunkToTurso(
         sql: `INSERT INTO user_wishlist (
                 user_id, place_id, owner_id, author_name, name, category,
                 cuisine_type, cuisine_types_json, location_area, lat, lng,
-                maps_url, promo_url, extra_info, cover_image, latest_comment,
+                maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                extra_info, cover_image, cover_image_owner_id, latest_comment,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(user_id, place_id) DO NOTHING`,
         args: [
           userId,
@@ -1901,9 +2114,12 @@ export async function migrateChunkToTurso(
           cleanLat,
           cleanLng,
           cleanMapsUrl,
+          cleanMapsUrlOwnerId,
           cleanPromoUrl,
+          cleanPromoUrlOwnerId,
           cleanExtraInfo,
           cleanCover,
+          cleanCoverOwnerId,
           cleanComment,
           createdAt,
           updatedAt,

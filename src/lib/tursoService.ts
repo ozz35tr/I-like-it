@@ -690,29 +690,37 @@ function patchPlaceLocally(placeId: string, patch: Partial<PlaceItem>): void {
 export async function updatePlaceMapsUrl(
   placeId: string,
   mapsUrl: string,
-  _userId?: string,
+  userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
+  const cleanUrl = mapsUrl.trim();
   await apiRequest('/api/places', {
     method: 'PATCH',
-    body: { mode: 'mapsUrl', placeId, mapsUrl, isWishlist: Boolean(isWishlist) },
+    body: { mode: 'mapsUrl', placeId, mapsUrl: cleanUrl, isWishlist: Boolean(isWishlist) },
     requireAuth: true,
   });
-  patchPlaceLocally(placeId, { mapsUrl: mapsUrl.trim() });
+  patchPlaceLocally(placeId, {
+    mapsUrl: cleanUrl,
+    mapsUrlOwnerId: cleanUrl ? userId || bootstrapState.uid || '' : '',
+  });
 }
 
 export async function updatePlacePromoUrl(
   placeId: string,
   promoUrl: string,
-  _userId?: string,
+  userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
+  const cleanUrl = promoUrl.trim();
   await apiRequest('/api/places', {
     method: 'PATCH',
-    body: { mode: 'promoUrl', placeId, promoUrl, isWishlist: Boolean(isWishlist) },
+    body: { mode: 'promoUrl', placeId, promoUrl: cleanUrl, isWishlist: Boolean(isWishlist) },
     requireAuth: true,
   });
-  patchPlaceLocally(placeId, { promoUrl: promoUrl.trim() });
+  patchPlaceLocally(placeId, {
+    promoUrl: cleanUrl,
+    promoUrlOwnerId: cleanUrl ? userId || bootstrapState.uid || '' : '',
+  });
 }
 
 export async function updatePlaceTagsAndLocation(
@@ -742,7 +750,7 @@ export async function updatePlaceTagsAndLocation(
 export async function updatePlaceDetails(
   placeId: string,
   input: UpdatePlaceDetailsInput,
-  _userId?: string,
+  userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
   await apiRequest('/api/places', {
@@ -750,9 +758,15 @@ export async function updatePlaceDetails(
     body: { mode: 'details', placeId, ...input, isWishlist: Boolean(isWishlist) },
     requireAuth: true,
   });
+  const cleanPromoUrl = input.promoUrl !== undefined ? input.promoUrl.trim() : undefined;
   patchPlaceLocally(placeId, {
     ...(input.extraInfo !== undefined ? { extraInfo: input.extraInfo.trim() } : {}),
-    ...(input.promoUrl !== undefined ? { promoUrl: input.promoUrl.trim() } : {}),
+    ...(cleanPromoUrl !== undefined
+      ? {
+          promoUrl: cleanPromoUrl,
+          promoUrlOwnerId: cleanPromoUrl ? userId || bootstrapState.uid || '' : '',
+        }
+      : {}),
     ...(input.name !== undefined ? { name: input.name.trim() } : {}),
     ...(input.category !== undefined ? { category: normalizeCategory(input.category) } : {}),
   });

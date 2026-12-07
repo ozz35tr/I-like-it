@@ -74,7 +74,9 @@ const SCHEMA_STATEMENTS = [
     lat REAL,
     lng REAL,
     maps_url TEXT NOT NULL DEFAULT '',
+    maps_url_owner_id TEXT NOT NULL DEFAULT '',
     promo_url TEXT NOT NULL DEFAULT '',
+    promo_url_owner_id TEXT NOT NULL DEFAULT '',
     extra_info TEXT NOT NULL DEFAULT '',
     cover_image TEXT NOT NULL DEFAULT '',
     cover_image_owner_id TEXT NOT NULL DEFAULT '',
@@ -142,7 +144,9 @@ const SCHEMA_STATEMENTS = [
     lat REAL,
     lng REAL,
     maps_url TEXT NOT NULL DEFAULT '',
+    maps_url_owner_id TEXT NOT NULL DEFAULT '',
     promo_url TEXT NOT NULL DEFAULT '',
+    promo_url_owner_id TEXT NOT NULL DEFAULT '',
     extra_info TEXT NOT NULL DEFAULT '',
     cover_image TEXT NOT NULL DEFAULT '',
     cover_image_owner_id TEXT NOT NULL DEFAULT '',
@@ -169,25 +173,23 @@ export async function ensureTursoSchema(): Promise<Client> {
           client.execute({ sql: `PRAGMA table_info(user_wishlist)`, args: [] }),
         ]);
 
-        const hasPlacesPhotoOwner = placesCols.rows.some(
-          (r) => String(r.name || '') === 'cover_image_owner_id'
-        );
-        const hasWishlistPhotoOwner = wishlistCols.rows.some(
-          (r) => String(r.name || '') === 'cover_image_owner_id'
-        );
+        const placesColNames = new Set(placesCols.rows.map((r) => String(r.name || '')));
+        const wishlistColNames = new Set(wishlistCols.rows.map((r) => String(r.name || '')));
 
         const alterStmts = [];
-        if (!hasPlacesPhotoOwner) {
-          alterStmts.push({
-            sql: `ALTER TABLE places ADD COLUMN cover_image_owner_id TEXT NOT NULL DEFAULT ''`,
-            args: [],
-          });
-        }
-        if (!hasWishlistPhotoOwner) {
-          alterStmts.push({
-            sql: `ALTER TABLE user_wishlist ADD COLUMN cover_image_owner_id TEXT NOT NULL DEFAULT ''`,
-            args: [],
-          });
+        for (const col of ['cover_image_owner_id', 'maps_url_owner_id', 'promo_url_owner_id']) {
+          if (!placesColNames.has(col)) {
+            alterStmts.push({
+              sql: `ALTER TABLE places ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`,
+              args: [],
+            });
+          }
+          if (!wishlistColNames.has(col)) {
+            alterStmts.push({
+              sql: `ALTER TABLE user_wishlist ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`,
+              args: [],
+            });
+          }
         }
         if (alterStmts.length > 0) {
           await client.batch(alterStmts, 'write');
