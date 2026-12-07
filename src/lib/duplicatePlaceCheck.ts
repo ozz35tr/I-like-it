@@ -262,10 +262,19 @@ export function findPotentialDuplicatePlaces(
         : 'unknown';
 
     // --- Signal 2: Social / Promo URL relation ---
-    const placePromoNorm = normalizeUrlForComparison(place.promoUrl);
+    const placePromoUrls = Array.from(
+      new Set(
+        [
+          ...(place.promoUrl ? [place.promoUrl] : []),
+          ...((place.promoLinks || []).map((item) => item.url) || []),
+        ]
+          .map((u) => normalizeUrlForComparison(u))
+          .filter(Boolean)
+      )
+    );
     const promoSame =
-      Boolean(cleanInputPromoUrl && placePromoNorm) &&
-      cleanInputPromoUrl.toLowerCase() === placePromoNorm.toLowerCase();
+      Boolean(cleanInputPromoUrl) &&
+      placePromoUrls.some((u) => u.toLowerCase() === cleanInputPromoUrl.toLowerCase());
 
     // --- Signal 3: Coordinate proximity ---
     let distKm: number | null = null;

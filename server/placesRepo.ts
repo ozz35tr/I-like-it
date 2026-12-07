@@ -18,6 +18,14 @@ import {
   SERVER_LIMITS,
 } from './validators.js';
 
+export interface PromoLinkDto {
+  id: string;
+  url: string;
+  ownerId: string;
+  authorName?: string;
+  createdAt: number;
+}
+
 export interface PlaceDto {
   id: string;
   ownerId: string;
@@ -34,6 +42,7 @@ export interface PlaceDto {
   mapsUrlOwnerId?: string;
   promoUrl?: string;
   promoUrlOwnerId?: string;
+  promoLinks?: PromoLinkDto[];
   extraInfo?: string;
   coverImage: string;
   coverImageOwnerId?: string;
@@ -79,6 +88,88 @@ function parseJsonStringArray(raw: unknown): string[] {
   }
 }
 
+function normalizePromoUrlKey(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function normalizePromoLinks(
+  rawJsonOrArray: unknown,
+  legacyUrlRaw?: unknown,
+  legacyOwnerIdRaw?: unknown,
+  fallbackOwnerId = '',
+  fallbackAuthorName = 'Kullanıcı',
+  fallbackCreatedAt = Date.now()
+): PromoLinkDto[] {
+  let parsed: unknown[] = [];
+  if (Array.isArray(rawJsonOrArray)) {
+    parsed = rawJsonOrArray;
+  } else if (typeof rawJsonOrArray === 'string' && rawJsonOrArray.trim()) {
+    try {
+      const json = JSON.parse(rawJsonOrArray);
+      if (Array.isArray(json)) parsed = json;
+    } catch {
+      parsed = [];
+    }
+  }
+
+  const out: PromoLinkDto[] = [];
+  const seenUrls = new Set<string>();
+  const seenIds = new Set<string>();
+
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const cleanUrl = normalizeSafeUrl(rec.url, SERVER_LIMITS.PROMO_URL_MAX);
+    if (!cleanUrl) continue;
+    const urlKey = normalizePromoUrlKey(cleanUrl);
+    if (seenUrls.has(urlKey)) continue;
+    seenUrls.add(urlKey);
+
+    const rawId = typeof rec.id === 'string' ? rec.id.trim() : '';
+    let id = /^[a-zA-Z0-9_-]{1,64}$/.test(rawId) ? rawId : generateServerId();
+    while (seenIds.has(id)) {
+      id = generateServerId();
+    }
+    seenIds.add(id);
+
+    const rawOwner = typeof rec.ownerId === 'string' ? rec.ownerId.trim() : '';
+    const ownerId = /^[a-zA-Z0-9_-]{1,128}$/.test(rawOwner)
+      ? rawOwner
+      : String(legacyOwnerIdRaw || fallbackOwnerId || '');
+    const authorName =
+      typeof rec.authorName === 'string' && rec.authorName.trim()
+        ? rec.authorName.trim().slice(0, SERVER_LIMITS.AUTHOR_NAME_MAX)
+        : undefined;
+    const createdAt = normalizeTimestamp(rec.createdAt, fallbackCreatedAt);
+
+    out.push({
+      id,
+      url: cleanUrl,
+      ownerId,
+      ...(authorName ? { authorName } : {}),
+      createdAt,
+    });
+
+    if (out.length >= SERVER_LIMITS.MAX_PROMO_LINKS) break;
+  }
+
+  if (out.length === 0) {
+    const cleanLegacyUrl = normalizeSafeUrl(legacyUrlRaw, SERVER_LIMITS.PROMO_URL_MAX);
+    if (cleanLegacyUrl) {
+      const ownerId = String(legacyOwnerIdRaw || fallbackOwnerId || '');
+      out.push({
+        id: 'primary',
+        url: cleanLegacyUrl,
+        ownerId,
+        ...(fallbackAuthorName ? { authorName: fallbackAuthorName } : {}),
+        createdAt: fallbackCreatedAt,
+      });
+    }
+  }
+
+  return out;
+}
+
 function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
   const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
@@ -89,12 +180,24 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
       ? Math.max(0, favoriteCountOverride)
       : Number(row.favorite_count || 0);
   const mapsUrl = String(row.maps_url || '');
-  const promoUrl = String(row.promo_url || '');
+  const ownerId = String(row.owner_id || '');
+  const authorName = String(row.author_name || 'Kullanıcı');
+  const createdAt = Number(row.created_at || Date.now());
+  const promoLinks = normalizePromoLinks(
+    row.promo_links_json,
+    row.promo_url,
+    row.promo_url_owner_id,
+    ownerId,
+    authorName,
+    createdAt
+  );
+  const promoUrl = promoLinks[0]?.url || '';
+  const promoUrlOwnerId = promoLinks[0]?.ownerId || '';
 
   return {
     id: String(row.id),
-    ownerId: String(row.owner_id || ''),
-    authorName: String(row.author_name || 'Kullanıcı'),
+    ownerId,
+    authorName,
     name: String(row.name || ''),
     category: normalizeCategory(row.category),
     visitStatus,
@@ -105,16 +208,15 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
     mapsUrl,
     mapsUrlOwnerId: mapsUrl
-      ? String(row.maps_url_owner_id || row.owner_id || '')
+      ? String(row.maps_url_owner_id || ownerId || '')
       : '',
     promoUrl,
-    promoUrlOwnerId: promoUrl
-      ? String(row.promo_url_owner_id || row.owner_id || '')
-      : '',
+    promoUrlOwnerId,
+    promoLinks,
     extraInfo: String(row.extra_info || ''),
     coverImage: String(row.cover_image || ''),
     coverImageOwnerId: row.cover_image
-      ? String(row.cover_image_owner_id || row.owner_id || '')
+      ? String(row.cover_image_owner_id || ownerId || '')
       : '',
     latestComment: String(row.latest_comment || ''),
     avgRating: Number(row.avg_rating || 0),
@@ -128,7 +230,7 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     hasReceipt: Boolean(row.has_receipt),
     likeCount: Math.max(0, Number(row.like_count || 0)),
     favoriteCount,
-    createdAt: Number(row.created_at || Date.now()),
+    createdAt,
     updatedAt: Number(row.updated_at || Date.now()),
   };
 }
@@ -138,11 +240,23 @@ function rowToWishlistPlace(row: Row): PlaceDto {
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
   const coverImage = String(row.cover_image || '');
   const mapsUrl = String(row.maps_url || '');
-  const promoUrl = String(row.promo_url || '');
+  const ownerId = String(row.owner_id || row.user_id || '');
+  const authorName = String(row.author_name || 'Kullanıcı');
+  const createdAt = Number(row.created_at || Date.now());
+  const promoLinks = normalizePromoLinks(
+    row.promo_links_json,
+    row.promo_url,
+    row.promo_url_owner_id,
+    ownerId,
+    authorName,
+    createdAt
+  );
+  const promoUrl = promoLinks[0]?.url || '';
+  const promoUrlOwnerId = promoLinks[0]?.ownerId || '';
   return {
     id: String(row.place_id),
-    ownerId: String(row.owner_id || row.user_id || ''),
-    authorName: String(row.author_name || 'Kullanıcı'),
+    ownerId,
+    authorName,
     name: String(row.name || ''),
     category: normalizeCategory(row.category),
     visitStatus: 'wishlist',
@@ -153,16 +267,15 @@ function rowToWishlistPlace(row: Row): PlaceDto {
     lng: typeof row.lng === 'number' && Number.isFinite(row.lng) ? row.lng : null,
     mapsUrl,
     mapsUrlOwnerId: mapsUrl
-      ? String(row.maps_url_owner_id || row.owner_id || row.user_id || '')
+      ? String(row.maps_url_owner_id || ownerId || '')
       : '',
     promoUrl,
-    promoUrlOwnerId: promoUrl
-      ? String(row.promo_url_owner_id || row.owner_id || row.user_id || '')
-      : '',
+    promoUrlOwnerId,
+    promoLinks,
     extraInfo: String(row.extra_info || ''),
     coverImage,
     coverImageOwnerId: coverImage
-      ? String(row.cover_image_owner_id || row.owner_id || row.user_id || '')
+      ? String(row.cover_image_owner_id || ownerId || '')
       : '',
     latestComment: String(row.latest_comment || ''),
     avgRating: 0,
@@ -176,7 +289,7 @@ function rowToWishlistPlace(row: Row): PlaceDto {
     hasReceipt: false,
     likeCount: 0,
     favoriteCount: 0,
-    createdAt: Number(row.created_at || Date.now()),
+    createdAt,
     updatedAt: Number(row.updated_at || Date.now()),
   };
 }
@@ -409,14 +522,14 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
               sql: `INSERT OR IGNORE INTO user_wishlist (
                       user_id, place_id, owner_id, author_name, name, category,
                       cuisine_type, cuisine_types_json, location_area, lat, lng,
-                      maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                      maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                       extra_info, cover_image, cover_image_owner_id, latest_comment,
                       created_at, updated_at
                     )
                     SELECT
                       ?, place_id, ?, author_name, name, category,
                       cuisine_type, cuisine_types_json, location_area, lat, lng,
-                      maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                      maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                       extra_info, cover_image, cover_image_owner_id, latest_comment,
                       created_at, updated_at
                     FROM user_wishlist
@@ -592,6 +705,18 @@ export async function createPlace(
   const mapsUrlOwnerId = cleanMapsUrl ? userId : '';
   const cleanPromoUrl = normalizeSafeUrl(input.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
   const promoUrlOwnerId = cleanPromoUrl ? userId : '';
+  const promoLinks: PromoLinkDto[] = cleanPromoUrl
+    ? [
+        {
+          id: generateServerId(),
+          url: cleanPromoUrl,
+          ownerId: userId,
+          authorName,
+          createdAt: now,
+        },
+      ]
+    : [];
+  const promoLinksJson = JSON.stringify(promoLinks);
   const cleanExtraInfo =
     typeof input.extraInfo === 'string'
       ? input.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
@@ -611,12 +736,12 @@ export async function createPlace(
           sql: `INSERT INTO places (
                   id, owner_id, author_name, name, category, visit_status,
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
-                  maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                  maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                   extra_info, cover_image, cover_image_owner_id, latest_comment,
                   avg_rating, review_count, rating_sum, avg_price_rating,
                   price_rating_count, price_rating_sum, visitor_count,
                   has_receipt, like_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
           args: [
             placeId,
             userId,
@@ -632,6 +757,7 @@ export async function createPlace(
             mapsUrlOwnerId,
             cleanPromoUrl,
             promoUrlOwnerId,
+            promoLinksJson,
             cleanExtraInfo,
             coverImage,
             coverImageOwnerId,
@@ -644,10 +770,10 @@ export async function createPlace(
           sql: `INSERT INTO user_wishlist (
                   user_id, place_id, owner_id, author_name, name, category,
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
-                  maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                  maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                   extra_info, cover_image, cover_image_owner_id, latest_comment,
                   created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             userId,
             placeId,
@@ -664,6 +790,7 @@ export async function createPlace(
             mapsUrlOwnerId,
             cleanPromoUrl,
             promoUrlOwnerId,
+            promoLinksJson,
             cleanExtraInfo,
             coverImage,
             coverImageOwnerId,
@@ -692,6 +819,7 @@ export async function createPlace(
       mapsUrlOwnerId,
       promoUrl: cleanPromoUrl,
       promoUrlOwnerId,
+      promoLinks,
       extraInfo: cleanExtraInfo,
       coverImage,
       coverImageOwnerId,
@@ -732,12 +860,12 @@ export async function createPlace(
       sql: `INSERT INTO places (
               id, owner_id, author_name, name, category, visit_status,
               cuisine_type, cuisine_types_json, location_area, lat, lng,
-              maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+              maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
               extra_info, cover_image, cover_image_owner_id, latest_comment,
               avg_rating, review_count, rating_sum, avg_price_rating,
               price_rating_count, price_rating_sum, visitor_count,
               has_receipt, like_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
       args: [
         placeId,
         userId,
@@ -753,6 +881,7 @@ export async function createPlace(
         mapsUrlOwnerId,
         cleanPromoUrl,
         promoUrlOwnerId,
+        promoLinksJson,
         cleanExtraInfo,
         coverImage,
         coverImageOwnerId,
@@ -815,6 +944,7 @@ export async function createPlace(
     mapsUrlOwnerId,
     promoUrl: cleanPromoUrl,
     promoUrlOwnerId,
+    promoLinks,
     extraInfo: cleanExtraInfo,
     coverImage,
     coverImageOwnerId,
@@ -839,8 +969,9 @@ export async function createPlace(
 
 export async function updatePlace(
   userId: string,
-  payload: Record<string, unknown>
-): Promise<void> {
+  payload: Record<string, unknown>,
+  authorName = 'Kullanıcı'
+): Promise<Record<string, unknown> | void> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
   const placeId = assertValidDocId(payload.placeId, 'mekân');
@@ -991,49 +1122,112 @@ export async function updatePlace(
       throw new HttpError(400, 'Geçerli bir sosyal medya veya web bağlantısı girin.');
     }
 
-    const existingPromoUrl = String(placeRow?.promo_url ?? wishRow?.promo_url ?? '').trim();
-    const existingPromoOwnerId = existingPromoUrl
-      ? String(
-          placeRow?.promo_url_owner_id ||
-            wishRow?.promo_url_owner_id ||
-            placeRow?.owner_id ||
-            wishRow?.owner_id ||
-            ''
-        )
-      : '';
+    const linkId = typeof payload.linkId === 'string' ? payload.linkId.trim() : '';
+    const action =
+      payload.action === 'add' || payload.action === 'update' || payload.action === 'delete'
+        ? payload.action
+        : '';
 
-    if (!existingPromoUrl) {
+    const sourceRow = placeRow ?? wishRow;
+    const placeOwnerId = String(sourceRow?.owner_id || wishRow?.user_id || '');
+    const existingLinks = normalizePromoLinks(
+      sourceRow?.promo_links_json,
+      sourceRow?.promo_url,
+      sourceRow?.promo_url_owner_id,
+      placeOwnerId,
+      String(sourceRow?.author_name || 'Kullanıcı'),
+      Number(sourceRow?.created_at || now)
+    );
+
+    const nextLinks = [...existingLinks];
+
+    if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
       if (!cleanPromoUrl) {
         throw new HttpError(400, 'Lütfen eklemek için geçerli bir sosyal medya linki girin.');
       }
-    } else if (existingPromoOwnerId !== userId) {
-      throw new HttpError(
-        403,
-        'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
-      );
+      if (existingLinks.length >= SERVER_LIMITS.MAX_PROMO_LINKS) {
+        throw new HttpError(
+          400,
+          `Bir mekâna en fazla ${SERVER_LIMITS.MAX_PROMO_LINKS} sosyal medya linki eklenebilir.`
+        );
+      }
+      const newKey = normalizePromoUrlKey(cleanPromoUrl);
+      if (existingLinks.some((item) => normalizePromoUrlKey(item.url) === newKey)) {
+        throw new HttpError(400, 'Bu sosyal medya linki zaten eklenmiş.');
+      }
+      nextLinks.push({
+        id: generateServerId(),
+        url: cleanPromoUrl,
+        ownerId: userId,
+        authorName,
+        createdAt: now,
+      });
+    } else {
+      const targetIdx = linkId
+        ? existingLinks.findIndex((item) => item.id === linkId)
+        : existingLinks.length > 0
+          ? 0
+          : -1;
+
+      if (targetIdx === -1) {
+        throw new HttpError(404, 'Güncellenecek sosyal medya linki bulunamadı.');
+      }
+
+      const targetLink = existingLinks[targetIdx];
+      const targetOwnerId = targetLink.ownerId || placeOwnerId;
+      if (targetOwnerId !== userId) {
+        throw new HttpError(
+          403,
+          'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
+        );
+      }
+
+      if (action === 'delete' || !cleanPromoUrl) {
+        nextLinks.splice(targetIdx, 1);
+      } else {
+        const updatedKey = normalizePromoUrlKey(cleanPromoUrl);
+        if (
+          existingLinks.some(
+            (item, idx) => idx !== targetIdx && normalizePromoUrlKey(item.url) === updatedKey
+          )
+        ) {
+          throw new HttpError(400, 'Bu sosyal medya linki zaten eklenmiş.');
+        }
+        nextLinks[targetIdx] = {
+          ...targetLink,
+          url: cleanPromoUrl,
+          ownerId: userId,
+          authorName,
+        };
+      }
     }
 
-    const nextPromoOwnerId = cleanPromoUrl ? userId : '';
+    const nextPrimaryUrl = nextLinks[0]?.url || '';
+    const nextPrimaryOwnerId = nextLinks[0]?.ownerId || '';
+    const nextLinksJson = JSON.stringify(nextLinks);
+
     const statements = [];
     if (canWriteShared) {
       statements.push({
-        sql: `UPDATE places SET promo_url = ?, promo_url_owner_id = ?, updated_at = ? WHERE id = ?`,
-        args: [cleanPromoUrl, nextPromoOwnerId, now, placeId],
+        sql: `UPDATE places SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, updated_at = ? WHERE id = ?`,
+        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, now, placeId],
       });
-    }
-    if (!existingPromoUrl) {
       statements.push({
-        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, updated_at = ? WHERE place_id = ? AND promo_url = ''`,
-        args: [cleanPromoUrl, nextPromoOwnerId, now, placeId],
+        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, updated_at = ? WHERE place_id = ?`,
+        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, now, placeId],
       });
     } else if (wishRow || isWishlist) {
       statements.push({
-        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
-        args: [cleanPromoUrl, nextPromoOwnerId, now, userId, placeId],
+        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, now, userId, placeId],
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
-    return;
+    return {
+      promoUrl: nextPrimaryUrl,
+      promoUrlOwnerId: nextPrimaryOwnerId,
+      promoLinks: nextLinks,
+    };
   }
 
   if (mode === 'metadata') {
@@ -1097,15 +1291,19 @@ export async function updatePlace(
       'promoUrl' in payload
         ? normalizeSafeUrl(payload.promoUrl, SERVER_LIMITS.PROMO_URL_MAX)
         : undefined;
-    const existingPromoUrl = String(placeRow?.promo_url ?? wishRow?.promo_url ?? '').trim();
+    const sourceRow = placeRow ?? wishRow;
+    const placeOwnerId = String(sourceRow?.owner_id || wishRow?.user_id || '');
+    const existingLinks = normalizePromoLinks(
+      sourceRow?.promo_links_json,
+      sourceRow?.promo_url,
+      sourceRow?.promo_url_owner_id,
+      placeOwnerId,
+      String(sourceRow?.author_name || 'Kullanıcı'),
+      Number(sourceRow?.created_at || now)
+    );
+    const existingPromoUrl = existingLinks[0]?.url || '';
     const existingPromoOwnerId = existingPromoUrl
-      ? String(
-          placeRow?.promo_url_owner_id ||
-            wishRow?.promo_url_owner_id ||
-            placeRow?.owner_id ||
-            wishRow?.owner_id ||
-            ''
-        )
+      ? existingLinks[0]?.ownerId || placeOwnerId
       : '';
     if (
       cleanPromoUrl !== undefined &&
@@ -1119,7 +1317,37 @@ export async function updatePlace(
       );
     }
     const shouldUpdatePromo = cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl;
-    const nextPromoOwnerId = cleanPromoUrl ? userId : '';
+    let nextLinks = [...existingLinks];
+    if (shouldUpdatePromo && cleanPromoUrl !== undefined) {
+      if (!cleanPromoUrl) {
+        if (nextLinks.length > 0) nextLinks.shift();
+      } else if (nextLinks.length > 0) {
+        const updatedKey = normalizePromoUrlKey(cleanPromoUrl);
+        nextLinks = nextLinks.filter(
+          (item, idx) => idx === 0 || normalizePromoUrlKey(item.url) !== updatedKey
+        );
+        nextLinks[0] = {
+          ...nextLinks[0],
+          url: cleanPromoUrl,
+          ownerId: userId,
+          authorName,
+        };
+      } else {
+        nextLinks = [
+          {
+            id: generateServerId(),
+            url: cleanPromoUrl,
+            ownerId: userId,
+            authorName,
+            createdAt: now,
+          },
+        ];
+      }
+    }
+    const nextPrimaryUrl = nextLinks[0]?.url || '';
+    const nextPrimaryOwnerId = nextLinks[0]?.ownerId || '';
+    const nextLinksJson = JSON.stringify(nextLinks);
+
     const cleanName =
       typeof payload.name === 'string' && payload.name.trim().length >= SERVER_LIMITS.NAME_MIN
         ? payload.name.trim().slice(0, SERVER_LIMITS.NAME_MAX)
@@ -1132,9 +1360,9 @@ export async function updatePlace(
     const applyToTable = (table: 'places' | 'user_wishlist') => {
       const sets: string[] = ['extra_info = ?', 'updated_at = ?'];
       const args: Array<string | number | null> = [cleanExtraInfo, now];
-      if (shouldUpdatePromo && cleanPromoUrl !== undefined) {
-        sets.push('promo_url = ?', 'promo_url_owner_id = ?');
-        args.push(cleanPromoUrl, nextPromoOwnerId);
+      if (shouldUpdatePromo) {
+        sets.push('promo_url = ?', 'promo_url_owner_id = ?', 'promo_links_json = ?');
+        args.push(nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson);
       }
       if (cleanName !== undefined) {
         sets.push('name = ?');
@@ -1159,6 +1387,13 @@ export async function updatePlace(
     if (canWriteShared) statements.push(applyToTable('places'));
     if (wishRow || isWishlist) statements.push(applyToTable('user_wishlist'));
     if (statements.length > 0) await client.batch(statements, 'write');
+    if (shouldUpdatePromo) {
+      return {
+        promoUrl: nextPrimaryUrl,
+        promoUrlOwnerId: nextPrimaryOwnerId,
+        promoLinks: nextLinks,
+      };
+    }
     return;
   }
 
@@ -1678,7 +1913,7 @@ export async function addOrMarkWishlist(
   }
 
   const placeMetaRes = await client.execute({
-    sql: `SELECT cover_image, cover_image_owner_id, maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, owner_id FROM places WHERE id = ?`,
+    sql: `SELECT cover_image, cover_image_owner_id, maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json, owner_id, author_name, created_at FROM places WHERE id = ?`,
     args: [placeId],
   });
   const placeMetaRow = placeMetaRes.rows[0];
@@ -1702,25 +1937,30 @@ export async function addOrMarkWishlist(
           userId
       )
     : '';
-  const effectivePromoUrl = String(placeMetaRow?.promo_url || cleanPromoUrl || '');
-  const effectivePromoOwner = effectivePromoUrl
-    ? String(
-        placeMetaRow?.promo_url_owner_id ||
-          (typeof source.promoUrlOwnerId === 'string' ? source.promoUrlOwnerId : '') ||
-          placeMetaRow?.owner_id ||
-          (typeof source.ownerId === 'string' ? source.ownerId : '') ||
-          userId
-      )
-    : '';
+  const effectivePromoLinks = normalizePromoLinks(
+    placeMetaRow?.promo_links_json ?? source.promoLinks,
+    placeMetaRow?.promo_url || cleanPromoUrl,
+    placeMetaRow?.promo_url_owner_id ?? source.promoUrlOwnerId,
+    String(
+      placeMetaRow?.owner_id ||
+        (typeof source.ownerId === 'string' ? source.ownerId : '') ||
+        userId
+    ),
+    String(placeMetaRow?.author_name || authorName),
+    Number(placeMetaRow?.created_at || now)
+  );
+  const effectivePromoUrl = effectivePromoLinks[0]?.url || '';
+  const effectivePromoOwner = effectivePromoLinks[0]?.ownerId || '';
+  const effectivePromoLinksJson = JSON.stringify(effectivePromoLinks);
 
   await client.execute({
     sql: `INSERT INTO user_wishlist (
             user_id, place_id, owner_id, author_name, name, category,
             cuisine_type, cuisine_types_json, location_area, lat, lng,
-            maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+            maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
             extra_info, cover_image, cover_image_owner_id, latest_comment,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
           ON CONFLICT(user_id, place_id) DO UPDATE SET
             name = excluded.name,
             category = excluded.category,
@@ -1733,6 +1973,7 @@ export async function addOrMarkWishlist(
             maps_url_owner_id = excluded.maps_url_owner_id,
             promo_url = excluded.promo_url,
             promo_url_owner_id = excluded.promo_url_owner_id,
+            promo_links_json = excluded.promo_links_json,
             extra_info = excluded.extra_info,
             cover_image = excluded.cover_image,
             cover_image_owner_id = excluded.cover_image_owner_id,
@@ -1753,6 +1994,7 @@ export async function addOrMarkWishlist(
       effectiveMapsOwner,
       effectivePromoUrl,
       effectivePromoOwner,
+      effectivePromoLinksJson,
       cleanExtraInfo,
       effectiveCover,
       effectiveCoverOwner,
@@ -1867,12 +2109,17 @@ export async function migrateChunkToTurso(
           ? raw.mapsUrlOwnerId
           : ownerId
         : '';
-      const cleanPromoUrl = normalizeSafeUrl(raw.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
-      const cleanPromoUrlOwnerId = cleanPromoUrl
-        ? typeof raw.promoUrlOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.promoUrlOwnerId)
-          ? raw.promoUrlOwnerId
-          : ownerId
-        : '';
+      const promoLinks = normalizePromoLinks(
+        raw.promoLinks,
+        raw.promoUrl,
+        raw.promoUrlOwnerId,
+        ownerId,
+        pAuthor,
+        normalizeTimestamp(raw.createdAt, now)
+      );
+      const cleanPromoUrl = promoLinks[0]?.url || '';
+      const cleanPromoUrlOwnerId = promoLinks[0]?.ownerId || '';
+      const promoLinksJson = JSON.stringify(promoLinks);
       const cleanExtraInfo =
         typeof raw.extraInfo === 'string'
           ? raw.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
@@ -1904,12 +2151,12 @@ export async function migrateChunkToTurso(
         sql: `INSERT INTO places (
                 id, owner_id, author_name, name, category, visit_status,
                 cuisine_type, cuisine_types_json, location_area, lat, lng,
-                maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                 extra_info, cover_image, cover_image_owner_id, latest_comment,
                 avg_rating, review_count, rating_sum, avg_price_rating,
                 price_rating_count, price_rating_sum, visitor_count,
                 has_receipt, like_count, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 category = excluded.category,
@@ -1922,6 +2169,7 @@ export async function migrateChunkToTurso(
                 maps_url_owner_id = CASE WHEN excluded.maps_url != '' THEN excluded.maps_url_owner_id ELSE '' END,
                 promo_url = excluded.promo_url,
                 promo_url_owner_id = CASE WHEN excluded.promo_url != '' THEN excluded.promo_url_owner_id ELSE '' END,
+                promo_links_json = excluded.promo_links_json,
                 extra_info = excluded.extra_info,
                 cover_image = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image ELSE places.cover_image END,
                 cover_image_owner_id = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image_owner_id ELSE places.cover_image_owner_id END
@@ -1942,6 +2190,7 @@ export async function migrateChunkToTurso(
           cleanMapsUrlOwnerId,
           cleanPromoUrl,
           cleanPromoUrlOwnerId,
+          promoLinksJson,
           cleanExtraInfo,
           cleanCover,
           cleanCoverOwnerId,
@@ -2069,12 +2318,17 @@ export async function migrateChunkToTurso(
           ? raw.mapsUrlOwnerId
           : userId
         : '';
-      const cleanPromoUrl = normalizeSafeUrl(raw.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
-      const cleanPromoUrlOwnerId = cleanPromoUrl
-        ? typeof raw.promoUrlOwnerId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.promoUrlOwnerId)
-          ? raw.promoUrlOwnerId
-          : userId
-        : '';
+      const promoLinks = normalizePromoLinks(
+        raw.promoLinks,
+        raw.promoUrl,
+        raw.promoUrlOwnerId,
+        userId,
+        authorName,
+        normalizeTimestamp(raw.createdAt, now)
+      );
+      const cleanPromoUrl = promoLinks[0]?.url || '';
+      const cleanPromoUrlOwnerId = promoLinks[0]?.ownerId || '';
+      const promoLinksJson = JSON.stringify(promoLinks);
       const cleanExtraInfo =
         typeof raw.extraInfo === 'string'
           ? raw.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
@@ -2096,10 +2350,10 @@ export async function migrateChunkToTurso(
         sql: `INSERT INTO user_wishlist (
                 user_id, place_id, owner_id, author_name, name, category,
                 cuisine_type, cuisine_types_json, location_area, lat, lng,
-                maps_url, maps_url_owner_id, promo_url, promo_url_owner_id,
+                maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                 extra_info, cover_image, cover_image_owner_id, latest_comment,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(user_id, place_id) DO NOTHING`,
         args: [
           userId,
@@ -2117,6 +2371,7 @@ export async function migrateChunkToTurso(
           cleanMapsUrlOwnerId,
           cleanPromoUrl,
           cleanPromoUrlOwnerId,
+          promoLinksJson,
           cleanExtraInfo,
           cleanCover,
           cleanCoverOwnerId,

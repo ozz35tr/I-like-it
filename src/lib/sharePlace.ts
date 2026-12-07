@@ -53,8 +53,18 @@ export function buildPlaceShareText(place: PlaceItem): string {
     lines.push(`🗺️ Harita: ${place.mapsUrl}`);
   }
 
-  if (place.promoUrl && /^https?:\/\//i.test(place.promoUrl)) {
-    lines.push(`🔗 Bağlantı: ${place.promoUrl}`);
+  const promoUrls = Array.from(
+    new Set(
+      (place.promoLinks && place.promoLinks.length > 0
+        ? place.promoLinks.map((item) => item.url)
+        : place.promoUrl
+          ? [place.promoUrl]
+          : []
+      ).filter((u) => Boolean(u && /^https?:\/\//i.test(u)))
+    )
+  );
+  for (const url of promoUrls) {
+    lines.push(`🔗 Bağlantı: ${url}`);
   }
 
   return lines.join('\n');

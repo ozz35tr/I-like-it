@@ -2,6 +2,7 @@ import {
   STORAGE_LIMITS,
   type PlaceCategory,
   type PlaceItem,
+  type PromoLinkItem,
   type ReviewItem,
   type VisitStatus,
 } from '../types/place';
@@ -208,9 +209,50 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
         ? 0
         : 1;
 
+  const rawPromoUrl = typeof raw.promoUrl === 'string' ? raw.promoUrl.trim() : '';
+  const rawOwnerId = typeof raw.ownerId === 'string' && raw.ownerId ? raw.ownerId : LOCAL_OWNER_ID;
+  const rawPromoOwner =
+    typeof raw.promoUrlOwnerId === 'string' && raw.promoUrlOwnerId
+      ? raw.promoUrlOwnerId
+      : rawOwnerId;
+  const seenPromoUrls = new Set<string>();
+  const normalizedPromoLinks: PromoLinkItem[] = [];
+  if (Array.isArray(raw.promoLinks)) {
+    for (const item of raw.promoLinks) {
+      if (!item || typeof item.url !== 'string') continue;
+      const cleanUrl = item.url.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
+      if (!cleanUrl) continue;
+      const key = cleanUrl.replace(/\/+$/, '').toLowerCase();
+      if (seenPromoUrls.has(key)) continue;
+      seenPromoUrls.add(key);
+      normalizedPromoLinks.push({
+        id: typeof item.id === 'string' && item.id ? item.id : generateId(),
+        url: cleanUrl,
+        ownerId: typeof item.ownerId === 'string' && item.ownerId ? item.ownerId : rawPromoOwner,
+        ...(typeof item.authorName === 'string' && item.authorName.trim()
+          ? { authorName: item.authorName.trim().slice(0, STORAGE_LIMITS.AUTHOR_NAME_MAX) }
+          : {}),
+        createdAt: typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : now,
+      });
+      if (normalizedPromoLinks.length >= STORAGE_LIMITS.MAX_PROMO_LINKS) break;
+    }
+  }
+  if (normalizedPromoLinks.length === 0 && rawPromoUrl) {
+    normalizedPromoLinks.push({
+      id: 'primary',
+      url: rawPromoUrl.slice(0, STORAGE_LIMITS.PROMO_URL_MAX),
+      ownerId: rawPromoOwner,
+      authorName:
+        typeof raw.authorName === 'string' && raw.authorName.trim()
+          ? raw.authorName.trim().slice(0, STORAGE_LIMITS.AUTHOR_NAME_MAX)
+          : 'Bu Cihaz',
+      createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
+    });
+  }
+
   return {
     id: raw.id,
-    ownerId: typeof raw.ownerId === 'string' && raw.ownerId ? raw.ownerId : LOCAL_OWNER_ID,
+    ownerId: rawOwnerId,
     authorName:
       typeof raw.authorName === 'string' && raw.authorName.trim()
         ? raw.authorName.trim().slice(0, STORAGE_LIMITS.AUTHOR_NAME_MAX)
@@ -231,19 +273,11 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
       typeof raw.mapsUrlOwnerId === 'string'
         ? raw.mapsUrlOwnerId
         : typeof raw.mapsUrl === 'string' && raw.mapsUrl
-          ? typeof raw.ownerId === 'string' && raw.ownerId
-            ? raw.ownerId
-            : LOCAL_OWNER_ID
+          ? rawOwnerId
           : '',
-    promoUrl: typeof raw.promoUrl === 'string' ? raw.promoUrl : '',
-    promoUrlOwnerId:
-      typeof raw.promoUrlOwnerId === 'string'
-        ? raw.promoUrlOwnerId
-        : typeof raw.promoUrl === 'string' && raw.promoUrl
-          ? typeof raw.ownerId === 'string' && raw.ownerId
-            ? raw.ownerId
-            : LOCAL_OWNER_ID
-          : '',
+    promoUrl: normalizedPromoLinks[0]?.url || '',
+    promoUrlOwnerId: normalizedPromoLinks[0]?.ownerId || '',
+    promoLinks: normalizedPromoLinks,
     extraInfo:
       typeof raw.extraInfo === 'string'
         ? raw.extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX)
@@ -486,6 +520,17 @@ export async function createLocalPlaceWithInitialReview(input: {
       mapsUrlOwnerId: cleanMapsUrl ? LOCAL_OWNER_ID : '',
       promoUrl: cleanPromoUrl,
       promoUrlOwnerId: cleanPromoUrl ? LOCAL_OWNER_ID : '',
+      promoLinks: cleanPromoUrl
+        ? [
+            {
+              id: generateId(),
+              url: cleanPromoUrl,
+              ownerId: LOCAL_OWNER_ID,
+              authorName: 'Bu Cihaz',
+              createdAt: now,
+            },
+          ]
+        : [],
       extraInfo: cleanExtraInfo,
       coverImage: cleanPhotos[0] || '',
       coverImageOwnerId: cleanPhotos[0] ? LOCAL_OWNER_ID : '',
@@ -558,6 +603,17 @@ export async function createLocalPlaceWithInitialReview(input: {
     mapsUrlOwnerId: cleanMapsUrl ? LOCAL_OWNER_ID : '',
     promoUrl: cleanPromoUrl,
     promoUrlOwnerId: cleanPromoUrl ? LOCAL_OWNER_ID : '',
+    promoLinks: cleanPromoUrl
+      ? [
+          {
+            id: generateId(),
+            url: cleanPromoUrl,
+            ownerId: LOCAL_OWNER_ID,
+            authorName: 'Bu Cihaz',
+            createdAt: now,
+          },
+        ]
+      : [],
     extraInfo: cleanExtraInfo,
     coverImage: aggs.coverImage,
     coverImageOwnerId: aggs.coverImage ? LOCAL_OWNER_ID : '',
@@ -637,9 +693,66 @@ export async function updateLocalPlaceMapsUrl(placeId: string, mapsUrl: string):
   notifyLocalChange();
 }
 
-export async function updateLocalPlacePromoUrl(placeId: string, promoUrl: string): Promise<void> {
+export async function updateLocalPlacePromoUrl(
+  placeId: string,
+  promoUrl: string,
+  options?: { linkId?: string; action?: 'add' | 'update' | 'delete' }
+): Promise<void> {
   const cleanPromoUrl = promoUrl.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
   const now = Date.now();
+  const normalizeUrlKey = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
+
+  const applyPromoUpdate = (place: PlaceItem): PlaceItem => {
+    const existingLinks = [...(place.promoLinks || [])];
+    const linkId = options?.linkId?.trim() || '';
+    const action = options?.action || '';
+
+    if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
+      if (!cleanPromoUrl) throw new Error('Lütfen eklemek için geçerli bir sosyal medya linki girin.');
+      if (existingLinks.length >= STORAGE_LIMITS.MAX_PROMO_LINKS) {
+        throw new Error(`Bir mekâna en fazla ${STORAGE_LIMITS.MAX_PROMO_LINKS} sosyal medya linki eklenebilir.`);
+      }
+      const key = normalizeUrlKey(cleanPromoUrl);
+      if (existingLinks.some((item) => normalizeUrlKey(item.url) === key)) {
+        throw new Error('Bu sosyal medya linki zaten eklenmiş.');
+      }
+      existingLinks.push({
+        id: generateId(),
+        url: cleanPromoUrl,
+        ownerId: LOCAL_OWNER_ID,
+        authorName: 'Bu Cihaz',
+        createdAt: now,
+      });
+    } else {
+      const targetIdx = linkId
+        ? existingLinks.findIndex((item) => item.id === linkId)
+        : existingLinks.length > 0
+          ? 0
+          : -1;
+      if (targetIdx === -1) throw new Error('Güncellenecek sosyal medya linki bulunamadı.');
+      if (action === 'delete' || !cleanPromoUrl) {
+        existingLinks.splice(targetIdx, 1);
+      } else {
+        const key = normalizeUrlKey(cleanPromoUrl);
+        if (existingLinks.some((item, idx) => idx !== targetIdx && normalizeUrlKey(item.url) === key)) {
+          throw new Error('Bu sosyal medya linki zaten eklenmiş.');
+        }
+        existingLinks[targetIdx] = {
+          ...existingLinks[targetIdx],
+          url: cleanPromoUrl,
+          ownerId: existingLinks[targetIdx].ownerId || LOCAL_OWNER_ID,
+        };
+      }
+    }
+
+    return {
+      ...place,
+      promoLinks: existingLinks,
+      promoUrl: existingLinks[0]?.url || '',
+      promoUrlOwnerId: existingLinks[0]?.ownerId || '',
+      updatedAt: now,
+    };
+  };
 
   try {
     const db = await openDb();
@@ -653,11 +766,11 @@ export async function updateLocalPlacePromoUrl(placeId: string, promoUrl: string
           reject(new Error('Mekan bulunamadı.'));
           return;
         }
-        const updated = normalizePlace(existing);
-        updated.promoUrl = cleanPromoUrl;
-        updated.promoUrlOwnerId = cleanPromoUrl ? LOCAL_OWNER_ID : '';
-        updated.updatedAt = now;
-        store.put(updated);
+        try {
+          store.put(applyPromoUpdate(normalizePlace(existing)));
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
       };
       getReq.onerror = () => reject(getReq.error || new Error('Mekan güncellenemedi.'));
       tx.oncomplete = () => resolve();
@@ -665,16 +778,18 @@ export async function updateLocalPlacePromoUrl(placeId: string, promoUrl: string
       tx.onabort = () => reject(tx.error || new Error('Yerel işlem iptal edildi.'));
     });
   } catch (err) {
-    if (err instanceof Error && err.message === 'Mekan bulunamadı.') throw err;
+    if (
+      err instanceof Error &&
+      (err.message === 'Mekan bulunamadı.' ||
+        err.message.includes('sosyal medya') ||
+        err.message.includes('zaten eklenmiş'))
+    ) {
+      throw err;
+    }
     const data = readFallbackStore();
     const idx = data.places.findIndex((p) => p.id === placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
-    data.places[idx] = {
-      ...normalizePlace(data.places[idx]),
-      promoUrl: cleanPromoUrl,
-      promoUrlOwnerId: cleanPromoUrl ? LOCAL_OWNER_ID : '',
-      updatedAt: now,
-    };
+    data.places[idx] = applyPromoUpdate(normalizePlace(data.places[idx]));
     writeFallbackStore(data);
   }
 

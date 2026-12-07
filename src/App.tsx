@@ -1312,6 +1312,7 @@ export default function App() {
           getCategoryLabel(p.category),
           p.mapsUrl,
           p.promoUrl,
+          ...(p.promoLinks || []).map((l) => l.url),
         ],
         searchText
       );

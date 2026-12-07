@@ -130,9 +130,17 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
     : isLocalDeviceRecord(place.ownerId);
 
   const hasLink = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));
-  const hasPromoLink = Boolean(place.promoUrl && /^https?:\/\//i.test(place.promoUrl));
-  const promoPlatform =
-    hasPromoLink && place.promoUrl ? getPromoPlatformLabel(place.promoUrl) : null;
+  const validPromoUrls = (
+    place.promoLinks && place.promoLinks.length > 0
+      ? place.promoLinks.map((item) => item.url)
+      : place.promoUrl
+        ? [place.promoUrl]
+        : []
+  ).filter((u) => Boolean(u && /^https?:\/\//i.test(u)));
+  const primaryPromoUrl = validPromoUrls[0] || '';
+  const extraPromoCount = Math.max(0, validPromoUrls.length - 1);
+  const hasPromoLink = Boolean(primaryPromoUrl);
+  const promoPlatform = primaryPromoUrl ? getPromoPlatformLabel(primaryPromoUrl) : null;
 
   const hasPhoto = Boolean(place.coverImage && !imgError);
   const categoryLabel = getCategoryLabel(place.category);
@@ -529,20 +537,33 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
                 </button>
               ) : null}
 
-              {hasPromoLink && place.promoUrl && (
+              {hasPromoLink && primaryPromoUrl && (
                 <a
-                  href={place.promoUrl}
+                  href={primaryPromoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
+                  title={
+                    extraPromoCount > 0
+                      ? `${promoPlatform ? promoPlatform : 'Web'} bağlantısını aç (toplam ${validPromoUrls.length} sosyal medya linki)`
+                      : promoPlatform
+                        ? `${promoPlatform} bağlantısını aç`
+                        : 'Web bağlantısını aç'
+                  }
                   aria-label={
                     promoPlatform
                       ? `${place.name} - ${promoPlatform} bağlantısını aç`
                       : `${place.name} - bağlantıyı aç`
                   }
-                  className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.15] transition-colors"
+                  className={`relative h-10 sm:h-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-white/[0.08] hover:bg-white dark:hover:bg-white/[0.15] transition-colors ${
+                    extraPromoCount > 0 ? 'px-2 gap-1' : 'w-10 sm:w-9'
+                  }`}
                 >
-                  <PromoPlatformIcon url={place.promoUrl} className="w-4 h-4 shrink-0" />
+                  <PromoPlatformIcon url={primaryPromoUrl} className="w-4 h-4 shrink-0" />
+                  {extraPromoCount > 0 && (
+                    <span className="text-[10px] font-semibold tabular-nums text-slate-600 dark:text-zinc-300">
+                      +{extraPromoCount}
+                    </span>
+                  )}
                 </a>
               )}
 

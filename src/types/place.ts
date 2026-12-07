@@ -27,6 +27,14 @@ export type SortField =
   | 'date';
 export type SortDirection = 'asc' | 'desc';
 
+export interface PromoLinkItem {
+  id: string;
+  url: string;
+  ownerId: string;
+  authorName?: string;
+  createdAt: number;
+}
+
 export interface PlaceItem {
   id: string;
   ownerId: string;
@@ -43,6 +51,7 @@ export interface PlaceItem {
   mapsUrlOwnerId?: string;
   promoUrl?: string;
   promoUrlOwnerId?: string;
+  promoLinks?: PromoLinkItem[];
   extraInfo?: string;
   coverImage: string;
   coverImageOwnerId?: string;
@@ -145,6 +154,7 @@ export const STORAGE_LIMITS = {
   NAME_MAX: 100,
   MAPS_URL_MAX: 600,
   PROMO_URL_MAX: 600,
+  MAX_PROMO_LINKS: 15,
   EXTRA_INFO_MAX: 1000,
   RECEIPT_NOTE_MAX: 300,
   COMMENT_MIN: 2,

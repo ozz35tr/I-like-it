@@ -58,6 +58,7 @@ import {
   getCategoryLabel,
   type PlaceCategory,
   type PlaceItem,
+  type PromoLinkItem,
   type ReviewItem,
 } from '../types/place';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
@@ -156,11 +157,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [linkError, setLinkError] = useState<string | null>(null);
   const [savingLink, setSavingLink] = useState(false);
 
-  const [editingPromo, setEditingPromo] = useState(false);
-  const [promoDraft, setPromoDraft] = useState(place.promoUrl || '');
+  const [editingPromoLinkId, setEditingPromoLinkId] = useState<string | null>(null);
+  const [addingPromoLink, setAddingPromoLink] = useState(false);
+  const [promoDraft, setPromoDraft] = useState('');
   const [promoError, setPromoError] = useState<string | null>(null);
   const [savingPromo, setSavingPromo] = useState(false);
-  const [copiedPromoLink, setCopiedPromoLink] = useState(false);
+  const [copiedPromoLinkId, setCopiedPromoLinkId] = useState<string | null>(null);
 
   // Ek Bilgiler / Linkler editing
   const [editingExtraInfo, setEditingExtraInfo] = useState(false);
@@ -216,10 +218,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   }, [place.id, place.mapsUrl]);
 
   useEffect(() => {
-    setPromoDraft(place.promoUrl || '');
-    setEditingPromo(false);
+    setEditingPromoLinkId(null);
+    setAddingPromoLink(false);
+    setPromoDraft('');
     setPromoError(null);
-  }, [place.id, place.promoUrl]);
+    setCopiedPromoLinkId(null);
+  }, [place.id]);
 
   useEffect(() => {
     setExtraInfoDraft(place.extraInfo || '');
@@ -427,22 +431,51 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
-  const handleSavePromoLink = async (e: React.FormEvent) => {
+  const handleSaveNewPromoLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManagePromoUrl || savingPromo) return;
+    if (!canAddSocialLink || savingPromo) return;
     const trimmed = promoDraft.trim();
     if (!trimmed) {
-      if (!hasSavedPromoUrl) {
-        setPromoError('Lütfen eklemek için geçerli bir sosyal medya bağlantısı girin.');
-        return;
-      }
+      setPromoError('Lütfen eklemek için geçerli bir sosyal medya bağlantısı girin.');
+      return;
+    }
+
+    const { url } = extractPromoLinkInput(trimmed);
+    if (!url) {
+      setPromoError('Geçerli bir sosyal medya bağlantısı girin (Instagram, YouTube, Facebook veya web).');
+      return;
+    }
+
+    setSavingPromo(true);
+    setPromoError(null);
+    try {
+      await updatePromoUrl(actor, place.id, url, { action: 'add', isWishlist });
+      setPromoDraft('');
+      setAddingPromoLink(false);
+    } catch (err) {
+      setPromoError(formatFriendlyFirestoreError(err, 'Sosyal medya linki eklenemedi.'));
+    } finally {
+      setSavingPromo(false);
+    }
+  };
+
+  const handleSaveExistingPromoLink = async (e: React.FormEvent, link: PromoLinkItem) => {
+    e.preventDefault();
+    if (!canManageSingleSocialLink(link) || savingPromo) return;
+    const trimmed = promoDraft.trim();
+    if (!trimmed) {
       setSavingPromo(true);
       setPromoError(null);
       try {
-        await updatePromoUrl(actor, place.id, '', isWishlist);
-        setEditingPromo(false);
+        await updatePromoUrl(actor, place.id, '', {
+          linkId: link.id,
+          action: 'delete',
+          isWishlist,
+        });
+        setEditingPromoLinkId(null);
+        setPromoDraft('');
       } catch (err) {
-        setPromoError(formatFriendlyFirestoreError(err, 'Sosyal medya linki güncellenemedi.'));
+        setPromoError(formatFriendlyFirestoreError(err, 'Sosyal medya linki kaldırılamadı.'));
       } finally {
         setSavingPromo(false);
       }
@@ -458,11 +491,34 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setSavingPromo(true);
     setPromoError(null);
     try {
-      await updatePromoUrl(actor, place.id, url, isWishlist);
-      setPromoDraft(url);
-      setEditingPromo(false);
+      await updatePromoUrl(actor, place.id, url, {
+        linkId: link.id,
+        action: 'update',
+        isWishlist,
+      });
+      setPromoDraft('');
+      setEditingPromoLinkId(null);
     } catch (err) {
       setPromoError(formatFriendlyFirestoreError(err, 'Sosyal medya linki güncellenemedi.'));
+    } finally {
+      setSavingPromo(false);
+    }
+  };
+
+  const handleDeleteExistingPromoLink = async (link: PromoLinkItem) => {
+    if (!canManageSingleSocialLink(link) || savingPromo) return;
+    setSavingPromo(true);
+    setPromoError(null);
+    try {
+      await updatePromoUrl(actor, place.id, '', {
+        linkId: link.id,
+        action: 'delete',
+        isWishlist,
+      });
+      setEditingPromoLinkId(null);
+      setPromoDraft('');
+    } catch (err) {
+      setPromoError(formatFriendlyFirestoreError(err, 'Sosyal medya linki kaldırılamadı.'));
     } finally {
       setSavingPromo(false);
     }
@@ -641,20 +697,33 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   };
 
   const hasSavedMapsUrl = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));
-  const hasSavedPromoUrl = Boolean(place.promoUrl && /^https?:\/\//i.test(place.promoUrl));
   const effectiveMapsUrlOwnerId = hasSavedMapsUrl ? place.mapsUrlOwnerId || place.ownerId : '';
-  const effectivePromoUrlOwnerId = hasSavedPromoUrl ? place.promoUrlOwnerId || place.ownerId : '';
   const canManageMapsUrl = !hasSavedMapsUrl
     ? canWritePlaceOrReview
     : actor
       ? effectiveMapsUrlOwnerId === actor.uid
       : isLocalPlace;
-  const canManagePromoUrl = !hasSavedPromoUrl
-    ? canWritePlaceOrReview
-    : actor
-      ? effectivePromoUrlOwnerId === actor.uid
-      : isLocalPlace;
-  const promoPlatform = hasSavedPromoUrl && place.promoUrl ? getPromoPlatformLabel(place.promoUrl) : null;
+
+  const socialLinks: PromoLinkItem[] =
+    place.promoLinks && place.promoLinks.length > 0
+      ? place.promoLinks.filter((item) => Boolean(item.url && /^https?:\/\//i.test(item.url)))
+      : place.promoUrl && /^https?:\/\//i.test(place.promoUrl)
+        ? [
+            {
+              id: 'primary',
+              url: place.promoUrl,
+              ownerId: place.promoUrlOwnerId || place.ownerId,
+              authorName: place.authorName,
+              createdAt: place.createdAt,
+            },
+          ]
+        : [];
+  const canAddSocialLink =
+    canWritePlaceOrReview && socialLinks.length < STORAGE_LIMITS.MAX_PROMO_LINKS;
+  const canManageSingleSocialLink = (link: PromoLinkItem): boolean => {
+    const effectiveOwnerId = link.ownerId || place.ownerId;
+    return actor ? effectiveOwnerId === actor.uid : isLocalPlace;
+  };
   const fallbackSearchUrl = getPlaceExternalMapsUrl(place);
 
   const handleCopyMapsUrl = async () => {
@@ -668,12 +737,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
-  const handleCopyPromoUrl = async () => {
-    if (!hasSavedPromoUrl || !place.promoUrl || !navigator.clipboard?.writeText) return;
+  const handleCopyPromoUrl = async (link: PromoLinkItem) => {
+    if (!link.url || !navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard.writeText(place.promoUrl);
-      setCopiedPromoLink(true);
-      window.setTimeout(() => setCopiedPromoLink(false), 1800);
+      await navigator.clipboard.writeText(link.url);
+      setCopiedPromoLinkId(link.id);
+      window.setTimeout(() => setCopiedPromoLinkId(null), 1800);
     } catch {
       // Ignore clipboard failure
     }
@@ -1398,132 +1467,245 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </div>
               )}
 
-              {/* Sosyal Medya */}
-              {hasSavedPromoUrl && !editingPromo ? (
-                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <a
-                      href={place.promoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
-                      aria-label={promoPlatform ? `${promoPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
-                      className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)] shadow-xs shrink-0 transition-transform hover:scale-105"
-                    >
-                      <PromoPlatformIcon url={place.promoUrl} className="w-5 h-5" />
-                    </a>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100">
-                        {promoPlatform ? `Sosyal Medya · ${promoPlatform}` : 'Web Bağlantısı'}
-                      </p>
-                      <a
-                        href={place.promoUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-mono text-[11px] text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline truncate block"
+              {/* Sosyal Medya Linkleri */}
+              <div className="space-y-2">
+                {socialLinks.map((link) => {
+                  const linkPlatform = getPromoPlatformLabel(link.url);
+                  const canManageThisLink = canManageSingleSocialLink(link);
+                  const isOwnLink = Boolean(
+                    (actor && (link.ownerId || place.ownerId) === actor.uid) ||
+                      (!actor && isLocalPlace)
+                  );
+
+                  if (editingPromoLinkId === link.id && canManageThisLink) {
+                    return (
+                      <form
+                        key={link.id}
+                        onSubmit={(e) => void handleSaveExistingPromoLink(e, link)}
+                        className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5 space-y-2"
                       >
-                        {place.promoUrl}
-                      </a>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyPromoUrl()}
-                      aria-label="Sosyal medya linkini kopyala"
-                      className="min-h-[34px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+                        <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                          <input
+                            type="text"
+                            inputMode="url"
+                            maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
+                            value={promoDraft}
+                            onChange={(e) => setPromoDraft(e.target.value)}
+                            placeholder="https://... (Instagram, YouTube, Facebook veya web)"
+                            className="flex-1 min-w-0 min-h-[42px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="submit"
+                              disabled={savingPromo}
+                              className="min-h-[38px] px-3 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                            >
+                              {savingPromo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              <span>Kaydet</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingPromo}
+                              onClick={() => void handleDeleteExistingPromoLink(link)}
+                              aria-label="Sosyal medya linkini kaldır"
+                              title="Linki Kaldır"
+                              className="min-h-[38px] px-2.5 rounded-xl border border-rose-200 dark:border-rose-400/35 bg-rose-50/70 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-medium hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50 inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingPromo}
+                              onClick={() => {
+                                setEditingPromoLinkId(null);
+                                setPromoDraft('');
+                                setPromoError(null);
+                              }}
+                              className="min-h-[38px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                            >
+                              İptal
+                            </button>
+                          </div>
+                        </div>
+                        {promoError && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400">{promoError}</p>
+                        )}
+                      </form>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={link.id}
+                      className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2"
                     >
-                      {copiedPromoLink ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    {canManagePromoUrl && (
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <a
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={linkPlatform ? `${linkPlatform} bağlantısını aç` : 'Web bağlantısını aç'}
+                          aria-label={
+                            linkPlatform ? `${linkPlatform} bağlantısını aç` : 'Web bağlantısını aç'
+                          }
+                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)] shadow-xs shrink-0 transition-transform hover:scale-105"
+                        >
+                          <PromoPlatformIcon url={link.url} className="w-5 h-5" />
+                        </a>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100 truncate">
+                            {linkPlatform ? `Sosyal Medya · ${linkPlatform}` : 'Web Bağlantısı'}
+                            {(isOwnLink || link.authorName) && (
+                              <span className="font-normal text-slate-500 dark:text-zinc-400">
+                                {' · '}
+                                {isOwnLink ? 'Siz' : link.authorName}
+                              </span>
+                            )}
+                          </p>
+                          <a
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-mono text-[11px] text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline truncate block"
+                          >
+                            {link.url}
+                          </a>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPromoUrl(link)}
+                          aria-label="Sosyal medya linkini kopyala"
+                          className="min-h-[34px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+                        >
+                          {copiedPromoLinkId === link.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        {canManageThisLink && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddingPromoLink(false);
+                              setEditingPromoLinkId(link.id);
+                              setPromoDraft(link.url);
+                              setPromoError(null);
+                            }}
+                            className="min-h-[34px] px-2 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
+                          >
+                            Değiştir
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {addingPromoLink && canAddSocialLink ? (
+                  <form
+                    onSubmit={(e) => void handleSaveNewPromoLink(e)}
+                    className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                      <input
+                        type="text"
+                        inputMode="url"
+                        maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
+                        value={promoDraft}
+                        onChange={(e) => setPromoDraft(e.target.value)}
+                        placeholder="https://... (Instagram, YouTube, Facebook veya web)"
+                        className="flex-1 min-w-0 min-h-[42px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="submit"
+                          disabled={savingPromo}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                        >
+                          {savingPromo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Kaydet</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingPromo}
+                          onClick={() => {
+                            setAddingPromoLink(false);
+                            setPromoDraft('');
+                            setPromoError(null);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                        >
+                          İptal
+                        </button>
+                      </div>
+                    </div>
+                    {promoError && (
+                      <p className="text-xs text-rose-600 dark:text-rose-400">{promoError}</p>
+                    )}
+                  </form>
+                ) : socialLinks.length === 0 ? (
+                  <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400 shrink-0" />
+                      <span className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                        Sosyal medya linki eklenmemiş
+                      </span>
+                    </div>
+                    {canAddSocialLink ? (
                       <button
                         type="button"
                         onClick={() => {
-                          setPromoDraft(place.promoUrl || '');
+                          setEditingPromoLinkId(null);
+                          setPromoDraft('');
                           setPromoError(null);
-                          setEditingPromo(true);
+                          setAddingPromoLink(true);
                         }}
-                        className="min-h-[34px] px-2 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
+                        className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
                       >
-                        Değiştir
+                        <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
+                        <span>Sosyal Medya Ekle</span>
                       </button>
+                    ) : (
+                      onRequestSignIn && (
+                        <button
+                          type="button"
+                          onClick={onRequestSignIn}
+                          className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
+                        >
+                          Eklemek için giriş yap
+                        </button>
+                      )
                     )}
                   </div>
-                </div>
-              ) : editingPromo && canManagePromoUrl ? (
-                <form onSubmit={(e) => void handleSavePromoLink(e)} className="space-y-2">
-                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
-                    <input
-                      type="text"
-                      inputMode="url"
-                      maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
-                      value={promoDraft}
-                      onChange={(e) => setPromoDraft(e.target.value)}
-                      placeholder="https://... (Instagram, YouTube, Facebook veya web)"
-                      className="flex-1 min-w-0 min-h-[44px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                    />
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="submit"
-                        disabled={savingPromo}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
-                      >
-                        {savingPromo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>Kaydet</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPromo(false);
-                          setPromoDraft(place.promoUrl || '');
-                          setPromoError(null);
-                        }}
-                        className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
-                      >
-                        İptal
-                      </button>
-                    </div>
-                  </div>
-                  {promoError && <p className="text-xs text-rose-600 dark:text-rose-400">{promoError}</p>}
-                </form>
-              ) : (
-                <div className="rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400 shrink-0" />
-                    <span className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                      Sosyal medya linki eklenmemiş
-                    </span>
-                  </div>
-                  {canManagePromoUrl ? (
+                ) : canAddSocialLink ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPromoLinkId(null);
+                      setPromoDraft('');
+                      setPromoError(null);
+                      setAddingPromoLink(true);
+                    }}
+                    className="w-full min-h-[36px] rounded-xl bg-[var(--app-surface-soft)] border border-dashed border-[var(--app-border)] px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50/70 dark:hover:bg-emerald-500/10 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Başka Sosyal Medya Linki Ekle</span>
+                  </button>
+                ) : !canWritePlaceOrReview && onRequestSignIn ? (
+                  <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() => {
-                        setPromoDraft('');
-                        setPromoError(null);
-                        setEditingPromo(true);
-                      }}
-                      className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+                      onClick={onRequestSignIn}
+                      className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
                     >
-                      <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
-                      <span>Sosyal Medya Ekle</span>
+                      Başka link eklemek için giriş yap
                     </button>
-                  ) : (
-                    onRequestSignIn && (
-                      <button
-                        type="button"
-                        onClick={onRequestSignIn}
-                        className="min-h-[34px] shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
-                      >
-                        Eklemek için giriş yap
-                      </button>
-                    )
-                  )}
-                </div>
-              )}
+                  </div>
+                ) : null}
+              </div>
 
               {/* Ek Bilgiler / Linkler */}
               {editingExtraInfo && canWritePlaceOrReview ? (

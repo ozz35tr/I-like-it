@@ -5,6 +5,7 @@ import {
   type BuiltInPlaceCategory,
   type PlaceCategory,
   type PlaceItem,
+  type PromoLinkItem,
   type ReviewItem,
   type VisitStatus,
 } from '../types/place';
@@ -57,6 +58,12 @@ export interface UpdatePlaceDetailsInput {
   promoUrl?: string;
   name?: string;
   category?: PlaceCategory;
+}
+
+export interface UpdatePromoUrlOptions {
+  linkId?: string;
+  action?: 'add' | 'update' | 'delete';
+  isWishlist?: boolean;
 }
 
 export interface AddReviewInput {
@@ -709,18 +716,44 @@ export async function updatePlacePromoUrl(
   placeId: string,
   promoUrl: string,
   userId?: string,
-  isWishlist?: boolean
+  optionsOrWishlist?: boolean | UpdatePromoUrlOptions
 ): Promise<void> {
   const cleanUrl = promoUrl.trim();
-  await apiRequest('/api/places', {
+  const opts: UpdatePromoUrlOptions =
+    typeof optionsOrWishlist === 'boolean'
+      ? { isWishlist: optionsOrWishlist }
+      : optionsOrWishlist || {};
+
+  const res = await apiRequest<{
+    ok?: boolean;
+    promoUrl?: string;
+    promoUrlOwnerId?: string;
+    promoLinks?: PromoLinkItem[];
+  }>('/api/places', {
     method: 'PATCH',
-    body: { mode: 'promoUrl', placeId, promoUrl: cleanUrl, isWishlist: Boolean(isWishlist) },
+    body: {
+      mode: 'promoUrl',
+      placeId,
+      promoUrl: cleanUrl,
+      ...(opts.linkId ? { linkId: opts.linkId } : {}),
+      ...(opts.action ? { action: opts.action } : {}),
+      isWishlist: Boolean(opts.isWishlist),
+    },
     requireAuth: true,
   });
-  patchPlaceLocally(placeId, {
-    promoUrl: cleanUrl,
-    promoUrlOwnerId: cleanUrl ? userId || bootstrapState.uid || '' : '',
-  });
+
+  if (Array.isArray(res.promoLinks)) {
+    patchPlaceLocally(placeId, {
+      promoUrl: res.promoUrl ?? res.promoLinks[0]?.url ?? '',
+      promoUrlOwnerId: res.promoUrlOwnerId ?? res.promoLinks[0]?.ownerId ?? '',
+      promoLinks: res.promoLinks,
+    });
+  } else {
+    patchPlaceLocally(placeId, {
+      promoUrl: cleanUrl,
+      promoUrlOwnerId: cleanUrl ? userId || bootstrapState.uid || '' : '',
+    });
+  }
 }
 
 export async function updatePlaceTagsAndLocation(
@@ -753,7 +786,12 @@ export async function updatePlaceDetails(
   userId?: string,
   isWishlist?: boolean
 ): Promise<void> {
-  await apiRequest('/api/places', {
+  const res = await apiRequest<{
+    ok?: boolean;
+    promoUrl?: string;
+    promoUrlOwnerId?: string;
+    promoLinks?: PromoLinkItem[];
+  }>('/api/places', {
     method: 'PATCH',
     body: { mode: 'details', placeId, ...input, isWishlist: Boolean(isWishlist) },
     requireAuth: true,
@@ -761,12 +799,18 @@ export async function updatePlaceDetails(
   const cleanPromoUrl = input.promoUrl !== undefined ? input.promoUrl.trim() : undefined;
   patchPlaceLocally(placeId, {
     ...(input.extraInfo !== undefined ? { extraInfo: input.extraInfo.trim() } : {}),
-    ...(cleanPromoUrl !== undefined
+    ...(Array.isArray(res.promoLinks)
       ? {
-          promoUrl: cleanPromoUrl,
-          promoUrlOwnerId: cleanPromoUrl ? userId || bootstrapState.uid || '' : '',
+          promoUrl: res.promoUrl ?? res.promoLinks[0]?.url ?? '',
+          promoUrlOwnerId: res.promoUrlOwnerId ?? res.promoLinks[0]?.ownerId ?? '',
+          promoLinks: res.promoLinks,
         }
-      : {}),
+      : cleanPromoUrl !== undefined
+        ? {
+            promoUrl: cleanPromoUrl,
+            promoUrlOwnerId: cleanPromoUrl ? userId || bootstrapState.uid || '' : '',
+          }
+        : {}),
     ...(input.name !== undefined ? { name: input.name.trim() } : {}),
     ...(input.category !== undefined ? { category: normalizeCategory(input.category) } : {}),
   });

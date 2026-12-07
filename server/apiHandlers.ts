@@ -70,8 +70,8 @@ export async function handlePlaces(req: UnifiedRequest, res: UnifiedResponse): P
 
     if (req.method === 'PATCH') {
       const body = await readJsonBody<Record<string, unknown>>(req);
-      await updatePlace(actor.uid, body);
-      sendJson(res, 200, { ok: true });
+      const result = await updatePlace(actor.uid, body, actor.authorName);
+      sendJson(res, 200, { ok: true, ...(result || {}) });
       return;
     }
 

@@ -43,6 +43,7 @@ import {
   type AddReviewInput,
   type CreatePlaceInput,
   type TogglePlaceFavoriteResult,
+  type UpdatePromoUrlOptions,
   type UpdatePlaceDetailsInput,
   type UpdatePlaceTagsAndLocationInput,
   type UpdateReviewInput,
@@ -291,12 +292,14 @@ export async function updatePromoUrl(
   actor: CloudActor | null | undefined,
   placeId: string,
   promoUrl: string,
-  isWishlist?: boolean
+  optionsOrWishlist?: boolean | UpdatePromoUrlOptions
 ): Promise<void> {
   if (actor) {
-    return updatePlacePromoUrl(placeId, promoUrl, actor.uid, isWishlist);
+    return updatePlacePromoUrl(placeId, promoUrl, actor.uid, optionsOrWishlist);
   }
-  return updateLocalPlacePromoUrl(placeId, promoUrl);
+  const opts =
+    typeof optionsOrWishlist === 'boolean' ? undefined : optionsOrWishlist;
+  return updateLocalPlacePromoUrl(placeId, promoUrl, opts);
 }
 
 export async function updatePlaceMetadata(

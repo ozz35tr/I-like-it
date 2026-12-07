@@ -77,6 +77,7 @@ const SCHEMA_STATEMENTS = [
     maps_url_owner_id TEXT NOT NULL DEFAULT '',
     promo_url TEXT NOT NULL DEFAULT '',
     promo_url_owner_id TEXT NOT NULL DEFAULT '',
+    promo_links_json TEXT NOT NULL DEFAULT '[]',
     extra_info TEXT NOT NULL DEFAULT '',
     cover_image TEXT NOT NULL DEFAULT '',
     cover_image_owner_id TEXT NOT NULL DEFAULT '',
@@ -147,6 +148,7 @@ const SCHEMA_STATEMENTS = [
     maps_url_owner_id TEXT NOT NULL DEFAULT '',
     promo_url TEXT NOT NULL DEFAULT '',
     promo_url_owner_id TEXT NOT NULL DEFAULT '',
+    promo_links_json TEXT NOT NULL DEFAULT '[]',
     extra_info TEXT NOT NULL DEFAULT '',
     cover_image TEXT NOT NULL DEFAULT '',
     cover_image_owner_id TEXT NOT NULL DEFAULT '',
@@ -177,16 +179,23 @@ export async function ensureTursoSchema(): Promise<Client> {
         const wishlistColNames = new Set(wishlistCols.rows.map((r) => String(r.name || '')));
 
         const alterStmts = [];
-        for (const col of ['cover_image_owner_id', 'maps_url_owner_id', 'promo_url_owner_id']) {
+        for (const col of [
+          'cover_image_owner_id',
+          'maps_url_owner_id',
+          'promo_url_owner_id',
+          'promo_links_json',
+        ]) {
           if (!placesColNames.has(col)) {
+            const defaultVal = col === 'promo_links_json' ? "'[]'" : "''";
             alterStmts.push({
-              sql: `ALTER TABLE places ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`,
+              sql: `ALTER TABLE places ADD COLUMN ${col} TEXT NOT NULL DEFAULT ${defaultVal}`,
               args: [],
             });
           }
           if (!wishlistColNames.has(col)) {
+            const defaultVal = col === 'promo_links_json' ? "'[]'" : "''";
             alterStmts.push({
-              sql: `ALTER TABLE user_wishlist ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`,
+              sql: `ALTER TABLE user_wishlist ADD COLUMN ${col} TEXT NOT NULL DEFAULT ${defaultVal}`,
               args: [],
             });
           }
