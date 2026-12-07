@@ -983,6 +983,50 @@ function formatFriendlyGeminiError(err: unknown): string {
   return raw || 'Otomatik mekân araması başarısız oldu.';
 }
 
+const AUTOFILL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const AUTOFILL_CACHE_MAX_ENTRIES = 300;
+const autoFillServerCache = new Map<
+  string,
+  { expiresAt: number; payload: Record<string, unknown> }
+>();
+
+function buildServerAutoFillCacheKey(params: {
+  nameHint: string;
+  mapsUrl: string;
+  promoUrl: string;
+  locationHint: string;
+}): string {
+  return JSON.stringify([
+    params.nameHint.toLocaleLowerCase('tr'),
+    params.mapsUrl,
+    params.promoUrl,
+    params.locationHint.toLocaleLowerCase('tr'),
+  ]);
+}
+
+function readServerAutoFillCache(key: string): Record<string, unknown> | null {
+  const entry = autoFillServerCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    autoFillServerCache.delete(key);
+    return null;
+  }
+  return entry.payload;
+}
+
+function writeServerAutoFillCache(key: string, payload: Record<string, unknown>): void {
+  if (autoFillServerCache.size >= AUTOFILL_CACHE_MAX_ENTRIES) {
+    const oldestKey = autoFillServerCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      autoFillServerCache.delete(oldestKey);
+    }
+  }
+  autoFillServerCache.set(key, {
+    expiresAt: Date.now() + AUTOFILL_CACHE_TTL_MS,
+    payload,
+  });
+}
+
 export async function handleAutofillPlace(
   req: UnifiedRequest,
   res: UnifiedResponse
@@ -1026,6 +1070,18 @@ export async function handleAutofillPlace(
     return;
   }
 
+  const cacheKey = buildServerAutoFillCacheKey({
+    nameHint,
+    mapsUrl,
+    promoUrl,
+    locationHint,
+  });
+  const cachedPayload = readServerAutoFillCache(cacheKey);
+  if (cachedPayload) {
+    sendJson(res, 200, cachedPayload);
+    return;
+  }
+
   const textQuery = buildSearchQueryText({ nameHint, locationHint, mapsUrl });
   let placesErrorMessage = '';
 
@@ -1040,17 +1096,21 @@ export async function handleAutofillPlace(
       if (placesResult.ok) {
         if (placesResult.candidates.length > 0) {
           const primary = placesResult.candidates[0];
-          sendJson(res, 200, {
+          const okPayload = {
             found: true,
             provider: 'google_places',
             candidates: placesResult.candidates,
             ...primary,
-          });
+          };
+          writeServerAutoFillCache(cacheKey, okPayload);
+          sendJson(res, 200, okPayload);
           return;
         }
         // Places API succeeded with 0 matches; let Gemini search if available, otherwise return not found
         if (!geminiApiKey) {
-          sendJson(res, 200, { found: false, provider: 'google_places', candidates: [] });
+          const notFoundPayload = { found: false, provider: 'google_places', candidates: [] };
+          writeServerAutoFillCache(cacheKey, notFoundPayload);
+          sendJson(res, 200, notFoundPayload);
           return;
         }
       } else {
@@ -1253,16 +1313,20 @@ export async function handleAutofillPlace(
     }
 
     if (candidates.length === 0) {
-      sendJson(res, 200, { found: false, provider: 'gemini', candidates: [] });
+      const emptyPayload = { found: false, provider: 'gemini', candidates: [] };
+      writeServerAutoFillCache(cacheKey, emptyPayload);
+      sendJson(res, 200, emptyPayload);
       return;
     }
 
-    sendJson(res, 200, {
+    const okPayload = {
       found: true,
       provider: 'gemini',
       candidates,
       ...candidates[0],
-    });
+    };
+    writeServerAutoFillCache(cacheKey, okPayload);
+    sendJson(res, 200, okPayload);
   } catch (err) {
     const friendly = formatFriendlyGeminiError(err);
     const message = placesErrorMessage ? `${placesErrorMessage} (${friendly})` : friendly;

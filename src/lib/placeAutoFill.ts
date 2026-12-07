@@ -78,6 +78,22 @@ function normalizeCandidate(raw: Record<string, unknown>): AutoFillPlaceCandidat
   };
 }
 
+const CLIENT_AUTOFILL_CACHE_TTL_MS = 30 * 60 * 1000;
+const CLIENT_AUTOFILL_CACHE_MAX = 100;
+const clientAutoFillCache = new Map<
+  string,
+  { expiresAt: number; result: AutoFillPlaceResult }
+>();
+
+function buildClientCacheKey(input: AutoFillPlaceInput): string {
+  return JSON.stringify([
+    (input.name || '').trim().toLocaleLowerCase('tr'),
+    (input.mapsUrl || '').trim(),
+    (input.promoUrl || '').trim(),
+    (input.locationHint || '').trim().toLocaleLowerCase('tr'),
+  ]);
+}
+
 export async function fetchPlaceAutoFill(
   input: AutoFillPlaceInput,
   signal?: AbortSignal
@@ -95,6 +111,15 @@ export async function fetchPlaceAutoFill(
     lng: null,
     candidates: [],
   };
+
+  const cacheKey = buildClientCacheKey(input);
+  const cached = clientAutoFillCache.get(cacheKey);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) {
+      return cached.result;
+    }
+    clientAutoFillCache.delete(cacheKey);
+  }
 
   try {
     const response = await fetch('/api/autofill-place', {
@@ -131,6 +156,14 @@ export async function fetchPlaceAutoFill(
     }
 
     if (!payload.found) {
+      if (clientAutoFillCache.size >= CLIENT_AUTOFILL_CACHE_MAX) {
+        const oldestKey = clientAutoFillCache.keys().next().value;
+        if (oldestKey !== undefined) clientAutoFillCache.delete(oldestKey);
+      }
+      clientAutoFillCache.set(cacheKey, {
+        expiresAt: Date.now() + CLIENT_AUTOFILL_CACHE_TTL_MS,
+        result: empty,
+      });
       return empty;
     }
 
@@ -146,12 +179,21 @@ export async function fetchPlaceAutoFill(
       return empty;
     }
 
-    return {
+    const result: AutoFillPlaceResult = {
       found: true,
       provider: payload.provider,
       candidates,
       ...candidates[0],
     };
+    if (clientAutoFillCache.size >= CLIENT_AUTOFILL_CACHE_MAX) {
+      const oldestKey = clientAutoFillCache.keys().next().value;
+      if (oldestKey !== undefined) clientAutoFillCache.delete(oldestKey);
+    }
+    clientAutoFillCache.set(cacheKey, {
+      expiresAt: Date.now() + CLIENT_AUTOFILL_CACHE_TTL_MS,
+      result,
+    });
+    return result;
   } catch (err) {
     if (signal?.aborted) return empty;
     return {

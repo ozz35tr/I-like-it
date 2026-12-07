@@ -566,13 +566,17 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           }
         );
 
-        void runSmartAutoFill({
-          source: 'maps',
-          nameHint: resolvedName || latestFormRef.current.name.trim(),
-          mapsUrl: resolved?.resolvedUrl || url,
-          promoUrl: parsedPromo.url || undefined,
-          locationHint: resolvedArea || latestFormRef.current.locationArea.trim(),
-        });
+        const hasResolvedCoords =
+          typeof resolved?.lat === 'number' && typeof resolved?.lng === 'number';
+        if (!resolvedName || !resolvedArea || !hasResolvedCoords) {
+          void runSmartAutoFill({
+            source: 'maps',
+            nameHint: resolvedName || latestFormRef.current.name.trim(),
+            mapsUrl: resolved?.resolvedUrl || url,
+            promoUrl: parsedPromo.url || undefined,
+            locationHint: resolvedArea || latestFormRef.current.locationArea.trim(),
+          });
+        }
       } finally {
         if (!controller.signal.aborted) {
           setResolvingLink(false);
@@ -685,7 +689,16 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         }
       }
 
-      if (!controller.signal.aborted && trimmedPromoInput !== autoFilledPromoUrlRef.current) {
+      const alreadyHasCoreDetails =
+        Boolean(resolvedName || latestFormRef.current.name.trim()) &&
+        Boolean(resolvedArea || latestFormRef.current.locationArea.trim()) &&
+        Boolean(latestFormRef.current.mapsInput.trim());
+
+      if (
+        !controller.signal.aborted &&
+        trimmedPromoInput !== autoFilledPromoUrlRef.current &&
+        !alreadyHasCoreDetails
+      ) {
         void runSmartAutoFill({
           source: 'promo',
           nameHint: resolvedName || latestFormRef.current.name.trim(),
@@ -733,25 +746,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         setLocationArea(localInferred.locationArea.slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX));
       }
     }
-
-    if (trimmed.length < 3 || trimmed === autoFilledNameRef.current || hasStrongOrExactMatch) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      void runSmartAutoFill({
-        source: 'name',
-        nameHint: trimmed,
-        mapsUrl: cleanMapsUrl || undefined,
-        promoUrl: parsedPromo.url || undefined,
-        locationHint: latestFormRef.current.locationArea.trim() || undefined,
-      });
-    }, 550);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [name, hasStrongOrExactMatch, cleanMapsUrl, parsedPromo.url, knownRegions]);
+  }, [name, knownRegions]);
 
   const toggleCuisineTag = (label: string) => {
     const clean = label.trim().slice(0, STORAGE_LIMITS.CUISINE_TYPE_MAX);
@@ -1000,6 +995,24 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                       }
                       setName(val);
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (
+                          !autoFilling &&
+                          (name.trim().length >= 2 || cleanMapsUrl || parsedPromo.url)
+                        ) {
+                          void runSmartAutoFill({
+                            source: name.trim().length >= 2 ? 'name' : cleanMapsUrl ? 'maps' : 'promo',
+                            nameHint: name.trim(),
+                            mapsUrl: cleanMapsUrl || undefined,
+                            promoUrl: parsedPromo.url || undefined,
+                            locationHint: locationArea.trim() || undefined,
+                            manual: true,
+                          });
+                        }
+                      }
+                    }}
                     placeholder="Örn: İlk Isırık Kokoreç"
                     className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
@@ -1021,7 +1034,14 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     })
                   }
                   title="Girilen isim veya bağlantıdan eksik mekan bilgilerini otomatik bul"
-                  className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed"
+                  className={`min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                    !autoFilling &&
+                    !autoFillInfo &&
+                    name.trim().length >= 2 &&
+                    !(searchCandidates.length > 1 && showCandidatesList)
+                      ? 'border-emerald-600/60 dark:border-emerald-400/50 bg-emerald-50/75 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/80 dark:hover:bg-emerald-500/25'
+                      : 'border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
+                  }`}
                 >
                   {autoFilling ? (
                     <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
@@ -1032,7 +1052,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 </button>
               </div>
               <p className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
-                Mekan adı, Google Harita veya Instagram linki girdiğinizde tür, bölge, çeşit ve diğer bağlantılar otomatik doldurulur.
+                Mekân adını yazıp <strong>Bilgileri Bul</strong> butonuna dokunduğunuzda (veya Harita/Instagram linki eklediğinizde) bilgiler otomatik getirilir.
               </p>
             </div>
 
@@ -1061,8 +1081,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 <div className="rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border)] px-3 py-2 flex items-start gap-2 text-[11px] text-slate-600 dark:text-zinc-300">
                   <Info className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    Mekân bilgileri otomatik getirilir; eksik kalan alanları elle giriş yaparak
-                    tamamlayabilirsiniz.
+                    Bilgileri otomatik getirmek için <strong>Bilgileri Bul</strong> butonuna dokunun; eksik kalan alanları elle doldurabilirsiniz.
                   </span>
                 </div>
               )}
