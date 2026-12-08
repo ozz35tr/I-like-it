@@ -1470,6 +1470,15 @@ export async function updatePlace(
         : undefined;
     const sourceRow = placeRow ?? wishRow;
     const placeOwnerId = String(sourceRow?.owner_id || wishRow?.user_id || '');
+    if ('extraInfo' in payload && placeOwnerId !== userId) {
+      throw new HttpError(
+        403,
+        'Ek bilgiler ve linkler alanı yalnızca kaydı ekleyen kullanıcı tarafından düzenlenebilir.'
+      );
+    }
+    if (('name' in payload || 'category' in payload) && placeOwnerId !== userId) {
+      throw new HttpError(403, 'Bu kaydın temel bilgilerini yalnızca kaydı ekleyen düzenleyebilir.');
+    }
     const existingLinks = normalizePromoLinks(
       sourceRow?.promo_links_json,
       sourceRow?.promo_url,

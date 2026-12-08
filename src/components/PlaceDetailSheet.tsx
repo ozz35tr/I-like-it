@@ -203,6 +203,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const isLocalPlace = isLocalDeviceRecord(place.ownerId);
   const canWritePlaceOrReview = Boolean(actor) || isLocalPlace;
+  const canAddReview = Boolean(actor);
   const canManagePlace = actor ? place.ownerId === actor.uid : isLocalPlace;
   const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
   const hasUserVisited = Boolean(
@@ -463,6 +464,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canAddReview) {
+      setError('Yorum yazmak ve tıklanabilir bağlantı eklemek için giriş yapmanız gerekiyor.');
+      return;
+    }
     const trimmed = comment.trim();
     if (trimmed.length < STORAGE_LIMITS.COMMENT_MIN) {
       setError('Lütfen en az 2 karakterlik bir yorum yazın.');
@@ -794,6 +799,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const handleSaveExtraInfo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManagePlace || savingExtraInfo) return;
     setSavingExtraInfo(true);
     setError(null);
     try {
@@ -982,12 +988,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const renderReviewFormPanel = () => (
     <div ref={reviewFormContainerRef} id="place-review-form" className="scroll-mt-4">
-      {!canWritePlaceOrReview ? (
+      {!canAddReview ? (
         <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-4 space-y-3 text-center">
           <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
             {unverifiedEmail
-              ? `Ortak listedeki bu mekana yorum veya puan eklemek için önce ${unverifiedEmail} adresine gönderilen doğrulama bağlantısını onaylayın.`
-              : 'Ortak listedeki bu mekana yorum veya puan eklemek için giriş yapın.'}
+              ? `Bu mekana yorum yazmak ve tıklanabilir linkler eklemek için önce ${unverifiedEmail} adresine gönderilen doğrulama bağlantısını onaylayın.`
+              : 'Yorum yazmak ve tıklanabilir linkler eklemek için yalnızca giriş yapmış kullanıcılar işlem yapabilir.'}
           </p>
           {onRequestSignIn && (
             <button
@@ -2067,7 +2073,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               </div>
 
               {/* Ek Bilgiler / Linkler */}
-              {editingExtraInfo && canWritePlaceOrReview ? (
+              {editingExtraInfo && canManagePlace ? (
                 <form
                   onSubmit={(e) => void handleSaveExtraInfo(e)}
                   className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-3 space-y-2"
@@ -2116,7 +2122,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                       <FileText className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span>Ek Bilgiler / Linkler</span>
                     </span>
-                    {canWritePlaceOrReview ? (
+                    {canManagePlace ? (
                       <button
                         type="button"
                         onClick={() => setEditingExtraInfo(true)}
@@ -2125,15 +2131,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         {place.extraInfo ? 'Düzenle' : 'Ekle'}
                       </button>
                     ) : (
-                      onRequestSignIn && (
-                        <button
-                          type="button"
-                          onClick={onRequestSignIn}
-                          className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 shrink-0"
-                        >
-                          Düzenlemek için giriş yap
-                        </button>
-                      )
+                      <span className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
+                        Yalnızca kaydı ekleyen düzenler
+                      </span>
                     )}
                   </div>
                   {place.extraInfo ? (
@@ -2413,20 +2413,33 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (showReviewForm) {
-                      setShowReviewForm(false);
-                    } else {
-                      openReviewForm(true);
-                    }
-                  }}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-emerald-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-emerald-600 transition-colors"
-                >
-                  <MessageSquarePlus className="w-4 h-4" />
-                  <span>{showReviewForm ? 'Gizle' : 'Yorum / Foto Ekle'}</span>
-                </button>
+                {canAddReview ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showReviewForm) {
+                        setShowReviewForm(false);
+                      } else {
+                        openReviewForm(true);
+                      }
+                    }}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 shadow-xs transition-colors"
+                  >
+                    <MessageSquarePlus className="w-4 h-4 shrink-0" />
+                    <span>{showReviewForm ? 'Gizle' : 'Yorum / Foto Ekle'}</span>
+                  </button>
+                ) : (
+                  onRequestSignIn && (
+                    <button
+                      type="button"
+                      onClick={onRequestSignIn}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 shadow-xs transition-colors"
+                    >
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>{unverifiedEmail ? 'Yorum için Doğrula' : 'Yorum için Giriş Yap'}</span>
+                    </button>
+                  )
+                )}
               </div>
 
               {!isWishlist && showReviewForm && renderReviewFormPanel()}

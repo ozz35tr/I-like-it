@@ -1521,14 +1521,20 @@ export default function App() {
               <span className="hidden lg:inline">Yükle</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Yeni Ekle</span>
-            </button>
+            <div className="hidden md:inline-flex relative group/add shrink-0">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1 rounded-2xl bg-gradient-to-r from-emerald-400/65 via-teal-400/60 to-lime-400/55 dark:from-emerald-400/50 dark:via-teal-400/45 dark:to-lime-400/40 blur-md opacity-90 group-hover/add:opacity-100 transition-opacity duration-200"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="relative min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-sm font-semibold ring-2 ring-emerald-300/70 dark:ring-emerald-400/50 shadow-lg shadow-emerald-600/30 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Yeni Ekle</span>
+              </button>
+            </div>
 
             {activeAuthUser ? (
               <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
@@ -2277,14 +2283,20 @@ export default function App() {
                       : 'Farklı bir ürün çeşidi, bölge veya liste sekmesi seçebilir ya da yeni bir mekan ekleyebilirsiniz.'}
             </p>
             <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowAddModal(true)}
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs sm:text-sm font-semibold hover:bg-emerald-800 transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{listFilter === 'wishlist' ? 'Gitmek İstediğim Yer Ekle' : 'Yeni Mekan Ekle'}</span>
-              </button>
+              <div className="relative inline-flex group/add">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-1 rounded-2xl bg-gradient-to-r from-emerald-400/65 via-teal-400/60 to-lime-400/55 dark:from-emerald-400/50 dark:via-teal-400/45 dark:to-lime-400/40 blur-md opacity-90 group-hover/add:opacity-100 transition-opacity duration-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="relative min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs sm:text-sm font-semibold ring-2 ring-emerald-300/70 dark:ring-emerald-400/50 shadow-lg shadow-emerald-600/30 hover:from-emerald-500 hover:to-teal-500 transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>{listFilter === 'wishlist' ? 'Gitmek İstediğim Yer Ekle' : 'Yeni Mekan Ekle'}</span>
+                </button>
+              </div>
               {(productFilter !== 'all' ||
                 regionFilter !== 'all' ||
                 searchText ||
@@ -2669,14 +2681,20 @@ export default function App() {
               <span>Gidilecek</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="min-h-[44px] mx-0.5 inline-flex items-center justify-center gap-1 px-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold shadow-sm hover:bg-emerald-800 active:scale-[0.98] transition-all whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Ekle</span>
-            </button>
+            <div className="relative mx-0.5 flex items-center justify-center">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1 rounded-2xl bg-gradient-to-r from-emerald-400/70 via-teal-400/65 to-lime-400/60 dark:from-emerald-400/50 dark:via-teal-400/45 dark:to-lime-400/40 blur-md opacity-95"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="relative w-full min-h-[44px] inline-flex items-center justify-center gap-1 px-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-semibold ring-2 ring-emerald-300/70 dark:ring-emerald-400/50 shadow-md shadow-emerald-600/30 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Ekle</span>
+              </button>
+            </div>
 
             <button
               type="button"
@@ -2714,14 +2732,20 @@ export default function App() {
               <span>Keşfet</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="min-h-[44px] flex-[1.4] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-emerald-700 text-white text-sm font-semibold shadow-sm hover:bg-emerald-800 active:scale-[0.98] transition-all"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Yeni Ekle</span>
-            </button>
+            <div className="relative flex-[1.4] flex">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1 rounded-2xl bg-gradient-to-r from-emerald-400/70 via-teal-400/65 to-lime-400/60 dark:from-emerald-400/50 dark:via-teal-400/45 dark:to-lime-400/40 blur-md opacity-95"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="relative w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-sm font-semibold ring-2 ring-emerald-300/70 dark:ring-emerald-400/50 shadow-md shadow-emerald-600/30 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] transition-all whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Yeni Ekle</span>
+              </button>
+            </div>
 
             <button
               type="button"

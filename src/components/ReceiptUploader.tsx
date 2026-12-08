@@ -97,12 +97,12 @@ export const ReceiptUploader: React.FC<ReceiptUploaderProps> = ({
             type="button"
             disabled={isProcessing}
             onClick={() => galleryInputRef.current?.click()}
-            className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 text-xs font-medium hover:border-emerald-600 dark:hover:border-emerald-400 hover:bg-emerald-50/40 dark:hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
+            className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-400/80 dark:border-emerald-400/50 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-900 dark:text-emerald-100 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-500/25 shadow-xs transition-colors disabled:opacity-50"
           >
             {isProcessing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 dark:text-emerald-300" />
             ) : (
-              <ImagePlus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+              <ImagePlus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
             )}
             <span>Fiş / Fatura Seç</span>
           </button>
@@ -111,9 +111,9 @@ export const ReceiptUploader: React.FC<ReceiptUploaderProps> = ({
             type="button"
             disabled={isProcessing}
             onClick={() => cameraInputRef.current?.click()}
-            className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 text-xs font-medium hover:border-emerald-600 dark:hover:border-emerald-400 hover:bg-emerald-50/40 dark:hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
+            className="min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-sky-400/80 dark:border-sky-400/50 bg-sky-50 dark:bg-sky-500/15 text-sky-900 dark:text-sky-100 text-xs font-semibold hover:bg-sky-100 dark:hover:bg-sky-500/25 shadow-xs transition-colors disabled:opacity-50"
           >
-            <Camera className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+            <Camera className="w-3.5 h-3.5 text-sky-700 dark:text-sky-300" />
             <span>Kamera ile Çek</span>
           </button>
         </div>

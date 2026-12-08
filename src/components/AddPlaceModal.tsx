@@ -967,13 +967,17 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   setVisitStatus('visited');
                   setError(null);
                 }}
-                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap cursor-pointer ${
                   effectiveVisitStatus === 'visited'
-                    ? 'bg-sky-200/85 border-sky-300 text-sky-950 shadow-sm dark:bg-sky-500/25 dark:border-sky-400/50 dark:text-sky-100 theme-gray:bg-sky-400/25 theme-gray:border-sky-300/50 theme-gray:text-sky-50'
-                    : 'bg-sky-100/80 border-sky-200/80 text-sky-900 hover:bg-sky-200/65 dark:bg-sky-500/12 dark:border-sky-400/30 dark:text-sky-200 dark:hover:bg-sky-500/20 theme-gray:bg-sky-400/14 theme-gray:border-sky-300/30 theme-gray:text-sky-100'
+                    ? 'bg-sky-600 border-sky-600 text-white shadow-md shadow-sky-600/25 dark:bg-sky-500 dark:border-sky-400 dark:text-white'
+                    : 'bg-sky-50 border-sky-300 text-sky-900 hover:bg-sky-100 dark:bg-sky-500/15 dark:border-sky-400/40 dark:text-sky-100 dark:hover:bg-sky-500/25'
                 }`}
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-sky-700 dark:text-sky-300 shrink-0" />
+                <CheckCircle2
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    effectiveVisitStatus === 'visited' ? 'text-white' : 'text-sky-600 dark:text-sky-300'
+                  }`}
+                />
                 <span>Gittiğim Yer</span>
               </button>
               <button
@@ -982,13 +986,17 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   setVisitStatus('wishlist');
                   setError(null);
                 }}
-                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap cursor-pointer ${
                   effectiveVisitStatus === 'wishlist'
-                    ? 'bg-orange-200/85 border-orange-300 text-orange-950 shadow-sm dark:bg-orange-500/25 dark:border-orange-400/50 dark:text-orange-100 theme-gray:bg-orange-400/25 theme-gray:border-orange-300/50 theme-gray:text-orange-50'
-                    : 'bg-orange-100/80 border-orange-200/80 text-orange-900 hover:bg-orange-200/65 dark:bg-orange-500/12 dark:border-orange-400/30 dark:text-orange-200 dark:hover:bg-orange-500/20 theme-gray:bg-orange-400/14 theme-gray:border-orange-300/30 theme-gray:text-orange-100'
+                    ? 'bg-orange-500 border-orange-500 text-white shadow-md shadow-orange-500/25 dark:bg-orange-500 dark:border-orange-400 dark:text-white'
+                    : 'bg-orange-50 border-orange-300 text-orange-900 hover:bg-orange-100 dark:bg-orange-500/15 dark:border-orange-400/40 dark:text-orange-100 dark:hover:bg-orange-500/25'
                 }`}
               >
-                <BookmarkPlus className="w-3.5 h-3.5 text-orange-600 dark:text-orange-300 shrink-0" />
+                <BookmarkPlus
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    effectiveVisitStatus === 'wishlist' ? 'text-white' : 'text-orange-600 dark:text-orange-300'
+                  }`}
+                />
                 <span>Gitmek İstiyorum</span>
               </button>
             </div>
@@ -1055,19 +1063,19 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     })
                   }
                   title="Girilen isim veya bağlantıdan eksik mekan bilgilerini otomatik bul"
-                  className={`min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                  className={`min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
                     !autoFilling &&
                     !autoFillInfo &&
                     name.trim().length >= 2 &&
                     !(searchCandidates.length > 1 && showCandidatesList)
-                      ? 'border-emerald-600/60 dark:border-emerald-400/50 bg-emerald-50/75 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/80 dark:hover:bg-emerald-500/25'
-                      : 'border-[var(--app-border-strong)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
+                      ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm shadow-emerald-600/25 hover:bg-emerald-500'
+                      : 'border-teal-600 bg-teal-600 text-white shadow-xs hover:bg-teal-500'
                   }`}
                 >
                   {autoFilling ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
                   ) : (
-                    <Search className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    <Search className="w-4 h-4 text-white" />
                   )}
                   <span>{autoFilling ? 'Aranıyor...' : 'Bilgileri Bul'}</span>
                 </button>
@@ -1166,8 +1174,8 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                             <span
                               className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
                                 isPicked
-                                  ? 'bg-emerald-700 text-white'
-                                  : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-400/35'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'bg-emerald-600/15 dark:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 border border-emerald-500/45'
                               }`}
                             >
                               {isPicked ? 'Seçildi' : 'Seç'}
@@ -1351,7 +1359,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                                   comment: comment.trim() ? comment.trim() : undefined,
                                 })
                               }
-                              className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-[11px] font-semibold hover:bg-emerald-800 transition-colors"
+                              className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-500 shadow-xs transition-colors"
                             >
                               {effectiveVisitStatus === 'visited' && !isAlreadyReviewed ? (
                                 <>
@@ -1381,16 +1389,16 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                               }}
                               className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                                 isAlreadyInMyWishlist
-                                  ? 'bg-amber-50 dark:bg-amber-500/20 border-amber-200 dark:border-amber-400/40 text-amber-900 dark:text-amber-200'
-                                  : 'bg-[var(--app-surface)] border-amber-300 dark:border-amber-400/40 text-amber-900 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-500/15'
+                                  ? 'bg-amber-100 dark:bg-amber-500/25 border-amber-400/60 text-amber-950 dark:text-amber-100'
+                                  : 'bg-orange-500 border-orange-500 text-white hover:bg-orange-600 shadow-xs'
                               }`}
                             >
                               {isAddingWish ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               ) : isAlreadyInMyWishlist ? (
-                                <BookmarkCheck className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
+                                <BookmarkCheck className="w-3.5 h-3.5 text-amber-800 dark:text-amber-200" />
                               ) : (
-                                <BookmarkPlus className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
+                                <BookmarkPlus className="w-3.5 h-3.5 text-white" />
                               )}
                               <span>
                                 {isAlreadyInMyWishlist
@@ -1404,7 +1412,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectExistingPlace(place)}
-                              className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)]"
+                              className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-300 dark:border-sky-400/45 bg-sky-50 dark:bg-sky-500/15 text-[11px] font-semibold text-sky-900 dark:text-sky-100 hover:bg-sky-100 dark:hover:bg-sky-500/25 transition-colors"
                             >
                               <span>Detayı Gör</span>
                             </button>
@@ -1431,7 +1439,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 href="https://www.google.com/maps"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/15"
+                className="min-h-[34px] shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 border border-sky-600 text-xs font-semibold text-white hover:bg-sky-500 shadow-xs transition-colors"
               >
                 <span>Google&apos;da Seç</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -1485,7 +1493,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     rel="noopener noreferrer"
                     title="Harita linkini yeni sekmede aç"
                     aria-label="Google Haritalar linkini aç"
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-400/35 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 border border-emerald-600 text-[11px] font-semibold text-white hover:bg-emerald-500 shadow-xs transition-colors whitespace-nowrap"
                   >
                     <span>Linki Aç</span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
@@ -1495,9 +1503,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               <button
                 type="button"
                 onClick={() => void handlePasteFromClipboard()}
-                className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border-strong)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+                className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 border border-indigo-600 text-xs font-semibold text-white hover:bg-indigo-500 shadow-xs transition-colors"
               >
-                <ClipboardPaste className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <ClipboardPaste className="w-4 h-4 text-white" />
                 <span>Linki Ekle</span>
               </button>
             </div>
@@ -1535,11 +1543,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   rel="noopener noreferrer"
                   title={parsedPromo.platform ? `${parsedPromo.platform} bağlantısını aç` : 'Web bağlantısını aç'}
                   aria-label={parsedPromo.platform ? `${parsedPromo.platform} önizleme bağlantısı` : 'Web bağlantısı önizleme'}
-                  className="min-h-[30px] shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-[11px] font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+                  className="min-h-[30px] shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-fuchsia-600 border border-fuchsia-600 text-[11px] font-semibold text-white hover:bg-fuchsia-500 shadow-xs transition-colors"
                 >
-                  <PromoPlatformIcon kind={parsedPromo.kind} className="w-3.5 h-3.5" />
+                  <span className="w-4 h-4 rounded bg-white/95 inline-flex items-center justify-center shrink-0">
+                    <PromoPlatformIcon kind={parsedPromo.kind} className="w-3 h-3" />
+                  </span>
                   <span>{parsedPromo.platform ? `${parsedPromo.platform} Önizle` : 'Önizle'}</span>
-                  <ExternalLink className="w-3 h-3 text-slate-400 dark:text-zinc-400" />
+                  <ExternalLink className="w-3 h-3 text-white/90" />
                 </a>
               )}
             </div>
@@ -1593,9 +1603,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               <button
                 type="button"
                 onClick={() => void handlePastePromoFromClipboard()}
-                className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border-strong)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+                className="min-h-[44px] shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-600 border border-violet-600 text-xs font-semibold text-white hover:bg-violet-500 shadow-xs transition-colors"
               >
-                <ClipboardPaste className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <ClipboardPaste className="w-4 h-4 text-white" />
                 <span>Yapıştır</span>
               </button>
             </div>
@@ -1627,10 +1637,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     categoryTouchedRef.current = true;
                     setCategory(cat);
                   }}
-                  className={`min-h-[38px] flex-1 min-w-[92px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] flex-1 min-w-[92px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     category.toLocaleLowerCase('tr') === cat.toLocaleLowerCase('tr')
-                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-sm ring-1 ring-emerald-500/35'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border border-emerald-500/25 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 hover:text-emerald-900 dark:hover:text-emerald-100'
                   }`}
                 >
                   {getCategoryLabel(cat)}
@@ -1656,9 +1666,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 type="button"
                 onClick={handleAddCustomCategory}
                 disabled={!customCategoryInput.trim()}
-                className="min-h-[40px] shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-40"
+                className="min-h-[40px] shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl border border-emerald-600 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 shadow-xs transition-colors disabled:bg-slate-200 disabled:border-slate-300 disabled:text-slate-500 dark:disabled:bg-zinc-800 dark:disabled:border-zinc-700 dark:disabled:text-zinc-500 disabled:shadow-none"
               >
-                <Plus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <Plus className="w-3.5 h-3.5" />
                 <span>Tür Ekle</span>
               </button>
             </div>
@@ -1695,10 +1705,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                       locationTouchedRef.current = true;
                       setLocationArea(region);
                     }}
-                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
                       locationArea.toLocaleLowerCase('tr') === region.toLocaleLowerCase('tr')
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
+                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                        : 'bg-sky-50/80 dark:bg-sky-500/15 text-sky-900 dark:text-sky-100 border-sky-300/80 dark:border-sky-400/35 hover:bg-sky-100 dark:hover:bg-sky-500/25'
                     }`}
                   >
                     {region}
@@ -1742,10 +1752,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => toggleCuisineTag(preset)}
-                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : 'bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-950 dark:text-emerald-100 border-emerald-300/80 dark:border-emerald-400/35 hover:bg-emerald-100 dark:hover:bg-emerald-500/20'
                     }`}
                   >
                     {preset}
@@ -1764,7 +1774,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     key={custom}
                     type="button"
                     onClick={() => toggleCuisineTag(custom)}
-                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-700 text-white border border-emerald-700 whitespace-nowrap"
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600 text-white border border-emerald-600 shadow-xs whitespace-nowrap"
                   >
                     <span>{custom}</span>
                     <X className="w-3 h-3" />
@@ -1795,9 +1805,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   !customCuisineInput.trim() ||
                   selectedCuisines.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES
                 }
-                className="min-h-[44px] shrink-0 inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] disabled:opacity-40"
+                className="min-h-[44px] shrink-0 inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-emerald-600 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 shadow-xs transition-colors disabled:bg-slate-200 disabled:border-slate-300 disabled:text-slate-500 dark:disabled:bg-zinc-800 dark:disabled:border-zinc-700 dark:disabled:text-zinc-500 disabled:shadow-none"
               >
-                <Plus className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <Plus className="w-4 h-4" />
                 <span>Ekle</span>
               </button>
             </div>
@@ -1816,13 +1826,17 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   role="tab"
                   aria-selected={ratingTab === 'venue'}
                   onClick={() => setRatingTab('venue')}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     ratingTab === 'venue'
-                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                      ? 'bg-amber-500 text-white shadow-sm'
+                      : 'bg-amber-50/75 dark:bg-amber-500/12 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/20'
                   }`}
                 >
-                  <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />
+                  <Star
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      ratingTab === 'venue' ? 'fill-white text-white' : 'fill-amber-500 text-amber-500'
+                    }`}
+                  />
                   <span>Lokanta Puanı · {rating}/5</span>
                 </button>
                 <button
@@ -1830,13 +1844,17 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                   role="tab"
                   aria-selected={ratingTab === 'price'}
                   onClick={() => setRatingTab('price')}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     ratingTab === 'price'
-                      ? 'bg-[var(--app-surface)] text-slate-900 dark:text-zinc-100 shadow-xs'
-                      : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-emerald-50/75 dark:bg-emerald-500/12 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/20'
                   }`}
                 >
-                  <BadgeTurkishLira className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  <BadgeTurkishLira
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      ratingTab === 'price' ? 'text-white' : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  />
                   <span>Fiyat Puanı · {priceRating}/5</span>
                 </button>
               </div>
@@ -1892,8 +1910,8 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 aria-hidden="true"
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition-colors ${
                   isFavorite
-                    ? 'bg-rose-500 text-white'
-                    : 'bg-[var(--app-surface)] border border-[var(--app-border)] text-slate-500 dark:text-zinc-400'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'bg-rose-50 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-400/40 text-rose-700 dark:text-rose-200'
                 }`}
               >
                 {isFavorite ? 'Favorim' : 'Seç'}
@@ -1931,7 +1949,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             <div className="flex items-center justify-between mb-1.5">
               <label htmlFor="place-extra-info" className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
                 Ek Bilgiler / Linkler{' '}
-                <span className="font-normal text-slate-500 dark:text-zinc-400">(İsteğe Bağlı)</span>
+                <span className="font-normal text-slate-500 dark:text-zinc-400">
+                  (İsteğe Bağlı · Yalnızca kaydı ekleyen düzenler)
+                </span>
               </label>
               <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-400 tabular-nums">
                 {extraInfo.length}/{STORAGE_LIMITS.EXTRA_INFO_MAX}
@@ -2052,14 +2072,18 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[46px] px-5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-sm font-medium text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]"
+              className="min-h-[46px] px-5 rounded-xl border border-slate-300 dark:border-zinc-600 bg-slate-100 dark:bg-zinc-800 text-sm font-semibold text-slate-800 dark:text-zinc-100 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors"
             >
               Vazgeç
             </button>
             <button
               type="submit"
               disabled={submitting || isDuplicateBlocked}
-              className="flex-1 min-h-[46px] rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-emerald-700"
+              className={`flex-1 min-h-[46px] rounded-xl text-white text-sm font-semibold active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed ${
+                effectiveVisitStatus === 'wishlist'
+                  ? 'bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 shadow-lg shadow-orange-500/30'
+                  : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-lg shadow-emerald-600/30'
+              }`}
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>
