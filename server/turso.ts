@@ -107,6 +107,7 @@ const SCHEMA_STATEMENTS = [
     photos_json TEXT NOT NULL DEFAULT '[]',
     receipt_image TEXT NOT NULL DEFAULT '',
     receipt_note TEXT NOT NULL DEFAULT '',
+    social_url TEXT NOT NULL DEFAULT '',
     like_count INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -170,13 +171,15 @@ export async function ensureTursoSchema(): Promise<Client> {
           'write'
         );
 
-        const [placesCols, wishlistCols] = await Promise.all([
+        const [placesCols, wishlistCols, reviewsCols] = await Promise.all([
           client.execute({ sql: `PRAGMA table_info(places)`, args: [] }),
           client.execute({ sql: `PRAGMA table_info(user_wishlist)`, args: [] }),
+          client.execute({ sql: `PRAGMA table_info(reviews)`, args: [] }),
         ]);
 
         const placesColNames = new Set(placesCols.rows.map((r) => String(r.name || '')));
         const wishlistColNames = new Set(wishlistCols.rows.map((r) => String(r.name || '')));
+        const reviewsColNames = new Set(reviewsCols.rows.map((r) => String(r.name || '')));
 
         const alterStmts = [];
         for (const col of [
@@ -199,6 +202,12 @@ export async function ensureTursoSchema(): Promise<Client> {
               args: [],
             });
           }
+        }
+        if (!reviewsColNames.has('social_url')) {
+          alterStmts.push({
+            sql: `ALTER TABLE reviews ADD COLUMN social_url TEXT NOT NULL DEFAULT ''`,
+            args: [],
+          });
         }
         if (alterStmts.length > 0) {
           await client.batch(alterStmts, 'write');

@@ -74,6 +74,7 @@ export interface AddReviewInput {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  socialUrl?: string;
 }
 
 export interface UpdateReviewInput {
@@ -85,6 +86,7 @@ export interface UpdateReviewInput {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  socialUrl?: string;
 }
 
 export interface TogglePlaceFavoriteResult {

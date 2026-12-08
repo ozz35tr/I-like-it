@@ -82,6 +82,7 @@ export interface ReviewItem {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  socialUrl?: string;
   likeCount?: number;
   createdAt: number;
   updatedAt: number;

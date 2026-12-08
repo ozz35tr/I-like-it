@@ -73,6 +73,7 @@ export interface ReviewDto {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  socialUrl?: string;
   likeCount?: number;
   createdAt: number;
   updatedAt: number;
@@ -301,6 +302,7 @@ function rowToReview(row: Row): ReviewDto {
   );
   const receiptImage = String(row.receipt_image || '');
   const receiptNote = String(row.receipt_note || '');
+  const socialUrl = normalizeSafeUrl(row.social_url, SERVER_LIMITS.PROMO_URL_MAX);
 
   return {
     id: String(row.id),
@@ -313,6 +315,7 @@ function rowToReview(row: Row): ReviewDto {
     photos,
     ...(receiptImage ? { receiptImage } : {}),
     ...(receiptNote ? { receiptNote } : {}),
+    ...(socialUrl ? { socialUrl } : {}),
     likeCount: Math.max(0, Number(row.like_count || 0)),
     createdAt: Number(row.created_at || Date.now()),
     updatedAt: Number(row.updated_at || Date.now()),
@@ -678,6 +681,7 @@ export interface CreatePlacePayload {
   photos?: unknown;
   receiptImage?: unknown;
   receiptNote?: unknown;
+  initialSocialUrl?: unknown;
   isFavorite?: unknown;
 }
 
@@ -852,6 +856,16 @@ export async function createPlace(
     typeof input.receiptNote === 'string'
       ? input.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
+  const rawInitialSocialUrl = normalizeSafeUrl(
+    input.initialSocialUrl,
+    SERVER_LIMITS.PROMO_URL_MAX
+  );
+  const cleanInitialSocialUrl =
+    rawInitialSocialUrl &&
+    (!cleanPromoUrl ||
+      normalizePromoUrlKey(rawInitialSocialUrl) !== normalizePromoUrlKey(cleanPromoUrl))
+      ? rawInitialSocialUrl
+      : '';
   const hasReceipt = Boolean(cleanReceiptImage || cleanReceiptNote) ? 1 : 0;
   const wantFavorite = input.isFavorite === true;
 
@@ -899,9 +913,9 @@ export async function createPlace(
     {
       sql: `INSERT INTO reviews (
               id, place_id, owner_id, author_name, rating, price_rating,
-              comment, photos_json, receipt_image, receipt_note, like_count,
+              comment, photos_json, receipt_image, receipt_note, social_url, like_count,
               created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       args: [
         reviewId,
         placeId,
@@ -913,6 +927,7 @@ export async function createPlace(
         JSON.stringify(cleanPhotos),
         cleanReceiptImage,
         cleanReceiptNote,
+        cleanInitialSocialUrl,
         now,
         now,
       ],
@@ -1455,6 +1470,63 @@ export async function deletePlace(
   }
 }
 
+function parseReviewSocialUrl(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') {
+    throw new HttpError(400, 'Geçersiz sosyal medya bağlantısı.');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const clean = normalizeSafeUrl(trimmed, SERVER_LIMITS.PROMO_URL_MAX);
+  if (!clean) {
+    throw new HttpError(
+      400,
+      'Geçerli bir sosyal medya veya web bağlantısı girin (https://... veya http://...).'
+    );
+  }
+  return clean;
+}
+
+async function assertNoDuplicateReviewSocialUrl(
+  client: Client,
+  placeId: string,
+  cleanSocialUrl: string,
+  excludeReviewId?: string
+): Promise<void> {
+  if (!cleanSocialUrl) return;
+  const targetKey = normalizePromoUrlKey(cleanSocialUrl);
+
+  const [placeRes, reviewsRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT promo_url, promo_links_json FROM places WHERE id = ?`,
+      args: [placeId],
+    }),
+    client.execute({
+      sql: `SELECT id, social_url FROM reviews WHERE place_id = ? AND social_url != ''`,
+      args: [placeId],
+    }),
+  ]);
+
+  const placeRow = placeRes.rows[0];
+  if (placeRow) {
+    const placeLinks = normalizePromoLinks(placeRow.promo_links_json, placeRow.promo_url);
+    if (placeLinks.some((item) => normalizePromoUrlKey(item.url) === targetKey)) {
+      throw new HttpError(400, 'Bu sosyal medya linki bu mekân kartında zaten kayıtlı.');
+    }
+  }
+
+  for (const row of reviewsRes.rows) {
+    if (excludeReviewId && String(row.id) === excludeReviewId) continue;
+    const existingUrl = normalizeSafeUrl(row.social_url, SERVER_LIMITS.PROMO_URL_MAX);
+    if (existingUrl && normalizePromoUrlKey(existingUrl) === targetKey) {
+      throw new HttpError(
+        400,
+        'Bu sosyal medya linki bu mekânın başka bir yorumunda zaten paylaşılmış.'
+      );
+    }
+  }
+}
+
 export async function addReviewToPlace(
   userId: string,
   authorName: string,
@@ -1478,15 +1550,18 @@ export async function addReviewToPlace(
     typeof payload.receiptNote === 'string'
       ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
+  const socialUrl = parseReviewSocialUrl(payload.socialUrl);
+
+  await assertNoDuplicateReviewSocialUrl(client, placeId, socialUrl);
 
   await client.batch(
     [
       {
         sql: `INSERT INTO reviews (
                 id, place_id, owner_id, author_name, rating, price_rating,
-                comment, photos_json, receipt_image, receipt_note, like_count,
+                comment, photos_json, receipt_image, receipt_note, social_url, like_count,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         args: [
           reviewId,
           placeId,
@@ -1498,6 +1573,7 @@ export async function addReviewToPlace(
           JSON.stringify(photos),
           receiptImage,
           receiptNote,
+          socialUrl,
           now,
           now,
         ],
@@ -1523,6 +1599,7 @@ export async function addReviewToPlace(
       photos,
       ...(receiptImage ? { receiptImage } : {}),
       ...(receiptNote ? { receiptNote } : {}),
+      ...(socialUrl ? { socialUrl } : {}),
       likeCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -1562,6 +1639,10 @@ export async function updateReviewInPlace(
     typeof payload.receiptNote === 'string'
       ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
+  const socialUrl = parseReviewSocialUrl(payload.socialUrl);
+
+  await assertNoDuplicateReviewSocialUrl(client, placeId, socialUrl, reviewId);
+
   const existingPhotos = normalizePhotoList(parseJsonStringArray(existing.photos_json));
   const placeCoverRes = await client.execute({
     sql: `SELECT cover_image, cover_image_owner_id, owner_id FROM places WHERE id = ?`,
@@ -1587,6 +1668,7 @@ export async function updateReviewInPlace(
                 photos_json = ?,
                 receipt_image = ?,
                 receipt_note = ?,
+                social_url = ?,
                 updated_at = ?
             WHERE id = ? AND place_id = ?`,
       args: [
@@ -1596,6 +1678,7 @@ export async function updateReviewInPlace(
         JSON.stringify(photos),
         receiptImage,
         receiptNote,
+        socialUrl,
         now,
         reviewId,
         placeId,
@@ -2251,6 +2334,7 @@ export async function migrateChunkToTurso(
         typeof raw.receiptNote === 'string'
           ? raw.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
           : '';
+      const socialUrl = normalizeSafeUrl(raw.socialUrl, SERVER_LIMITS.PROMO_URL_MAX);
       const likeCount = Math.max(0, Math.round(Number(raw.likeCount || 0)));
       const createdAt = normalizeTimestamp(raw.createdAt, now);
       const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
@@ -2258,9 +2342,9 @@ export async function migrateChunkToTurso(
       revStmts.push({
         sql: `INSERT INTO reviews (
                 id, place_id, owner_id, author_name, rating, price_rating,
-                comment, photos_json, receipt_image, receipt_note, like_count,
+                comment, photos_json, receipt_image, receipt_note, social_url, like_count,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 rating = excluded.rating,
                 price_rating = excluded.price_rating,
@@ -2268,6 +2352,7 @@ export async function migrateChunkToTurso(
                 photos_json = excluded.photos_json,
                 receipt_image = excluded.receipt_image,
                 receipt_note = excluded.receipt_note,
+                social_url = COALESCE(NULLIF(excluded.social_url, ''), reviews.social_url),
                 like_count = MAX(reviews.like_count, excluded.like_count),
                 updated_at = MAX(reviews.updated_at, excluded.updated_at)`,
         args: [
@@ -2281,6 +2366,7 @@ export async function migrateChunkToTurso(
           JSON.stringify(photos),
           receiptImage,
           receiptNote,
+          socialUrl,
           likeCount,
           createdAt,
           updatedAt,
@@ -2531,6 +2617,16 @@ export async function importBackupData(
                 : 1
         : undefined);
 
+    const seenSocialKeys = new Set<string>();
+    const cleanCardPromo = normalizeSafeUrl(p.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
+    if (cleanCardPromo) seenSocialKeys.add(normalizePromoUrlKey(cleanCardPromo));
+    const firstRevSocialRaw = normalizeSafeUrl(firstRev?.socialUrl, SERVER_LIMITS.PROMO_URL_MAX);
+    const firstRevSocial =
+      firstRevSocialRaw && !seenSocialKeys.has(normalizePromoUrlKey(firstRevSocialRaw))
+        ? firstRevSocialRaw
+        : '';
+    if (firstRevSocial) seenSocialKeys.add(normalizePromoUrlKey(firstRevSocial));
+
     const { placeId } = await createPlace(userId, authorName, {
       name: p.name,
       category: p.category,
@@ -2553,9 +2649,16 @@ export async function importBackupData(
           : [],
       receiptImage: firstRev?.receiptImage,
       receiptNote: firstRev?.receiptNote,
+      initialSocialUrl: firstRevSocial,
     });
 
     for (const extraRev of related.slice(1)) {
+      const extraSocialRaw = normalizeSafeUrl(extraRev.socialUrl, SERVER_LIMITS.PROMO_URL_MAX);
+      const extraSocialKey = extraSocialRaw ? normalizePromoUrlKey(extraSocialRaw) : '';
+      const extraSocial =
+        extraSocialRaw && !seenSocialKeys.has(extraSocialKey) ? extraSocialRaw : '';
+      if (extraSocial) seenSocialKeys.add(extraSocialKey);
+
       await addReviewToPlace(userId, authorName, {
         placeId,
         rating: extraRev.rating,
@@ -2567,6 +2670,7 @@ export async function importBackupData(
         photos: extraRev.photos,
         receiptImage: extraRev.receiptImage,
         receiptNote: extraRev.receiptNote,
+        ...(extraSocial ? { socialUrl: extraSocial } : {}),
       });
     }
 

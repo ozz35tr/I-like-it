@@ -11,6 +11,7 @@ import {
   normalizeCategory,
   normalizeCuisineTags,
 } from './tursoService';
+import { extractPromoLinkInput } from './mapsLink';
 
 export interface LegacyLocalPlace {
   id: string;
@@ -197,6 +198,55 @@ function normalizePriceRating(raw: unknown): 1 | 2 | 3 | 4 | 5 | undefined {
   return undefined;
 }
 
+class LocalValidationError extends Error {}
+
+function normalizePromoUrlKey(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function normalizeLocalReviewSocialUrl(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') {
+    throw new LocalValidationError('Geçersiz sosyal medya bağlantısı.');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const { url } = extractPromoLinkInput(trimmed);
+  if (!url) {
+    throw new LocalValidationError(
+      'Geçerli bir sosyal medya veya web bağlantısı girin (https://... veya http://...).'
+    );
+  }
+  return url;
+}
+
+function assertNoLocalDuplicateSocialUrl(
+  place: PlaceItem,
+  existingReviews: ReviewItem[],
+  cleanSocialUrl: string,
+  excludeReviewId?: string
+): void {
+  if (!cleanSocialUrl) return;
+  const targetKey = normalizePromoUrlKey(cleanSocialUrl);
+
+  const placeUrls = [
+    ...(place.promoUrl ? [place.promoUrl] : []),
+    ...((place.promoLinks || []).map((item) => item.url) || []),
+  ];
+  if (placeUrls.some((u) => normalizePromoUrlKey(u) === targetKey)) {
+    throw new LocalValidationError('Bu sosyal medya linki bu mekân kartında zaten kayıtlı.');
+  }
+
+  for (const rev of existingReviews) {
+    if (excludeReviewId && rev.id === excludeReviewId) continue;
+    if (rev.socialUrl && normalizePromoUrlKey(rev.socialUrl) === targetKey) {
+      throw new LocalValidationError(
+        'Bu sosyal medya linki bu mekânın başka bir yorumunda zaten paylaşılmış.'
+      );
+    }
+  }
+}
+
 function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
   const now = Date.now();
   const category = normalizeCategory(raw.category);
@@ -351,6 +401,10 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
     typeof raw.receiptNote === 'string'
       ? raw.receiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX)
       : '';
+  const socialUrl =
+    typeof raw.socialUrl === 'string' && raw.socialUrl.trim()
+      ? extractPromoLinkInput(raw.socialUrl).url || ''
+      : '';
 
   return {
     id: raw.id,
@@ -368,6 +422,7 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
       : [],
     ...(receiptImage ? { receiptImage } : {}),
     ...(receiptNote ? { receiptNote } : {}),
+    ...(socialUrl ? { socialUrl } : {}),
     likeCount:
       typeof raw.likeCount === 'number' && Number.isFinite(raw.likeCount)
         ? Math.max(0, Math.floor(raw.likeCount))
@@ -478,6 +533,7 @@ export async function createLocalPlaceWithInitialReview(input: {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  initialSocialUrl?: string;
 }): Promise<string> {
   const placeId = generateId();
   const now = Date.now();
@@ -568,6 +624,15 @@ export async function createLocalPlaceWithInitialReview(input: {
   const rating: 1 | 2 | 3 | 4 | 5 = input.initialRating || 5;
   const priceRating = normalizePriceRating(input.initialPriceRating);
   const finalComment = cleanComment.length >= STORAGE_LIMITS.COMMENT_MIN ? cleanComment : 'Ziyaret notu';
+  const rawInitialSocial =
+    typeof input.initialSocialUrl === 'string' && input.initialSocialUrl.trim()
+      ? extractPromoLinkInput(input.initialSocialUrl).url || ''
+      : '';
+  const cleanInitialSocialUrl =
+    rawInitialSocial &&
+    (!cleanPromoUrl || normalizePromoUrlKey(rawInitialSocial) !== normalizePromoUrlKey(cleanPromoUrl))
+      ? rawInitialSocial
+      : '';
 
   const review: ReviewItem = {
     id: reviewId,
@@ -580,6 +645,7 @@ export async function createLocalPlaceWithInitialReview(input: {
     photos: cleanPhotos,
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    ...(cleanInitialSocialUrl ? { socialUrl: cleanInitialSocialUrl } : {}),
     likeCount: 0,
     createdAt: now,
     updatedAt: now,
@@ -977,6 +1043,7 @@ export async function addLocalReviewToPlace(input: {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  socialUrl?: string;
 }): Promise<void> {
   const now = Date.now();
   const cleanComment = input.comment.trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
@@ -991,6 +1058,7 @@ export async function addLocalReviewToPlace(input: {
   const cleanReceiptNote = (input.receiptNote || '')
     .trim()
     .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanSocialUrl = normalizeLocalReviewSocialUrl(input.socialUrl);
 
   const review: ReviewItem = {
     id: generateId(),
@@ -1003,6 +1071,7 @@ export async function addLocalReviewToPlace(input: {
     photos: cleanPhotos,
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
+    ...(cleanSocialUrl ? { socialUrl: cleanSocialUrl } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -1020,7 +1089,7 @@ export async function addLocalReviewToPlace(input: {
       getReq.onsuccess = () => {
         const existing = getReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
         if (!existing) {
-          reject(new Error('Mekan bulunamadı.'));
+          reject(new LocalValidationError('Mekan bulunamadı.'));
           return;
         }
         listReq.onsuccess = () => {
@@ -1028,7 +1097,15 @@ export async function addLocalReviewToPlace(input: {
             Partial<ReviewItem> & { id: string; placeId: string }
           >;
           const place = normalizePlace(existing);
-          const allReviews = [review, ...allRaw.map(normalizeReview)];
+          const existingReviews = allRaw.map(normalizeReview);
+          try {
+            assertNoLocalDuplicateSocialUrl(place, existingReviews, cleanSocialUrl);
+          } catch (dupErr) {
+            reject(dupErr);
+            return;
+          }
+
+          const allReviews = [review, ...existingReviews];
           const aggs = computeReviewAggregates(allReviews, place.coverImage);
           place.reviewCount = aggs.reviewCount;
           place.ratingSum = aggs.ratingSum;
@@ -1053,7 +1130,7 @@ export async function addLocalReviewToPlace(input: {
       tx.onabort = () => reject(tx.error || new Error('Yerel işlem iptal edildi.'));
     });
   } catch (err) {
-    if (err instanceof Error && err.message === 'Mekan bulunamadı.') throw err;
+    if (err instanceof LocalValidationError) throw err;
     const data = readFallbackStore();
     const idx = data.places.findIndex((p) => p.id === input.placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
@@ -1061,6 +1138,7 @@ export async function addLocalReviewToPlace(input: {
     const existingReviews = data.reviews
       .filter((r) => r.placeId === input.placeId)
       .map(normalizeReview);
+    assertNoLocalDuplicateSocialUrl(place, existingReviews, cleanSocialUrl);
     const aggs = computeReviewAggregates([review, ...existingReviews], place.coverImage);
     data.places[idx] = {
       ...place,
@@ -1086,6 +1164,7 @@ export async function updateLocalReviewInPlace(input: {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  socialUrl?: string;
 }): Promise<void> {
   const now = Date.now();
   const cleanComment = input.comment.trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
@@ -1100,6 +1179,7 @@ export async function updateLocalReviewInPlace(input: {
   const cleanReceiptNote = (input.receiptNote || '')
     .trim()
     .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
+  const cleanSocialUrl = normalizeLocalReviewSocialUrl(input.socialUrl);
 
   const patchReview = (r: ReviewItem): ReviewItem => {
     const next: ReviewItem = {
@@ -1115,6 +1195,8 @@ export async function updateLocalReviewInPlace(input: {
     else delete next.receiptImage;
     if (cleanReceiptNote) next.receiptNote = cleanReceiptNote;
     else delete next.receiptNote;
+    if (cleanSocialUrl) next.socialUrl = cleanSocialUrl;
+    else delete next.socialUrl;
     return next;
   };
 
@@ -1126,23 +1208,37 @@ export async function updateLocalReviewInPlace(input: {
       const reviewStore = tx.objectStore(STORE_REVIEWS);
 
       const listReq = reviewStore.index('placeId').getAll(input.placeId);
+      const placeReq = placeStore.get(input.placeId);
       listReq.onsuccess = () => {
         const allRaw = (listReq.result || []) as Array<
           Partial<ReviewItem> & { id: string; placeId: string }
         >;
-        const updatedReviews = allRaw
-          .map(normalizeReview)
-          .map((r) => (r.id === input.reviewId ? patchReview(r) : r))
-          .sort((a, b) => b.createdAt - a.createdAt);
-
-        const edited = updatedReviews.find((r) => r.id === input.reviewId);
-        if (edited) reviewStore.put(edited);
-
-        const placeReq = placeStore.get(input.placeId);
+        const existingReviews = allRaw.map(normalizeReview);
         placeReq.onsuccess = () => {
           const existing = placeReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
-          if (existing) {
-            const place = normalizePlace(existing);
+          const place = existing ? normalizePlace(existing) : null;
+          if (place) {
+            try {
+              assertNoLocalDuplicateSocialUrl(
+                place,
+                existingReviews,
+                cleanSocialUrl,
+                input.reviewId
+              );
+            } catch (dupErr) {
+              reject(dupErr);
+              return;
+            }
+          }
+
+          const updatedReviews = existingReviews
+            .map((r) => (r.id === input.reviewId ? patchReview(r) : r))
+            .sort((a, b) => b.createdAt - a.createdAt);
+
+          const edited = updatedReviews.find((r) => r.id === input.reviewId);
+          if (edited) reviewStore.put(edited);
+
+          if (place) {
             const aggs = computeReviewAggregates(updatedReviews);
             placeStore.put({
               ...place,
@@ -1157,8 +1253,18 @@ export async function updateLocalReviewInPlace(input: {
       tx.onerror = () => reject(tx.error || new Error('Yerel kayıt tamamlanamadı.'));
       tx.onabort = () => reject(tx.error || new Error('Yerel işlem iptal edildi.'));
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof LocalValidationError) throw err;
     const data = readFallbackStore();
+    const idx = data.places.findIndex((p) => p.id === input.placeId);
+    const place = idx !== -1 ? normalizePlace(data.places[idx]) : null;
+    const placeReviews = data.reviews
+      .filter((r) => r.placeId === input.placeId)
+      .map(normalizeReview);
+    if (place) {
+      assertNoLocalDuplicateSocialUrl(place, placeReviews, cleanSocialUrl, input.reviewId);
+    }
+
     data.reviews = data.reviews.map((r) =>
       r.id === input.reviewId ? patchReview(normalizeReview(r)) : r
     );
@@ -1166,9 +1272,7 @@ export async function updateLocalReviewInPlace(input: {
       .filter((r) => r.placeId === input.placeId)
       .map(normalizeReview)
       .sort((a, b) => b.createdAt - a.createdAt);
-    const idx = data.places.findIndex((p) => p.id === input.placeId);
-    if (idx !== -1) {
-      const place = normalizePlace(data.places[idx]);
+    if (idx !== -1 && place) {
       const aggs = computeReviewAggregates(updatedReviews);
       data.places[idx] = { ...place, ...aggs, updatedAt: now };
     }
@@ -1375,7 +1479,13 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
 
   const reviewsByPlace = new Map<
     string,
-    Array<{ rating: 1 | 2 | 3 | 4 | 5; priceRating?: 1 | 2 | 3 | 4 | 5; comment: string; photos: string[] }>
+    Array<{
+      rating: 1 | 2 | 3 | 4 | 5;
+      priceRating?: 1 | 2 | 3 | 4 | 5;
+      comment: string;
+      photos: string[];
+      socialUrl?: string;
+    }>
   >();
 
   if (Array.isArray(parsed.reviews)) {
@@ -1383,6 +1493,10 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
       if (r && typeof r.placeId === 'string' && typeof r.comment === 'string') {
         const list = reviewsByPlace.get(r.placeId) || [];
         const priceRating = normalizePriceRating(r.priceRating);
+        const socialUrl =
+          typeof r.socialUrl === 'string' && r.socialUrl.trim()
+            ? extractPromoLinkInput(r.socialUrl).url || ''
+            : '';
         list.push({
           rating:
             r.rating === 1 || r.rating === 2 || r.rating === 3 || r.rating === 4 || r.rating === 5
@@ -1391,6 +1505,7 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
           ...(priceRating ? { priceRating } : {}),
           comment: r.comment,
           photos: Array.isArray(r.photos) ? r.photos.slice(0, STORAGE_LIMITS.MAX_PHOTOS) : [],
+          ...(socialUrl ? { socialUrl } : {}),
         });
         reviewsByPlace.set(r.placeId, list);
       }
@@ -1422,6 +1537,15 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
                 : 1
         : undefined);
 
+    const seenSocialKeys = new Set<string>();
+    const cardPromo = typeof p.promoUrl === 'string' ? extractPromoLinkInput(p.promoUrl).url || '' : '';
+    if (cardPromo) seenSocialKeys.add(normalizePromoUrlKey(cardPromo));
+    const firstSocial =
+      firstRev?.socialUrl && !seenSocialKeys.has(normalizePromoUrlKey(firstRev.socialUrl))
+        ? firstRev.socialUrl
+        : '';
+    if (firstSocial) seenSocialKeys.add(normalizePromoUrlKey(firstSocial));
+
     const placeId = await createLocalPlaceWithInitialReview({
       name: p.name,
       category: normalizeCategory(p.category),
@@ -1437,15 +1561,23 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
       initialPriceRating: isWishlist ? undefined : derivedPriceRating,
       initialComment: isWishlist ? comment : comment.length >= 2 ? comment : 'Ziyaret notu',
       photos: firstRev?.photos || (p.coverImage ? [p.coverImage] : []),
+      initialSocialUrl: firstSocial,
     });
 
     for (const extraRev of relatedReviews.slice(1)) {
+      const extraSocial =
+        extraRev.socialUrl && !seenSocialKeys.has(normalizePromoUrlKey(extraRev.socialUrl))
+          ? extraRev.socialUrl
+          : '';
+      if (extraSocial) seenSocialKeys.add(normalizePromoUrlKey(extraSocial));
+
       await addLocalReviewToPlace({
         placeId,
         rating: extraRev.rating,
         priceRating: extraRev.priceRating,
         comment: extraRev.comment.trim().length >= 2 ? extraRev.comment : 'Ziyaret notu',
         photos: extraRev.photos,
+        ...(extraSocial ? { socialUrl: extraSocial } : {}),
       });
     }
     imported += 1;
