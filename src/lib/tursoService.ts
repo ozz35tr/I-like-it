@@ -17,8 +17,8 @@ import {
   writeCacheSnapshot,
 } from './firestoreCacheDb';
 
-const BOOTSTRAP_TTL_MS = 30 * 1000;
-const REVIEWS_TTL_MS = 60 * 1000;
+const BOOTSTRAP_TTL_MS = 5 * 60 * 1000;
+const REVIEWS_TTL_MS = 5 * 60 * 1000;
 
 const CACHE_KEY_BOOTSTRAP = 'gourmand_turso_bootstrap_v1';
 const CACHE_KEY_REVIEWS_PREFIX = 'gourmand_turso_reviews_v1_';
@@ -319,6 +319,60 @@ export async function apiRequest<T>(
   return parsed as T;
 }
 
+type ConditionalGetResult<T> =
+  | { notModified: true; etag?: string }
+  | { notModified: false; data: T; etag?: string };
+
+async function apiConditionalGet<T>(
+  url: string,
+  options: { etag?: string; requireAuth?: boolean } = {}
+): Promise<ConditionalGetResult<T>> {
+  const headers = await getAuthHeaders(false);
+  if (options.requireAuth && !headers.Authorization) {
+    throw new Error('Bu işlem için giriş yapmanız gerekiyor.');
+  }
+  if (options.etag) {
+    headers['If-None-Match'] = options.etag;
+  }
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers,
+  });
+
+  const nextEtag = response.headers.get('etag') || options.etag || undefined;
+  if (response.status === 304) {
+    return { notModified: true, etag: nextEtag };
+  }
+
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (response.ok) {
+        throw new Error('Sunucudan geçersiz yanıt alındı.');
+      }
+      parsed = {};
+    }
+  }
+
+  if (!response.ok) {
+    const errMsg =
+      typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error
+        : `Sunucu hatası (${response.status}).`;
+    throw new Error(errMsg);
+  }
+
+  return {
+    notModified: false,
+    data: parsed as T,
+    etag: response.headers.get('etag') || undefined,
+  };
+}
+
 function normalizeBootstrapResponse(raw: unknown): BootstrapResponse | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -342,12 +396,14 @@ interface BootstrapState {
   uid: string | null;
   data: BootstrapResponse | null;
   fetchedAt: number;
+  etag?: string;
 }
 
 const bootstrapState: BootstrapState = {
   uid: null,
   data: null,
   fetchedAt: 0,
+  etag: undefined,
 };
 
 let bootstrapInFlight: Promise<BootstrapResponse> | null = null;
@@ -359,7 +415,7 @@ const wishlistListeners = new Map<string, Set<(places: PlaceItem[]) => void>>();
 const favoriteListeners = new Map<string, Set<(ids: string[]) => void>>();
 const likedReviewKeysListeners = new Map<string, Set<(keys: string[]) => void>>();
 
-const reviewsState = new Map<string, { items: ReviewItem[]; fetchedAt: number }>();
+const reviewsState = new Map<string, { items: ReviewItem[]; fetchedAt: number; etag?: string }>();
 const reviewsInFlight = new Map<string, Promise<ReviewItem[]>>();
 const reviewListeners = new Map<string, Set<(reviews: ReviewItem[]) => void>>();
 
@@ -397,13 +453,14 @@ function notifyPlaceReviews(placeId: string): void {
   }
 }
 
-function persistBootstrapToCache(uid: string | null, data: BootstrapResponse): void {
+function persistBootstrapToCache(uid: string | null, data: BootstrapResponse, etag?: string): void {
   const now = Date.now();
   bootstrapState.uid = uid;
   bootstrapState.data = data;
   bootstrapState.fetchedAt = now;
+  bootstrapState.etag = etag;
   const cacheKey = `${CACHE_KEY_BOOTSTRAP}_${uid || 'guest'}`;
-  void writeCacheSnapshot(cacheKey, data, now);
+  void writeCacheSnapshot(cacheKey, data, now, etag);
 }
 
 export async function refreshTursoBootstrap(force = false): Promise<BootstrapResponse> {
@@ -425,12 +482,14 @@ export async function refreshTursoBootstrap(force = false): Promise<BootstrapRes
 
   const cacheKey = `${CACHE_KEY_BOOTSTRAP}_${currentUid || 'guest'}`;
   if (!bootstrapState.data || bootstrapState.uid !== currentUid) {
+    bootstrapState.etag = undefined;
     const cached = await readCacheSnapshot<BootstrapResponse>(cacheKey);
     const normalizedCached = normalizeBootstrapResponse(cached?.data);
     if (cached && normalizedCached) {
       bootstrapState.uid = currentUid;
       bootstrapState.data = normalizedCached;
       bootstrapState.fetchedAt = cached.fetchedAt;
+      bootstrapState.etag = cached.etag;
       notifyAllBootstrapSubscribers();
       if (!force && now - cached.fetchedAt < BOOTSTRAP_TTL_MS) {
         return normalizedCached;
@@ -438,15 +497,32 @@ export async function refreshTursoBootstrap(force = false): Promise<BootstrapRes
     }
   }
 
+  const bootstrapUrl = currentUid
+    ? `/api/bootstrap?s=${encodeURIComponent(currentUid.slice(0, 8))}`
+    : '/api/bootstrap';
+  const etagToSend = bootstrapState.uid === currentUid ? bootstrapState.etag : undefined;
+
   bootstrapInFlightUid = currentUid;
   bootstrapInFlight = (async () => {
     try {
-      const rawFresh = await apiRequest<BootstrapResponse>('/api/bootstrap', { method: 'GET' });
+      const res = await apiConditionalGet<BootstrapResponse>(bootstrapUrl, { etag: etagToSend });
+      if (res.notModified && bootstrapState.data && bootstrapState.uid === currentUid) {
+        const ts = Date.now();
+        bootstrapState.fetchedAt = ts;
+        bootstrapState.etag = res.etag || bootstrapState.etag;
+        void writeCacheSnapshot(cacheKey, bootstrapState.data, ts, bootstrapState.etag);
+        return bootstrapState.data;
+      }
+
+      const rawFresh = res.notModified
+        ? await apiRequest<BootstrapResponse>(bootstrapUrl, { method: 'GET' })
+        : res.data;
+      const freshEtag = res.notModified ? undefined : res.etag;
       const fresh = normalizeBootstrapResponse(rawFresh);
       if (!fresh) {
         throw new Error('Mekân verileri geçersiz formatta döndü.');
       }
-      persistBootstrapToCache(currentUid, fresh);
+      persistBootstrapToCache(currentUid, fresh, freshEtag);
       notifyAllBootstrapSubscribers();
       return fresh;
     } catch (err) {
@@ -465,10 +541,14 @@ export async function refreshTursoBootstrap(force = false): Promise<BootstrapRes
 }
 
 if (typeof window !== 'undefined') {
+  let lastFocusCheck = 0;
   const refreshIfStale = () => {
     if (document.visibilityState === 'hidden') return;
-    if (Date.now() - bootstrapState.fetchedAt > BOOTSTRAP_TTL_MS) {
-      void refreshTursoBootstrap(true).catch(() => {});
+    const now = Date.now();
+    if (now - lastFocusCheck < 5000) return;
+    lastFocusCheck = now;
+    if (now - bootstrapState.fetchedAt > BOOTSTRAP_TTL_MS) {
+      void refreshTursoBootstrap(false).catch(() => {});
     }
   };
   window.addEventListener('focus', refreshIfStale);
@@ -479,6 +559,7 @@ export function clearFirestoreReadCaches(): void {
   bootstrapState.data = null;
   bootstrapState.fetchedAt = 0;
   bootstrapState.uid = null;
+  bootstrapState.etag = undefined;
   reviewsState.clear();
   void clearCacheSnapshots();
 }
@@ -608,12 +689,18 @@ async function fetchReviewsOnce(placeId: string, force = false): Promise<ReviewI
   }
 
   const cacheKey = `${CACHE_KEY_REVIEWS_PREFIX}${placeId}`;
-  if (!force && !mem) {
+  let cachedEtag = mem?.etag;
+  if (!mem) {
     const cached = await readCacheSnapshot<ReviewItem[]>(cacheKey);
     if (cached && Array.isArray(cached.data)) {
-      reviewsState.set(placeId, { items: cached.data, fetchedAt: cached.fetchedAt });
+      cachedEtag = cached.etag;
+      reviewsState.set(placeId, {
+        items: cached.data,
+        fetchedAt: cached.fetchedAt,
+        etag: cached.etag,
+      });
       notifyPlaceReviews(placeId);
-      if (now - cached.fetchedAt < REVIEWS_TTL_MS) {
+      if (!force && now - cached.fetchedAt < REVIEWS_TTL_MS) {
         return cached.data;
       }
     }
@@ -622,16 +709,29 @@ async function fetchReviewsOnce(placeId: string, force = false): Promise<ReviewI
   const pending = reviewsInFlight.get(placeId);
   if (pending) return pending;
 
+  const reviewsUrl = `/api/reviews?placeId=${encodeURIComponent(placeId)}`;
   const req = (async () => {
     try {
-      const res = await apiRequest<{ reviews: ReviewItem[] }>(
-        `/api/reviews?placeId=${encodeURIComponent(placeId)}`,
-        { method: 'GET' }
-      );
-      const items = Array.isArray(res.reviews) ? res.reviews : [];
+      const res = await apiConditionalGet<{ reviews: ReviewItem[] }>(reviewsUrl, {
+        etag: cachedEtag,
+      });
+      const currentMem = reviewsState.get(placeId);
+      if (res.notModified && currentMem) {
+        const ts = Date.now();
+        const nextEtag = res.etag || currentMem.etag;
+        reviewsState.set(placeId, { items: currentMem.items, fetchedAt: ts, etag: nextEtag });
+        void writeCacheSnapshot(cacheKey, currentMem.items, ts, nextEtag);
+        return currentMem.items;
+      }
+
+      const raw = res.notModified
+        ? await apiRequest<{ reviews: ReviewItem[] }>(reviewsUrl, { method: 'GET' })
+        : res.data;
+      const freshEtag = res.notModified ? undefined : res.etag;
+      const items = Array.isArray(raw.reviews) ? raw.reviews : [];
       const ts = Date.now();
-      reviewsState.set(placeId, { items, fetchedAt: ts });
-      void writeCacheSnapshot(cacheKey, items, ts);
+      reviewsState.set(placeId, { items, fetchedAt: ts, etag: freshEtag });
+      void writeCacheSnapshot(cacheKey, items, ts, freshEtag);
       notifyPlaceReviews(placeId);
       return items;
     } finally {
@@ -658,7 +758,7 @@ export function subscribePlaceReviews(
   const mem = reviewsState.get(placeId);
   if (mem) onData(mem.items);
 
-  void fetchReviewsOnce(placeId, true).catch((err) => {
+  void fetchReviewsOnce(placeId, false).catch((err) => {
     if (!reviewsState.get(placeId)) {
       onError(err instanceof Error ? err : new Error(String(err)));
     }
@@ -870,7 +970,11 @@ export async function updatePlaceCoverImage(
   isWishlist?: boolean
 ): Promise<void> {
   const cleanCover = coverImage.trim();
-  await apiRequest('/api/places', {
+  const res = await apiRequest<{
+    ok?: boolean;
+    coverImage?: string;
+    coverImageOwnerId?: string;
+  }>('/api/places', {
     method: 'PATCH',
     body: {
       mode: 'coverImage',
@@ -880,9 +984,15 @@ export async function updatePlaceCoverImage(
     },
     requireAuth: true,
   });
-  const nextOwner = cleanCover ? userId || bootstrapState.uid || '' : '';
+  const finalCover = res.coverImage !== undefined ? res.coverImage : cleanCover;
+  const nextOwner =
+    res.coverImageOwnerId !== undefined
+      ? res.coverImageOwnerId
+      : finalCover
+        ? userId || bootstrapState.uid || ''
+        : '';
   patchPlaceLocally(placeId, {
-    coverImage: cleanCover,
+    coverImage: finalCover,
     coverImageOwnerId: nextOwner,
   });
 }
@@ -924,13 +1034,25 @@ export async function addReviewToPlace(
 }
 
 export async function updateReviewInPlace(input: UpdateReviewInput): Promise<void> {
-  const res = await apiRequest<{ place: PlaceItem | null }>('/api/reviews', {
+  const res = await apiRequest<{ review?: ReviewItem; place: PlaceItem | null }>('/api/reviews', {
     method: 'PATCH',
     body: input,
     requireAuth: true,
   });
 
-  await fetchReviewsOnce(input.placeId, true);
+  if (res.review) {
+    const existingReviews = reviewsState.get(input.placeId)?.items || [];
+    const nextReviews = existingReviews.some((r) => r.id === res.review!.id)
+      ? existingReviews.map((r) => (r.id === res.review!.id ? res.review! : r))
+      : [res.review, ...existingReviews];
+    const now = Date.now();
+    reviewsState.set(input.placeId, { items: nextReviews, fetchedAt: now });
+    void writeCacheSnapshot(`${CACHE_KEY_REVIEWS_PREFIX}${input.placeId}`, nextReviews, now);
+    notifyPlaceReviews(input.placeId);
+  } else {
+    await fetchReviewsOnce(input.placeId, true);
+  }
+
   if (res.place && bootstrapState.data) {
     persistBootstrapToCache(bootstrapState.uid, {
       ...bootstrapState.data,

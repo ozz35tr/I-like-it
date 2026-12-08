@@ -276,10 +276,28 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   }, [initialShowReviewForm]);
 
+  const getImageDedupeKey = (src: string): string => {
+    if (src.startsWith('/api/image?')) {
+      try {
+        const parsed = new URL(src, 'https://local.invalid');
+        const v = parsed.searchParams.get('v');
+        if (v) return `v:${v}`;
+      } catch {
+        // fallback to full src
+      }
+    }
+    return src;
+  };
+  const seenPhotoKeys = new Set<string>();
   const allPhotos = [
     ...(place.coverImage ? [place.coverImage] : []),
     ...reviews.flatMap((r) => r.photos || []),
-  ].filter((src, idx, arr) => arr.indexOf(src) === idx);
+  ].filter((src) => {
+    const key = getImageDedupeKey(src);
+    if (seenPhotoKeys.has(key)) return false;
+    seenPhotoKeys.add(key);
+    return true;
+  });
 
   const hasAnyPhoto = allPhotos.length > 0 || Boolean(place.coverImage);
   const effectiveCoverOwnerId = place.coverImage

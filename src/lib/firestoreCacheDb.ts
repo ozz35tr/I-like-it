@@ -5,6 +5,7 @@ const CACHE_STORE_NAME = 'snapshots';
 interface CacheRecord<T> {
   key: string;
   fetchedAt: number;
+  etag?: string;
   data: T;
 }
 
@@ -85,9 +86,10 @@ export async function readCacheSnapshot<T>(key: string): Promise<CacheRecord<T> 
 export async function writeCacheSnapshot<T>(
   key: string,
   data: T,
-  fetchedAt = Date.now()
+  fetchedAt = Date.now(),
+  etag?: string
 ): Promise<void> {
-  const record: CacheRecord<T> = { key, fetchedAt, data };
+  const record: CacheRecord<T> = etag ? { key, fetchedAt, etag, data } : { key, fetchedAt, data };
   memorySnapshots.set(key, record);
 
   const db = await openCacheDb();

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Client, Row } from '@libsql/client/http';
 import { HttpError } from './httpUtils.js';
 import { ensureTursoSchema } from './turso.js';
@@ -20,6 +21,157 @@ import {
   normalizeTimestamp,
   SERVER_LIMITS,
 } from './validators.js';
+
+const BINARY_DATA_IMAGE_REGEX = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+function isBinaryDataImageUrl(value: string): boolean {
+  return BINARY_DATA_IMAGE_REGEX.test(value.trim());
+}
+
+function shortImageVersionHash(value: string): string {
+  return crypto.createHash('sha1').update(value).digest('base64url').slice(0, 12);
+}
+
+export function externalizeImageUrl(
+  kind: 'place' | 'review' | 'receipt',
+  id: string,
+  raw: string,
+  idx = 0
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (!isBinaryDataImageUrl(trimmed)) {
+    return trimmed;
+  }
+  const v = shortImageVersionHash(trimmed);
+  if (kind === 'review') {
+    return `/api/image?kind=review&id=${encodeURIComponent(id)}&idx=${idx}&v=${v}`;
+  }
+  return `/api/image?kind=${kind}&id=${encodeURIComponent(id)}&v=${v}`;
+}
+
+function externalizePlaceDto(place: PlaceDto): PlaceDto {
+  if (!place.coverImage) return place;
+  return {
+    ...place,
+    coverImage: externalizeImageUrl('place', place.id, place.coverImage),
+  };
+}
+
+function externalizeReviewDto(review: ReviewDto): ReviewDto {
+  const photos = review.photos.map((src, idx) => externalizeImageUrl('review', review.id, src, idx));
+  const receiptImage = review.receiptImage
+    ? externalizeImageUrl('receipt', review.id, review.receiptImage)
+    : undefined;
+  return {
+    ...review,
+    photos,
+    ...(receiptImage ? { receiptImage } : {}),
+  };
+}
+
+interface ParsedInternalImageRef {
+  kind: 'place' | 'review' | 'receipt';
+  id: string;
+  idx: number;
+}
+
+function parseInternalImageRef(raw: unknown): ParsedInternalImageRef | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/api/image?')) return null;
+  try {
+    const parsed = new URL(trimmed, 'https://local.invalid');
+    if (parsed.pathname !== '/api/image') return null;
+    const kind = parsed.searchParams.get('kind');
+    const id = parsed.searchParams.get('id') || '';
+    if (kind !== 'place' && kind !== 'review' && kind !== 'receipt') return null;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return null;
+    const idxRaw = parsed.searchParams.get('idx');
+    const idx = idxRaw === null ? 0 : Number(idxRaw);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= SERVER_LIMITS.MAX_PHOTOS) return null;
+    return { kind, id, idx };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveIncomingImageFromDb(raw: unknown, client: Client): Promise<string> {
+  const ref = parseInternalImageRef(raw);
+  if (!ref) {
+    return normalizeImageDataUrl(raw);
+  }
+  if (ref.kind === 'place') {
+    const res = await client.execute({
+      sql: `SELECT cover_image FROM places WHERE id = ?`,
+      args: [ref.id],
+    });
+    return normalizeImageDataUrl(res.rows[0]?.cover_image);
+  }
+  const res = await client.execute({
+    sql: `SELECT photos_json, receipt_image FROM reviews WHERE id = ?`,
+    args: [ref.id],
+  });
+  const row = res.rows[0];
+  if (!row) return '';
+  if (ref.kind === 'receipt') {
+    return normalizeImageDataUrl(row.receipt_image);
+  }
+  const photos = normalizePhotoList(parseJsonStringArray(row.photos_json));
+  return photos[ref.idx] || '';
+}
+
+export async function getPublicImageBinary(
+  kindRaw: string,
+  idRaw: string,
+  idxRaw = 0
+): Promise<{ buffer: Buffer; contentType: string }> {
+  if (kindRaw !== 'place' && kindRaw !== 'review' && kindRaw !== 'receipt') {
+    throw new HttpError(400, 'Geçersiz görsel türü.');
+  }
+  const id = assertValidDocId(idRaw, 'görsel');
+  const idx = Number.isInteger(idxRaw) && idxRaw >= 0 && idxRaw < SERVER_LIMITS.MAX_PHOTOS ? idxRaw : -1;
+  if (kindRaw === 'review' && idx === -1) {
+    throw new HttpError(400, 'Geçersiz görsel indeksi.');
+  }
+
+  const client = await ensureTursoSchema();
+  let dataUrl = '';
+
+  if (kindRaw === 'place') {
+    const res = await client.execute({
+      sql: `SELECT cover_image FROM places WHERE id = ?`,
+      args: [id],
+    });
+    dataUrl = String(res.rows[0]?.cover_image || '');
+  } else {
+    const res = await client.execute({
+      sql: `SELECT photos_json, receipt_image FROM reviews WHERE id = ?`,
+      args: [id],
+    });
+    const row = res.rows[0];
+    if (row) {
+      if (kindRaw === 'receipt') {
+        dataUrl = String(row.receipt_image || '');
+      } else {
+        const photos = normalizePhotoList(parseJsonStringArray(row.photos_json));
+        dataUrl = photos[idx] || '';
+      }
+    }
+  }
+
+  const match = dataUrl.trim().match(BINARY_DATA_IMAGE_REGEX);
+  if (!match) {
+    throw new HttpError(404, 'Görsel bulunamadı.');
+  }
+
+  const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (buffer.length === 0) {
+    throw new HttpError(404, 'Görsel bulunamadı.');
+  }
+  return { buffer, contentType: mime };
+}
 
 export interface PromoLinkDto {
   id: string;
@@ -272,7 +424,17 @@ function normalizePromoLinks(
   return out;
 }
 
-function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
+interface RowMapOptions {
+  externalizeImages?: boolean;
+  sharedPlaceCoverMap?: Map<string, string>;
+}
+
+function rowToPlace(
+  row: Row,
+  favoriteCountOverride?: number,
+  options?: RowMapOptions
+): PlaceDto {
+  const id = String(row.id);
   const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
   const reviewCount = Number(row.review_count || 0);
@@ -295,9 +457,13 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
   );
   const promoUrl = promoLinks[0]?.url || '';
   const promoUrlOwnerId = promoLinks[0]?.ownerId || '';
+  const rawCoverImage = String(row.cover_image || '');
+  const coverImage = options?.externalizeImages
+    ? externalizeImageUrl('place', id, rawCoverImage)
+    : rawCoverImage;
 
   return {
-    id: String(row.id),
+    id,
     ownerId,
     authorName,
     name: String(row.name || ''),
@@ -316,8 +482,8 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     promoUrlOwnerId,
     promoLinks,
     extraInfo: String(row.extra_info || ''),
-    coverImage: String(row.cover_image || ''),
-    coverImageOwnerId: row.cover_image
+    coverImage,
+    coverImageOwnerId: rawCoverImage
       ? String(row.cover_image_owner_id || ownerId || '')
       : '',
     latestComment: String(row.latest_comment || ''),
@@ -339,10 +505,19 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
   };
 }
 
-function rowToWishlistPlace(row: Row): PlaceDto {
+function rowToWishlistPlace(row: Row, options?: RowMapOptions): PlaceDto {
+  const placeId = String(row.place_id);
   const cuisineTypesRaw = parseJsonStringArray(row.cuisine_types_json);
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(cuisineTypesRaw, row.cuisine_type);
-  const coverImage = String(row.cover_image || '');
+  const rawCoverImage = String(row.cover_image || '');
+  const sharedRawCover = options?.sharedPlaceCoverMap?.get(placeId);
+  const coverImage =
+    options?.externalizeImages &&
+    sharedRawCover &&
+    sharedRawCover === rawCoverImage &&
+    isBinaryDataImageUrl(rawCoverImage)
+      ? externalizeImageUrl('place', placeId, rawCoverImage)
+      : rawCoverImage;
   const mapsUrl = String(row.maps_url || '');
   const ownerId = String(row.owner_id || row.user_id || '');
   const authorName = String(row.author_name || 'Kullanıcı');
@@ -358,7 +533,7 @@ function rowToWishlistPlace(row: Row): PlaceDto {
   const promoUrl = promoLinks[0]?.url || '';
   const promoUrlOwnerId = promoLinks[0]?.ownerId || '';
   return {
-    id: String(row.place_id),
+    id: placeId,
     ownerId,
     authorName,
     name: String(row.name || ''),
@@ -378,7 +553,7 @@ function rowToWishlistPlace(row: Row): PlaceDto {
     promoLinks,
     extraInfo: String(row.extra_info || ''),
     coverImage,
-    coverImageOwnerId: coverImage
+    coverImageOwnerId: rawCoverImage
       ? String(row.cover_image_owner_id || ownerId || '')
       : '',
     latestComment: String(row.latest_comment || ''),
@@ -400,18 +575,26 @@ function rowToWishlistPlace(row: Row): PlaceDto {
   };
 }
 
-function rowToReview(row: Row): ReviewDto {
-  const photos = normalizePhotoList(parseJsonStringArray(row.photos_json));
+function rowToReview(row: Row, options?: RowMapOptions): ReviewDto {
+  const id = String(row.id);
+  const rawPhotos = normalizePhotoList(parseJsonStringArray(row.photos_json));
+  const photos = options?.externalizeImages
+    ? rawPhotos.map((src, idx) => externalizeImageUrl('review', id, src, idx))
+    : rawPhotos;
   const priceRating = normalizeOptionalRating(
     typeof row.price_rating === 'number' ? Number(row.price_rating) : undefined
   );
-  const receiptImage = String(row.receipt_image || '');
+  const rawReceiptImage = String(row.receipt_image || '');
+  const receiptImage =
+    options?.externalizeImages && rawReceiptImage
+      ? externalizeImageUrl('receipt', id, rawReceiptImage)
+      : rawReceiptImage;
   const receiptNote = String(row.receipt_note || '');
   const socialUrls = normalizeReviewSocialUrlsFromDb(row.social_urls_json, row.social_url);
   const socialUrl = socialUrls[0] || '';
 
   return {
-    id: String(row.id),
+    id,
     ownerId: String(row.owner_id || ''),
     authorName: String(row.author_name || 'Kullanıcı'),
     placeId: String(row.place_id),
@@ -446,7 +629,7 @@ async function recomputePlaceAggregates(
     sql: `SELECT * FROM reviews WHERE place_id = ? ORDER BY created_at DESC`,
     args: [placeId],
   });
-  const reviews = revRes.rows.map(rowToReview);
+  const reviews = revRes.rows.map((row) => rowToReview(row));
 
   const reviewCount = reviews.length;
   const ratingSum = reviews.reduce((acc, r) => acc + r.rating, 0);
@@ -533,7 +716,7 @@ async function recomputePlaceAggregates(
     sql: `SELECT * FROM places WHERE id = ?`,
     args: [placeId],
   });
-  return refreshed.rows[0] ? rowToPlace(refreshed.rows[0], favCount) : null;
+  return refreshed.rows[0] ? rowToPlace(refreshed.rows[0], favCount, { externalizeImages: true }) : null;
 }
 
 const OZAN_PRIMARY_UID = 'ZtOc5mHZI6hUKvb6AL4U7CagXb03';
@@ -734,7 +917,7 @@ export async function getBootstrapData(userId?: string | null): Promise<Bootstra
   if (!userId) {
     const res = await placesQuery;
     return {
-      places: res.rows.map((row) => rowToPlace(row)),
+      places: res.rows.map((row) => rowToPlace(row, undefined, { externalizeImages: true })),
       myWishlistPlaces: [],
       myFavoritePlaceIds: [],
       myReviewedPlaceIds: [],
@@ -762,9 +945,17 @@ export async function getBootstrapData(userId?: string | null): Promise<Bootstra
     }),
   ]);
 
+  const sharedPlaceCoverMap = new Map<string, string>();
+  for (const row of placesRes.rows) {
+    const rawCover = String(row.cover_image || '');
+    if (rawCover) sharedPlaceCoverMap.set(String(row.id), rawCover);
+  }
+
   return {
-    places: placesRes.rows.map((row) => rowToPlace(row)),
-    myWishlistPlaces: wishlistRes.rows.map(rowToWishlistPlace),
+    places: placesRes.rows.map((row) => rowToPlace(row, undefined, { externalizeImages: true })),
+    myWishlistPlaces: wishlistRes.rows.map((row) =>
+      rowToWishlistPlace(row, { externalizeImages: true, sharedPlaceCoverMap })
+    ),
     myFavoritePlaceIds: favRes.rows.map((r) => String(r.place_id)),
     myReviewedPlaceIds: reviewedRes.rows.map((r) => String(r.place_id)),
     myLikedReviewKeys: likesRes.rows.map((r) => `${String(r.place_id)}:${String(r.review_id)}`),
@@ -778,7 +969,7 @@ export async function getPlaceReviews(placeIdRaw: string): Promise<ReviewDto[]> 
     sql: `SELECT * FROM reviews WHERE place_id = ? ORDER BY created_at DESC`,
     args: [placeId],
   });
-  return res.rows.map(rowToReview);
+  return res.rows.map((row) => rowToReview(row, { externalizeImages: true }));
 }
 
 export interface CreatePlacePayload {
@@ -966,7 +1157,7 @@ export async function createPlace(
       updatedAt: now,
     };
 
-    return { placeId, place };
+    return { placeId, place: externalizePlaceDto(place) };
   }
 
   const reviewId = generateServerId();
@@ -1111,7 +1302,7 @@ export async function createPlace(
     updatedAt: now,
   };
 
-  return { placeId, place };
+  return { placeId, place: externalizePlaceDto(place) };
 }
 
 export async function updatePlace(
@@ -1148,7 +1339,9 @@ export async function updatePlace(
     }
 
     const rawCover = payload.coverImage.trim();
-    const cleanCoverImage = rawCover ? normalizeImageDataUrl(rawCover) : '';
+    const cleanCoverImage = rawCover
+      ? await resolveIncomingImageFromDb(rawCover, client)
+      : '';
     if (rawCover && !cleanCoverImage) {
       throw new HttpError(400, 'Fotoğraf formatı geçersiz veya boyutu çok büyük.');
     }
@@ -1207,7 +1400,12 @@ export async function updatePlace(
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
-    return;
+    return {
+      coverImage: placeRow
+        ? externalizeImageUrl('place', placeId, cleanCoverImage)
+        : cleanCoverImage,
+      coverImageOwnerId: nextCoverOwnerId,
+    };
   }
 
   if (mode === 'mapsUrl') {
@@ -1290,7 +1488,7 @@ export async function updatePlace(
       sql: `SELECT id, social_url, social_urls_json, comment FROM reviews WHERE place_id = ?`,
       args: [placeId],
     });
-    const reviewList = reviewsRes.rows.map(rowToReview);
+    const reviewList = reviewsRes.rows.map((row) => rowToReview(row));
 
     const assertCardLinkNotInReviews = (candidateUrl: string) => {
       const targetKey = normalizeLinkDedupeKey(candidateUrl);
@@ -1514,7 +1712,7 @@ export async function updatePlace(
         sql: `SELECT id, social_url, social_urls_json, comment FROM reviews WHERE place_id = ?`,
         args: [placeId],
       });
-      reviewListForInstagram = reviewsRes.rows.map(rowToReview);
+      reviewListForInstagram = reviewsRes.rows.map((row) => rowToReview(row));
       if (cleanPromoUrl) {
         const targetKey = normalizeLinkDedupeKey(cleanPromoUrl);
         for (const rev of reviewListForInstagram) {
@@ -1787,7 +1985,7 @@ export async function addReviewToPlace(
 
   const updatedPlace = await recomputePlaceAggregates(client, placeId, now);
   return {
-    review: {
+    review: externalizeReviewDto({
       id: reviewId,
       ownerId: userId,
       authorName,
@@ -1803,7 +2001,7 @@ export async function addReviewToPlace(
       likeCount: 0,
       createdAt: now,
       updatedAt: now,
-    },
+    }),
     place: updatedPlace,
   };
 }
@@ -1811,7 +2009,7 @@ export async function addReviewToPlace(
 export async function updateReviewInPlace(
   userId: string,
   payload: Record<string, unknown>
-): Promise<{ place: PlaceDto | null }> {
+): Promise<{ review: ReviewDto; place: PlaceDto | null }> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
   const placeId = assertValidDocId(payload.placeId, 'mekân');
@@ -1833,8 +2031,30 @@ export async function updateReviewInPlace(
   const rating = normalizeRating(payload.rating, 5);
   const priceRating = normalizeOptionalRating(payload.priceRating);
   const comment = normalizeComment(payload.comment, true);
-  const photos = normalizePhotoList(payload.photos);
-  const receiptImage = normalizeImageDataUrl(payload.receiptImage);
+  const existingPhotos = normalizePhotoList(parseJsonStringArray(existing.photos_json));
+  const rawPhotoInputs = Array.isArray(payload.photos) ? payload.photos : [];
+  const photos: string[] = [];
+  for (const item of rawPhotoInputs) {
+    if (photos.length >= SERVER_LIMITS.MAX_PHOTOS) break;
+    const ref = parseInternalImageRef(item);
+    let resolved = '';
+    if (ref && ref.kind === 'review' && ref.id === reviewId) {
+      resolved = existingPhotos[ref.idx] || '';
+    } else if (ref) {
+      resolved = await resolveIncomingImageFromDb(item, client);
+    } else {
+      resolved = normalizeImageDataUrl(item);
+    }
+    if (resolved) photos.push(resolved);
+  }
+
+  const receiptRef = parseInternalImageRef(payload.receiptImage);
+  const receiptImage =
+    receiptRef && receiptRef.kind === 'receipt' && receiptRef.id === reviewId
+      ? normalizeImageDataUrl(existing.receipt_image)
+      : receiptRef
+        ? await resolveIncomingImageFromDb(payload.receiptImage, client)
+        : normalizeImageDataUrl(payload.receiptImage);
   const receiptNote =
     typeof payload.receiptNote === 'string'
       ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
@@ -1844,7 +2064,6 @@ export async function updateReviewInPlace(
 
   await assertNoDuplicatePlaceLinks(client, placeId, socialUrls, comment, reviewId);
 
-  const existingPhotos = normalizePhotoList(parseJsonStringArray(existing.photos_json));
   const placeCoverRes = await client.execute({
     sql: `SELECT cover_image, cover_image_owner_id, owner_id FROM places WHERE id = ?`,
     args: [placeId],
@@ -1898,7 +2117,26 @@ export async function updateReviewInPlace(
   await client.batch(updateStmts, 'write');
 
   const place = await recomputePlaceAggregates(client, placeId, now);
-  return { place };
+  return {
+    review: externalizeReviewDto({
+      id: reviewId,
+      ownerId: userId,
+      authorName: String(existing.author_name || 'Kullanıcı'),
+      placeId,
+      rating,
+      ...(priceRating ? { priceRating } : {}),
+      comment,
+      photos,
+      ...(receiptImage ? { receiptImage } : {}),
+      ...(receiptNote ? { receiptNote } : {}),
+      ...(socialUrl ? { socialUrl } : {}),
+      ...(socialUrls.length > 0 ? { socialUrls } : {}),
+      likeCount: Math.max(0, Number(existing.like_count || 0)),
+      createdAt: Number(existing.created_at || now),
+      updatedAt: now,
+    }),
+    place,
+  };
 }
 
 export async function deleteReviewFromPlace(
@@ -2775,7 +3013,7 @@ export async function exportBackupData(userId?: string | null): Promise<{
     version: 6,
     exportedAt: new Date().toISOString(),
     places: Array.from(placeMap.values()),
-    reviews: reviewsRes.rows.map(rowToReview),
+    reviews: reviewsRes.rows.map((row) => rowToReview(row)),
   };
 }
 

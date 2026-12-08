@@ -140,7 +140,7 @@ export function normalizeImageDataUrl(raw: unknown): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > SERVER_LIMITS.MAX_IMAGE_CHARS) return '';
   if (
-    trimmed.startsWith('data:image/') ||
+    /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed) ||
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://')
   ) {

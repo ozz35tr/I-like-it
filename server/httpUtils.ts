@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import zlib from 'node:zlib';
 
 export interface UnifiedRequest extends IncomingMessage {
   body?: unknown;
@@ -11,8 +13,46 @@ export interface UnifiedResponse extends ServerResponse {
 }
 
 const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB safe cap for Vercel & Express
+const GZIP_MIN_BYTES = 1024;
+
+function computeStrongEtag(data: Buffer | string): string {
+  const digest = crypto.createHash('sha1').update(data).digest('base64url');
+  return `"${digest}"`;
+}
+
+function normalizeEtagValue(tag: string): string {
+  const trimmed = tag.trim();
+  return trimmed.startsWith('W/') ? trimmed.slice(2).trim() : trimmed;
+}
+
+function isIfNoneMatchHit(req: UnifiedRequest, currentEtag: string): boolean {
+  const raw = req.headers['if-none-match'];
+  const header = Array.isArray(raw) ? raw.join(',') : raw;
+  if (!header || typeof header !== 'string') return false;
+  const target = normalizeEtagValue(currentEtag);
+  return header.split(',').some((candidate) => {
+    const clean = candidate.trim();
+    return clean === '*' || normalizeEtagValue(clean) === target;
+  });
+}
+
+function appendVary(existing: string | undefined, extra: string): string {
+  const parts = new Set(
+    [...(existing ? existing.split(',') : []), extra]
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  return Array.from(parts).join(', ');
+}
+
+function acceptsGzip(req: UnifiedRequest): boolean {
+  const raw = req.headers['accept-encoding'];
+  const header = Array.isArray(raw) ? raw.join(',') : raw;
+  return typeof header === 'string' && /\bgzip\b/i.test(header);
+}
 
 export function sendJson(res: UnifiedResponse, statusCode: number, payload: unknown): void {
+  res.setHeader('Cache-Control', 'no-store');
   if (typeof res.status === 'function' && typeof res.json === 'function') {
     const target = res.status(statusCode);
     if (typeof target.json === 'function') {
@@ -22,8 +62,72 @@ export function sendJson(res: UnifiedResponse, statusCode: number, payload: unkn
   }
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(payload));
+}
+
+export interface CacheableJsonOptions {
+  cacheControl: string;
+  vary?: string;
+}
+
+export function sendCacheableJson(
+  req: UnifiedRequest,
+  res: UnifiedResponse,
+  statusCode: number,
+  payload: unknown,
+  options: CacheableJsonOptions
+): void {
+  const rawJson = JSON.stringify(payload);
+  const etag = computeStrongEtag(rawJson);
+
+  res.setHeader('Cache-Control', options.cacheControl);
+  res.setHeader('ETag', etag);
+  res.setHeader('Vary', appendVary(options.vary, 'Accept-Encoding'));
+
+  if (statusCode === 200 && isIfNoneMatchHit(req, etag)) {
+    res.statusCode = 304;
+    res.end();
+    return;
+  }
+
+  const rawBuffer = Buffer.from(rawJson, 'utf8');
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  if (rawBuffer.length >= GZIP_MIN_BYTES && acceptsGzip(req)) {
+    const gzipped = zlib.gzipSync(rawBuffer, { level: 6 });
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', String(gzipped.length));
+    res.end(gzipped);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(rawBuffer.length));
+  res.end(rawBuffer);
+}
+
+export function sendCacheableBinary(
+  req: UnifiedRequest,
+  res: UnifiedResponse,
+  buffer: Buffer,
+  contentType: string,
+  cacheControl: string
+): void {
+  const etag = computeStrongEtag(buffer);
+  res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('ETag', etag);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  if (isIfNoneMatchHit(req, etag)) {
+    res.statusCode = 304;
+    res.end();
+    return;
+  }
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', String(buffer.length));
+  res.end(buffer);
 }
 
 export function getQueryParam(req: UnifiedRequest, key: string): string {

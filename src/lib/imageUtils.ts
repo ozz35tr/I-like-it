@@ -5,8 +5,8 @@ import { STORAGE_LIMITS } from '../types/place';
  */
 export async function compressImageFile(
   file: File,
-  maxDimension = 720,
-  maxChars = 75000
+  maxDimension = 640,
+  maxChars = 55000
 ): Promise<string> {
   const isImageByType = file.type.startsWith('image/');
   const isImageByExt = /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name);

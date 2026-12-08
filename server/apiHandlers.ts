@@ -1,9 +1,12 @@
 import { optionalVerifiedActor, requireVerifiedActor } from './firebaseAuth.js';
 import {
+  getBearerToken,
   getQueryParam,
   handleApiError,
   HttpError,
   readJsonBody,
+  sendCacheableBinary,
+  sendCacheableJson,
   sendJson,
   type UnifiedRequest,
   type UnifiedResponse,
@@ -18,6 +21,7 @@ import {
   getBootstrapData,
   getMigrationCounts,
   getPlaceReviews,
+  getPublicImageBinary,
   importBackupData,
   migrateChunkToTurso,
   removeFromWishlist,
@@ -42,20 +46,61 @@ export async function handleBootstrap(req: UnifiedRequest, res: UnifiedResponse)
     return;
   }
   try {
+    const hasAuthHeader = Boolean(getBearerToken(req));
     const actor = await optionalVerifiedActor(req);
     const data = await getBootstrapData(actor?.uid ?? null);
-    sendJson(res, 200, data);
+    const isPrivate = Boolean(actor || hasAuthHeader);
+    sendCacheableJson(req, res, 200, data, {
+      cacheControl: isPrivate
+        ? 'private, no-cache, must-revalidate'
+        : 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
+      vary: 'Authorization',
+    });
   } catch (err) {
     handleApiError(res, err, 'Mekân verileri yüklenemedi.');
+  }
+}
+
+export async function handleImage(req: UnifiedRequest, res: UnifiedResponse): Promise<void> {
+  if (req.method !== 'GET') {
+    methodNotAllowed(res);
+    return;
+  }
+  try {
+    const kind = getQueryParam(req, 'kind');
+    const id = getQueryParam(req, 'id');
+    const idxParam = getQueryParam(req, 'idx');
+    const version = getQueryParam(req, 'v');
+    const idx = idxParam === '' ? 0 : Number(idxParam);
+    const { buffer, contentType } = await getPublicImageBinary(kind, id, idx);
+    const cacheControl = version
+      ? 'public, max-age=31536000, s-maxage=31536000, immutable'
+      : 'public, max-age=300, s-maxage=600, must-revalidate';
+    sendCacheableBinary(req, res, buffer, contentType, cacheControl);
+  } catch (err) {
+    handleApiError(res, err, 'Görsel yüklenemedi.');
   }
 }
 
 export async function handlePlaces(req: UnifiedRequest, res: UnifiedResponse): Promise<void> {
   try {
     if (req.method === 'GET') {
+      const hasAuthHeader = Boolean(getBearerToken(req));
       const actor = await optionalVerifiedActor(req);
       const data = await getBootstrapData(actor?.uid ?? null);
-      sendJson(res, 200, { places: data.places, myWishlistPlaces: data.myWishlistPlaces });
+      const isPrivate = Boolean(actor || hasAuthHeader);
+      sendCacheableJson(
+        req,
+        res,
+        200,
+        { places: data.places, myWishlistPlaces: data.myWishlistPlaces },
+        {
+          cacheControl: isPrivate
+            ? 'private, no-cache, must-revalidate'
+            : 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
+          vary: 'Authorization',
+        }
+      );
       return;
     }
 
@@ -94,7 +139,13 @@ export async function handleReviews(req: UnifiedRequest, res: UnifiedResponse): 
     if (req.method === 'GET') {
       const placeId = getQueryParam(req, 'placeId');
       const reviews = await getPlaceReviews(placeId);
-      sendJson(res, 200, { reviews });
+      sendCacheableJson(
+        req,
+        res,
+        200,
+        { reviews },
+        { cacheControl: 'public, max-age=60, s-maxage=120, stale-while-revalidate=600' }
+      );
       return;
     }
 

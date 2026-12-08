@@ -6,6 +6,7 @@ import {
   handleBackup,
   handleBootstrap,
   handleFavorites,
+  handleImage,
   handleMigrate,
   handlePlaces,
   handleReviewLikes,
@@ -26,6 +27,7 @@ async function startServer() {
   app.use(express.json({ limit: '4mb' }));
 
   app.all('/api/bootstrap', (req, res) => void handleBootstrap(req, res));
+  app.get('/api/image', (req, res) => void handleImage(req, res));
   app.all('/api/places', (req, res) => void handlePlaces(req, res));
   app.all('/api/reviews', (req, res) => void handleReviews(req, res));
   app.all('/api/favorites', (req, res) => void handleFavorites(req, res));
@@ -69,7 +71,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(import.meta.dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '1y', immutable: true }));
+    app.use(express.static(distDir, { maxAge: '1h' }));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
