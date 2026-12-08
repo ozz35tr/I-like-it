@@ -65,6 +65,7 @@ export interface PlaceItem {
   visitorCount?: number;
   hiddenByCount?: number;
   hasReceipt?: boolean;
+  hasInstagramLink?: boolean;
   likeCount?: number;
   favoriteCount?: number;
   createdAt: number;
@@ -83,6 +84,7 @@ export interface ReviewItem {
   receiptImage?: string;
   receiptNote?: string;
   socialUrl?: string;
+  socialUrls?: string[];
   likeCount?: number;
   createdAt: number;
   updatedAt: number;
@@ -156,6 +158,7 @@ export const STORAGE_LIMITS = {
   MAPS_URL_MAX: 600,
   PROMO_URL_MAX: 600,
   MAX_PROMO_LINKS: 15,
+  MAX_REVIEW_SOCIAL_LINKS: 5,
   EXTRA_INFO_MAX: 1000,
   RECEIPT_NOTE_MAX: 300,
   COMMENT_MIN: 2,

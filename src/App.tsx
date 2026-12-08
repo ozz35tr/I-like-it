@@ -25,7 +25,6 @@ import {
   Check,
   CloudUpload,
   Compass,
-  Database,
   Download,
   ExternalLink,
   Heart,
@@ -47,10 +46,10 @@ import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { ChefHatWordmark, GourmandLogo } from './components/GourmandLogo';
-import { MigrationModal } from './components/MigrationModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaceCard } from './components/PlaceCard';
 import { PlaceDetailSheet } from './components/PlaceDetailSheet';
+import { PromoPlatformIcon } from './components/PromoPlatformIcon';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { auth, formatFriendlyFirestoreError, googleProvider } from './lib/firebase';
@@ -66,6 +65,7 @@ import {
   matchesDetectedArea,
   matchesMultiWordQuery,
   normalizeTurkishSearchText,
+  placeHasInstagramLink,
   reverseGeocodeArea,
 } from './lib/mapsLink';
 import { sharePlaceDetails } from './lib/sharePlace';
@@ -208,6 +208,7 @@ export default function App() {
   const [listFilter, setListFilter] = useState<ListFilter>('all');
   const [productFilter, setProductFilter] = useState<string>('all');
   const [regionFilter, setRegionFilter] = useState<string>('all');
+  const [instagramOnly, setInstagramOnly] = useState(false);
 
   const [myWishlistPlaceIds, setMyWishlistPlaceIds] = useState<Set<string>>(() => new Set());
   const [myReviewedPlaceIds, setMyReviewedPlaceIds] = useState<Set<string>>(() => new Set());
@@ -226,7 +227,6 @@ export default function App() {
   const [detailPlace, setDetailPlace] = useState<PlaceItem | null>(null);
   const [detailDraftOptions, setDetailDraftOptions] = useState<SelectExistingPlaceOptions | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showMigrationModal, setShowMigrationModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const inFlightWishlistIdsRef = useRef<Set<string>>(new Set());
   const inFlightFavoriteIdsRef = useRef<Set<string>>(new Set());
@@ -615,7 +615,6 @@ export default function App() {
   useEffect(() => {
     const hasOverlayOpen =
       showAddModal ||
-      showMigrationModal ||
       authModalOpen ||
       Boolean(liveDetailPlace) ||
       Boolean(pendingDeletePlace);
@@ -625,7 +624,7 @@ export default function App() {
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [showAddModal, showMigrationModal, authModalOpen, liveDetailPlace, pendingDeletePlace]);
+  }, [showAddModal, authModalOpen, liveDetailPlace, pendingDeletePlace]);
 
   const handleCloseDetailPlace = () => {
     setDetailPlace(null);
@@ -1288,8 +1287,16 @@ export default function App() {
     return nearestArea || null;
   }, [detectedUserArea, userCoords, allPlaces]);
 
+  const instagramCount = useMemo(
+    () => statusScopedPlaces.filter((p) => placeHasInstagramLink(p)).length,
+    [statusScopedPlaces]
+  );
+
   const bestInAreaResult = useMemo(() => {
     const filtered = statusScopedPlaces.filter((p) => {
+      if (instagramOnly && !placeHasInstagramLink(p)) {
+        return false;
+      }
       if (productFilter !== 'all') {
         const hasProduct = p.cuisineTypes.some(
           (t) => normalizeTurkishSearchText(t) === productFilter
@@ -1410,6 +1417,7 @@ export default function App() {
     };
   }, [
     statusScopedPlaces,
+    instagramOnly,
     productFilter,
     regionFilter,
     searchText,
@@ -1511,16 +1519,6 @@ export default function App() {
             >
               <Upload className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               <span className="hidden lg:inline">Yükle</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowMigrationModal(true)}
-              title="Turso Veritabanı Aktarımı"
-              aria-label="Turso Veritabanı Aktarımı"
-              className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 px-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)] text-xs font-medium shrink-0 transition-colors"
-            >
-              <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              <span className="hidden xl:inline">Turso Aktarımı</span>
             </button>
 
             <button
@@ -1638,18 +1636,6 @@ export default function App() {
                   >
                     <Upload className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span>Yedek Yükle</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setShowMigrationModal(true);
-                    }}
-                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)] text-left"
-                  >
-                    <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    <span>Turso Aktarımı</span>
                   </button>
                 </div>
               )}
@@ -2117,14 +2103,34 @@ export default function App() {
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-0.5">
             <button
               type="button"
-              onClick={() => setProductFilter('all')}
+              onClick={() => {
+                setProductFilter('all');
+                setInstagramOnly(false);
+              }}
               className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
-                productFilter === 'all'
+                productFilter === 'all' && !instagramOnly
                   ? 'bg-emerald-700 text-white border-emerald-700'
                   : 'bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100'
               }`}
             >
               Tümü
+            </button>
+            <button
+              type="button"
+              aria-pressed={instagramOnly}
+              onClick={() => setInstagramOnly((prev) => !prev)}
+              className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 tabular-nums transition-colors ${
+                instagramOnly
+                  ? 'bg-pink-600 text-white border-pink-600'
+                  : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              <PromoPlatformIcon
+                url="https://www.instagram.com/"
+                className={`w-3.5 h-3.5 shrink-0 ${instagramOnly ? '!text-white' : ''}`}
+              />
+              <span>Instagram</span>
+              {instagramCount > 0 ? <span>({instagramCount})</span> : null}
             </button>
             {productFilterOptions.map((opt) => {
               const active = productFilter === opt.key;
@@ -2225,19 +2231,22 @@ export default function App() {
                     mineVisitedCount === 0 &&
                     !searchText &&
                     productFilter === 'all' &&
-                    regionFilter === 'all'
+                    regionFilter === 'all' &&
+                    !instagramOnly
                   ? 'Henüz Değerlendirdiğiniz Bir Mekan Yok'
                   : listFilter === 'favorites' &&
                       myFavoritesCount === 0 &&
                       !searchText &&
                       productFilter === 'all' &&
-                      regionFilter === 'all'
+                      regionFilter === 'all' &&
+                      !instagramOnly
                     ? 'Henüz Favori Mekanınız Yok'
                     : listFilter === 'explore' &&
                         exploreCount === 0 &&
                         !searchText &&
                         productFilter === 'all' &&
-                        regionFilter === 'all'
+                        regionFilter === 'all' &&
+                        !instagramOnly
                       ? 'Keşfedilecek Yeni Bir Mekan Yok'
                       : 'Seçili Filtreye Uygun Mekan Yok'}
             </h1>
@@ -2248,19 +2257,22 @@ export default function App() {
                     mineVisitedCount === 0 &&
                     !searchText &&
                     productFilter === 'all' &&
-                    regionFilter === 'all'
+                    regionFilter === 'all' &&
+                    !instagramOnly
                   ? 'Yeni bir lezzet noktası ekleyebilir veya topluluktaki mevcut mekanlara yorum ve puan bırakarak kendi listenizi oluşturabilirsiniz.'
                   : listFilter === 'favorites' &&
                       myFavoritesCount === 0 &&
                       !searchText &&
                       productFilter === 'all' &&
-                      regionFilter === 'all'
+                      regionFilter === 'all' &&
+                      !instagramOnly
                     ? 'Gittiğiniz mekan kartlarının sağ üstündeki kalp ikonuna dokunarak gidip beğendiklerinizi Favorilerim listesine ekleyebilirsiniz.'
                     : listFilter === 'explore' &&
                         exploreCount === 0 &&
                         !searchText &&
                         productFilter === 'all' &&
-                        regionFilter === 'all'
+                        regionFilter === 'all' &&
+                        !instagramOnly
                       ? 'Topluluktaki mevcut lezzet noktalarının tamamını değerlendirmişsiniz veya henüz başka bir kullanıcının eklediği mekan yok.'
                       : 'Farklı bir ürün çeşidi, bölge veya liste sekmesi seçebilir ya da yeni bir mekan ekleyebilirsiniz.'}
             </p>
@@ -2277,7 +2289,8 @@ export default function App() {
                 regionFilter !== 'all' ||
                 searchText ||
                 listFilter !== 'all' ||
-                bestInAreaActive) && (
+                bestInAreaActive ||
+                instagramOnly) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2286,6 +2299,7 @@ export default function App() {
                     setSearchText('');
                     setListFilter('all');
                     setBestInAreaActive(false);
+                    setInstagramOnly(false);
                   }}
                   className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-[var(--app-surface-subtle)] transition-colors"
                 >
@@ -2513,20 +2527,6 @@ export default function App() {
           onDeleted={handleCloseDetailPlace}
         />
       )}
-
-      <MigrationModal
-        open={showMigrationModal}
-        actor={actor}
-        unverifiedEmail={unverifiedUser?.email ?? null}
-        onRequestSignIn={() => openAuthModal('login')}
-        onClose={() => setShowMigrationModal(false)}
-        onCompleted={(summary) => {
-          setNotice(
-            `${summary.placesUpserted} mekân ve ${summary.reviewsUpserted} yorum Turso'ya aktarıldı.`
-          );
-          window.setTimeout(() => setNotice(null), 3500);
-        }}
-      />
 
       <AuthModal
         open={authModalOpen}

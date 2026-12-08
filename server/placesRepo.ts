@@ -3,12 +3,15 @@ import { HttpError } from './httpUtils.js';
 import { ensureTursoSchema } from './turso.js';
 import {
   assertValidDocId,
+  extractAllUrlsFromText,
   generateServerId,
+  isInstagramUrl,
   normalizeCategory,
   normalizeComment,
   normalizeCoord,
   normalizeCuisineTags,
   normalizeImageDataUrl,
+  normalizeLinkDedupeKey,
   normalizeName,
   normalizeOptionalRating,
   normalizePhotoList,
@@ -56,6 +59,7 @@ export interface PlaceDto {
   visitorCount?: number;
   hiddenByCount?: number;
   hasReceipt?: boolean;
+  hasInstagramLink?: boolean;
   likeCount?: number;
   favoriteCount?: number;
   createdAt: number;
@@ -74,6 +78,7 @@ export interface ReviewDto {
   receiptImage?: string;
   receiptNote?: string;
   socialUrl?: string;
+  socialUrls?: string[];
   likeCount?: number;
   createdAt: number;
   updatedAt: number;
@@ -90,7 +95,103 @@ function parseJsonStringArray(raw: unknown): string[] {
 }
 
 function normalizePromoUrlKey(url: string): string {
-  return url.trim().replace(/\/+$/, '').toLowerCase();
+  return normalizeLinkDedupeKey(url);
+}
+
+function normalizeReviewSocialUrlsFromDb(
+  rawJsonOrArray: unknown,
+  legacyUrlRaw?: unknown
+): string[] {
+  const candidates: string[] = [];
+  if (Array.isArray(rawJsonOrArray)) {
+    for (const item of rawJsonOrArray) {
+      if (typeof item === 'string' && item.trim()) candidates.push(item);
+    }
+  } else if (typeof rawJsonOrArray === 'string' && rawJsonOrArray.trim()) {
+    for (const item of parseJsonStringArray(rawJsonOrArray)) {
+      if (item.trim()) candidates.push(item);
+    }
+  }
+  if (typeof legacyUrlRaw === 'string' && legacyUrlRaw.trim()) {
+    candidates.push(legacyUrlRaw);
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of candidates) {
+    const clean = normalizeSafeUrl(raw, SERVER_LIMITS.PROMO_URL_MAX);
+    if (!clean) continue;
+    const key = normalizeLinkDedupeKey(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= SERVER_LIMITS.MAX_REVIEW_SOCIAL_LINKS) break;
+  }
+  return out;
+}
+
+function parseReviewSocialUrlsInput(
+  rawSocialUrls: unknown,
+  rawLegacySocialUrl?: unknown
+): string[] {
+  const rawList: string[] = [];
+  if (Array.isArray(rawSocialUrls)) {
+    for (const item of rawSocialUrls) {
+      if (typeof item !== 'string') {
+        throw new HttpError(400, 'Geçersiz sosyal medya bağlantısı.');
+      }
+      if (item.trim()) rawList.push(item.trim());
+    }
+  } else if (rawSocialUrls !== undefined && rawSocialUrls !== null) {
+    throw new HttpError(400, 'Geçersiz sosyal medya bağlantısı listesi.');
+  }
+
+  if (rawLegacySocialUrl !== undefined && rawLegacySocialUrl !== null) {
+    if (typeof rawLegacySocialUrl !== 'string') {
+      throw new HttpError(400, 'Geçersiz sosyal medya bağlantısı.');
+    }
+    if (rawLegacySocialUrl.trim()) {
+      rawList.push(rawLegacySocialUrl.trim());
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    const clean = normalizeSafeUrl(item, SERVER_LIMITS.PROMO_URL_MAX);
+    if (!clean) {
+      throw new HttpError(
+        400,
+        'Geçerli bir sosyal medya veya web bağlantısı girin (https://... veya http://...).'
+      );
+    }
+    const key = normalizeLinkDedupeKey(clean);
+    if (seen.has(key)) {
+      if (Array.isArray(rawSocialUrls)) {
+        throw new HttpError(400, 'Aynı bağlantıyı birden fazla kez ekleyemezsiniz.');
+      }
+      continue;
+    }
+    seen.add(key);
+    out.push(clean);
+    if (out.length > SERVER_LIMITS.MAX_REVIEW_SOCIAL_LINKS) {
+      throw new HttpError(
+        400,
+        `Bir yoruma en fazla ${SERVER_LIMITS.MAX_REVIEW_SOCIAL_LINKS} bağlantı eklenebilir.`
+      );
+    }
+  }
+  return out;
+}
+
+function computePlaceHasInstagram(promoLinks: PromoLinkDto[], reviews: ReviewDto[]): boolean {
+  if (promoLinks.some((l) => isInstagramUrl(l.url))) return true;
+  return reviews.some(
+    (r) =>
+      isInstagramUrl(r.socialUrl) ||
+      (r.socialUrls || []).some((u) => isInstagramUrl(u)) ||
+      extractAllUrlsFromText(r.comment).some((u) => isInstagramUrl(u))
+  );
 }
 
 function normalizePromoLinks(
@@ -229,6 +330,8 @@ function rowToPlace(row: Row, favoriteCountOverride?: number): PlaceDto {
     visitorCount: Number(row.visitor_count || 0),
     hiddenByCount: 0,
     hasReceipt: Boolean(row.has_receipt),
+    hasInstagramLink:
+      Boolean(row.has_instagram) || promoLinks.some((item) => isInstagramUrl(item.url)),
     likeCount: Math.max(0, Number(row.like_count || 0)),
     favoriteCount,
     createdAt,
@@ -288,6 +391,8 @@ function rowToWishlistPlace(row: Row): PlaceDto {
     visitorCount: 0,
     hiddenByCount: 0,
     hasReceipt: false,
+    hasInstagramLink:
+      Boolean(row.has_instagram) || promoLinks.some((item) => isInstagramUrl(item.url)),
     likeCount: 0,
     favoriteCount: 0,
     createdAt,
@@ -302,7 +407,8 @@ function rowToReview(row: Row): ReviewDto {
   );
   const receiptImage = String(row.receipt_image || '');
   const receiptNote = String(row.receipt_note || '');
-  const socialUrl = normalizeSafeUrl(row.social_url, SERVER_LIMITS.PROMO_URL_MAX);
+  const socialUrls = normalizeReviewSocialUrlsFromDb(row.social_urls_json, row.social_url);
+  const socialUrl = socialUrls[0] || '';
 
   return {
     id: String(row.id),
@@ -316,6 +422,7 @@ function rowToReview(row: Row): ReviewDto {
     ...(receiptImage ? { receiptImage } : {}),
     ...(receiptNote ? { receiptNote } : {}),
     ...(socialUrl ? { socialUrl } : {}),
+    ...(socialUrls.length > 0 ? { socialUrls } : {}),
     likeCount: Math.max(0, Number(row.like_count || 0)),
     createdAt: Number(row.created_at || Date.now()),
     updatedAt: Number(row.updated_at || Date.now()),
@@ -368,6 +475,15 @@ async function recomputePlaceAggregates(
       : '';
   const nextVisitStatus = reviewCount > 0 ? 'visited' : 'wishlist';
   const nextUpdatedAt = preserveUpdatedAt ? Number(placeRow.updated_at || now) : now;
+  const placePromoLinks = normalizePromoLinks(
+    placeRow.promo_links_json,
+    placeRow.promo_url,
+    placeRow.promo_url_owner_id,
+    String(placeRow.owner_id || ''),
+    String(placeRow.author_name || 'Kullanıcı'),
+    Number(placeRow.created_at || now)
+  );
+  const hasInstagram = computePlaceHasInstagram(placePromoLinks, reviews) ? 1 : 0;
 
   await client.execute({
     sql: `UPDATE places
@@ -379,6 +495,7 @@ async function recomputePlaceAggregates(
               price_rating_sum = ?,
               visitor_count = ?,
               has_receipt = ?,
+              has_instagram = ?,
               like_count = ?,
               latest_comment = ?,
               cover_image = ?,
@@ -395,6 +512,7 @@ async function recomputePlaceAggregates(
       priceRatingSum,
       visitorCount,
       hasReceipt,
+      hasInstagram,
       likeCount,
       latestComment,
       coverImage,
@@ -682,6 +800,7 @@ export interface CreatePlacePayload {
   receiptImage?: unknown;
   receiptNote?: unknown;
   initialSocialUrl?: unknown;
+  initialSocialUrls?: unknown;
   isFavorite?: unknown;
 }
 
@@ -734,6 +853,7 @@ export async function createPlace(
       : '';
 
   if (visitStatus === 'wishlist') {
+    const hasInstagram = promoLinks.some((item) => isInstagramUrl(item.url)) ? 1 : 0;
     await client.batch(
       [
         {
@@ -744,8 +864,8 @@ export async function createPlace(
                   extra_info, cover_image, cover_image_owner_id, latest_comment,
                   avg_rating, review_count, rating_sum, avg_price_rating,
                   price_rating_count, price_rating_sum, visitor_count,
-                  has_receipt, like_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?)`,
+                  has_receipt, has_instagram, like_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'wishlist', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, 0, ?, ?)`,
           args: [
             placeId,
             userId,
@@ -766,6 +886,7 @@ export async function createPlace(
             coverImage,
             coverImageOwnerId,
             cleanCommentRaw,
+            hasInstagram,
             now,
             now,
           ],
@@ -776,8 +897,8 @@ export async function createPlace(
                   cuisine_type, cuisine_types_json, location_area, lat, lng,
                   maps_url, maps_url_owner_id, promo_url, promo_url_owner_id, promo_links_json,
                   extra_info, cover_image, cover_image_owner_id, latest_comment,
-                  created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  has_instagram, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             userId,
             placeId,
@@ -799,6 +920,7 @@ export async function createPlace(
             coverImage,
             coverImageOwnerId,
             cleanCommentRaw,
+            hasInstagram,
             now,
             now,
           ],
@@ -837,6 +959,7 @@ export async function createPlace(
       visitorCount: 0,
       hiddenByCount: 0,
       hasReceipt: false,
+      hasInstagramLink: Boolean(hasInstagram),
       likeCount: 0,
       favoriteCount: 0,
       createdAt: now,
@@ -856,17 +979,23 @@ export async function createPlace(
     typeof input.receiptNote === 'string'
       ? input.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
-  const rawInitialSocialUrl = normalizeSafeUrl(
-    input.initialSocialUrl,
-    SERVER_LIMITS.PROMO_URL_MAX
+  const initialSocialUrlsRaw = parseReviewSocialUrlsInput(
+    input.initialSocialUrls,
+    input.initialSocialUrl
   );
-  const cleanInitialSocialUrl =
-    rawInitialSocialUrl &&
-    (!cleanPromoUrl ||
-      normalizePromoUrlKey(rawInitialSocialUrl) !== normalizePromoUrlKey(cleanPromoUrl))
-      ? rawInitialSocialUrl
-      : '';
+  const cardPromoKey = cleanPromoUrl ? normalizeLinkDedupeKey(cleanPromoUrl) : '';
+  const cleanInitialSocialUrls = initialSocialUrlsRaw.filter(
+    (u) => !cardPromoKey || normalizeLinkDedupeKey(u) !== cardPromoKey
+  );
+  const cleanInitialSocialUrl = cleanInitialSocialUrls[0] || '';
+  const commentUrls = extractAllUrlsFromText(finalComment);
   const hasReceipt = Boolean(cleanReceiptImage || cleanReceiptNote) ? 1 : 0;
+  const hasInstagram =
+    promoLinks.some((item) => isInstagramUrl(item.url)) ||
+    cleanInitialSocialUrls.some((u) => isInstagramUrl(u)) ||
+    commentUrls.some((u) => isInstagramUrl(u))
+      ? 1
+      : 0;
   const wantFavorite = input.isFavorite === true;
 
   const statements = [
@@ -878,8 +1007,8 @@ export async function createPlace(
               extra_info, cover_image, cover_image_owner_id, latest_comment,
               avg_rating, review_count, rating_sum, avg_price_rating,
               price_rating_count, price_rating_sum, visitor_count,
-              has_receipt, like_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, 0, ?, ?)`,
+              has_receipt, has_instagram, like_count, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'visited', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, ?, 0, ?, ?)`,
       args: [
         placeId,
         userId,
@@ -906,6 +1035,7 @@ export async function createPlace(
         priceRating ? 1 : 0,
         priceRating ?? 0,
         hasReceipt,
+        hasInstagram,
         now,
         now,
       ],
@@ -913,9 +1043,9 @@ export async function createPlace(
     {
       sql: `INSERT INTO reviews (
               id, place_id, owner_id, author_name, rating, price_rating,
-              comment, photos_json, receipt_image, receipt_note, social_url, like_count,
+              comment, photos_json, receipt_image, receipt_note, social_url, social_urls_json, like_count,
               created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       args: [
         reviewId,
         placeId,
@@ -928,6 +1058,7 @@ export async function createPlace(
         cleanReceiptImage,
         cleanReceiptNote,
         cleanInitialSocialUrl,
+        JSON.stringify(cleanInitialSocialUrls),
         now,
         now,
       ],
@@ -973,6 +1104,7 @@ export async function createPlace(
     visitorCount: 1,
     hiddenByCount: 0,
     hasReceipt: Boolean(hasReceipt),
+    hasInstagramLink: Boolean(hasInstagram),
     likeCount: 0,
     favoriteCount: wantFavorite ? 1 : 0,
     createdAt: now,
@@ -1154,6 +1286,30 @@ export async function updatePlace(
       Number(sourceRow?.created_at || now)
     );
 
+    const reviewsRes = await client.execute({
+      sql: `SELECT id, social_url, social_urls_json, comment FROM reviews WHERE place_id = ?`,
+      args: [placeId],
+    });
+    const reviewList = reviewsRes.rows.map(rowToReview);
+
+    const assertCardLinkNotInReviews = (candidateUrl: string) => {
+      const targetKey = normalizeLinkDedupeKey(candidateUrl);
+      if (!targetKey) return;
+      for (const rev of reviewList) {
+        const revLinks = [
+          ...(rev.socialUrls || []),
+          ...(rev.socialUrl ? [rev.socialUrl] : []),
+          ...extractAllUrlsFromText(rev.comment),
+        ];
+        if (revLinks.some((u) => normalizeLinkDedupeKey(u) === targetKey)) {
+          throw new HttpError(
+            400,
+            'Bu sosyal medya linki bu mekânın yorumlarında zaten paylaşılmış.'
+          );
+        }
+      }
+    };
+
     const nextLinks = [...existingLinks];
 
     if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
@@ -1172,6 +1328,7 @@ export async function updatePlace(
       if (!cleanPromoUrl) {
         throw new HttpError(400, 'Lütfen eklemek için geçerli bir sosyal medya linki girin.');
       }
+      assertCardLinkNotInReviews(cleanPromoUrl);
       nextLinks.push({
         id: generateServerId(),
         url: cleanPromoUrl,
@@ -1210,6 +1367,7 @@ export async function updatePlace(
         ) {
           throw new HttpError(400, 'Bu sosyal medya linki zaten eklenmiş.');
         }
+        assertCardLinkNotInReviews(cleanPromoUrl);
         nextLinks[targetIdx] = {
           ...targetLink,
           url: cleanPromoUrl,
@@ -1222,21 +1380,22 @@ export async function updatePlace(
     const nextPrimaryUrl = nextLinks[0]?.url || '';
     const nextPrimaryOwnerId = nextLinks[0]?.ownerId || '';
     const nextLinksJson = JSON.stringify(nextLinks);
+    const nextHasInstagram = computePlaceHasInstagram(nextLinks, reviewList) ? 1 : 0;
 
     const statements = [];
     if (canWriteShared) {
       statements.push({
-        sql: `UPDATE places SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, updated_at = ? WHERE id = ?`,
-        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, now, placeId],
+        sql: `UPDATE places SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, has_instagram = ?, updated_at = ? WHERE id = ?`,
+        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, nextHasInstagram, now, placeId],
       });
       statements.push({
-        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, updated_at = ? WHERE place_id = ?`,
-        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, now, placeId],
+        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, has_instagram = ?, updated_at = ? WHERE place_id = ?`,
+        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, nextHasInstagram, now, placeId],
       });
     } else if (wishRow || isWishlist) {
       statements.push({
-        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
-        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, now, userId, placeId],
+        sql: `UPDATE user_wishlist SET promo_url = ?, promo_url_owner_id = ?, promo_links_json = ?, has_instagram = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
+        args: [nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, nextHasInstagram, now, userId, placeId],
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
@@ -1244,6 +1403,7 @@ export async function updatePlace(
       promoUrl: nextPrimaryUrl,
       promoUrlOwnerId: nextPrimaryOwnerId,
       promoLinks: nextLinks,
+      hasInstagramLink: Boolean(nextHasInstagram),
     };
   }
 
@@ -1339,6 +1499,30 @@ export async function updatePlace(
     }
     const shouldUpdatePromo = cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl;
     let nextLinks = [...existingLinks];
+    let reviewListForInstagram: ReviewDto[] = [];
+    if (shouldUpdatePromo) {
+      const reviewsRes = await client.execute({
+        sql: `SELECT id, social_url, social_urls_json, comment FROM reviews WHERE place_id = ?`,
+        args: [placeId],
+      });
+      reviewListForInstagram = reviewsRes.rows.map(rowToReview);
+      if (cleanPromoUrl) {
+        const targetKey = normalizeLinkDedupeKey(cleanPromoUrl);
+        for (const rev of reviewListForInstagram) {
+          const revLinks = [
+            ...(rev.socialUrls || []),
+            ...(rev.socialUrl ? [rev.socialUrl] : []),
+            ...extractAllUrlsFromText(rev.comment),
+          ];
+          if (revLinks.some((u) => normalizeLinkDedupeKey(u) === targetKey)) {
+            throw new HttpError(
+              400,
+              'Bu sosyal medya linki bu mekânın yorumlarında zaten paylaşılmış.'
+            );
+          }
+        }
+      }
+    }
     if (shouldUpdatePromo && cleanPromoUrl !== undefined) {
       if (!cleanPromoUrl) {
         if (nextLinks.length > 0) nextLinks.shift();
@@ -1368,6 +1552,9 @@ export async function updatePlace(
     const nextPrimaryUrl = nextLinks[0]?.url || '';
     const nextPrimaryOwnerId = nextLinks[0]?.ownerId || '';
     const nextLinksJson = JSON.stringify(nextLinks);
+    const nextHasInstagram = shouldUpdatePromo
+      ? computePlaceHasInstagram(nextLinks, reviewListForInstagram) ? 1 : 0
+      : undefined;
 
     const cleanName =
       typeof payload.name === 'string' && payload.name.trim().length >= SERVER_LIMITS.NAME_MIN
@@ -1382,8 +1569,13 @@ export async function updatePlace(
       const sets: string[] = ['extra_info = ?', 'updated_at = ?'];
       const args: Array<string | number | null> = [cleanExtraInfo, now];
       if (shouldUpdatePromo) {
-        sets.push('promo_url = ?', 'promo_url_owner_id = ?', 'promo_links_json = ?');
-        args.push(nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson);
+        sets.push(
+          'promo_url = ?',
+          'promo_url_owner_id = ?',
+          'promo_links_json = ?',
+          'has_instagram = ?'
+        );
+        args.push(nextPrimaryUrl, nextPrimaryOwnerId, nextLinksJson, nextHasInstagram ?? 0);
       }
       if (cleanName !== undefined) {
         sets.push('name = ?');
@@ -1413,6 +1605,7 @@ export async function updatePlace(
         promoUrl: nextPrimaryUrl,
         promoUrlOwnerId: nextPrimaryOwnerId,
         promoLinks: nextLinks,
+        hasInstagramLink: Boolean(nextHasInstagram),
       };
     }
     return;
@@ -1470,31 +1663,19 @@ export async function deletePlace(
   }
 }
 
-function parseReviewSocialUrl(raw: unknown): string {
-  if (raw === undefined || raw === null) return '';
-  if (typeof raw !== 'string') {
-    throw new HttpError(400, 'Geçersiz sosyal medya bağlantısı.');
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  const clean = normalizeSafeUrl(trimmed, SERVER_LIMITS.PROMO_URL_MAX);
-  if (!clean) {
-    throw new HttpError(
-      400,
-      'Geçerli bir sosyal medya veya web bağlantısı girin (https://... veya http://...).'
-    );
-  }
-  return clean;
-}
-
-async function assertNoDuplicateReviewSocialUrl(
+async function assertNoDuplicatePlaceLinks(
   client: Client,
   placeId: string,
-  cleanSocialUrl: string,
+  socialUrls: string[],
+  commentText: string,
   excludeReviewId?: string
 ): Promise<void> {
-  if (!cleanSocialUrl) return;
-  const targetKey = normalizePromoUrlKey(cleanSocialUrl);
+  const commentUrls = extractAllUrlsFromText(commentText);
+  const candidateUrls = [...socialUrls, ...commentUrls];
+  if (candidateUrls.length === 0) return;
+
+  const candidateKeys = new Set(candidateUrls.map((u) => normalizeLinkDedupeKey(u)).filter(Boolean));
+  if (candidateKeys.size === 0) return;
 
   const [placeRes, reviewsRes] = await Promise.all([
     client.execute({
@@ -1502,7 +1683,7 @@ async function assertNoDuplicateReviewSocialUrl(
       args: [placeId],
     }),
     client.execute({
-      sql: `SELECT id, social_url FROM reviews WHERE place_id = ? AND social_url != ''`,
+      sql: `SELECT id, social_url, social_urls_json, comment FROM reviews WHERE place_id = ?`,
       args: [placeId],
     }),
   ]);
@@ -1510,19 +1691,26 @@ async function assertNoDuplicateReviewSocialUrl(
   const placeRow = placeRes.rows[0];
   if (placeRow) {
     const placeLinks = normalizePromoLinks(placeRow.promo_links_json, placeRow.promo_url);
-    if (placeLinks.some((item) => normalizePromoUrlKey(item.url) === targetKey)) {
-      throw new HttpError(400, 'Bu sosyal medya linki bu mekân kartında zaten kayıtlı.');
+    for (const item of placeLinks) {
+      if (candidateKeys.has(normalizeLinkDedupeKey(item.url))) {
+        throw new HttpError(400, 'Bu link bu mekân kartında zaten kayıtlı.');
+      }
     }
   }
 
   for (const row of reviewsRes.rows) {
     if (excludeReviewId && String(row.id) === excludeReviewId) continue;
-    const existingUrl = normalizeSafeUrl(row.social_url, SERVER_LIMITS.PROMO_URL_MAX);
-    if (existingUrl && normalizePromoUrlKey(existingUrl) === targetKey) {
-      throw new HttpError(
-        400,
-        'Bu sosyal medya linki bu mekânın başka bir yorumunda zaten paylaşılmış.'
-      );
+    const existingLinks = [
+      ...normalizeReviewSocialUrlsFromDb(row.social_urls_json, row.social_url),
+      ...extractAllUrlsFromText(row.comment),
+    ];
+    for (const u of existingLinks) {
+      if (candidateKeys.has(normalizeLinkDedupeKey(u))) {
+        throw new HttpError(
+          400,
+          'Bu link bu mekânın başka bir yorumunda zaten paylaşılmış.'
+        );
+      }
     }
   }
 }
@@ -1550,18 +1738,19 @@ export async function addReviewToPlace(
     typeof payload.receiptNote === 'string'
       ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
-  const socialUrl = parseReviewSocialUrl(payload.socialUrl);
+  const socialUrls = parseReviewSocialUrlsInput(payload.socialUrls, payload.socialUrl);
+  const socialUrl = socialUrls[0] || '';
 
-  await assertNoDuplicateReviewSocialUrl(client, placeId, socialUrl);
+  await assertNoDuplicatePlaceLinks(client, placeId, socialUrls, comment);
 
   await client.batch(
     [
       {
         sql: `INSERT INTO reviews (
                 id, place_id, owner_id, author_name, rating, price_rating,
-                comment, photos_json, receipt_image, receipt_note, social_url, like_count,
+                comment, photos_json, receipt_image, receipt_note, social_url, social_urls_json, like_count,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         args: [
           reviewId,
           placeId,
@@ -1574,6 +1763,7 @@ export async function addReviewToPlace(
           receiptImage,
           receiptNote,
           socialUrl,
+          JSON.stringify(socialUrls),
           now,
           now,
         ],
@@ -1600,6 +1790,7 @@ export async function addReviewToPlace(
       ...(receiptImage ? { receiptImage } : {}),
       ...(receiptNote ? { receiptNote } : {}),
       ...(socialUrl ? { socialUrl } : {}),
+      ...(socialUrls.length > 0 ? { socialUrls } : {}),
       likeCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -1639,9 +1830,10 @@ export async function updateReviewInPlace(
     typeof payload.receiptNote === 'string'
       ? payload.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
       : '';
-  const socialUrl = parseReviewSocialUrl(payload.socialUrl);
+  const socialUrls = parseReviewSocialUrlsInput(payload.socialUrls, payload.socialUrl);
+  const socialUrl = socialUrls[0] || '';
 
-  await assertNoDuplicateReviewSocialUrl(client, placeId, socialUrl, reviewId);
+  await assertNoDuplicatePlaceLinks(client, placeId, socialUrls, comment, reviewId);
 
   const existingPhotos = normalizePhotoList(parseJsonStringArray(existing.photos_json));
   const placeCoverRes = await client.execute({
@@ -1669,6 +1861,7 @@ export async function updateReviewInPlace(
                 receipt_image = ?,
                 receipt_note = ?,
                 social_url = ?,
+                social_urls_json = ?,
                 updated_at = ?
             WHERE id = ? AND place_id = ?`,
       args: [
@@ -1679,6 +1872,7 @@ export async function updateReviewInPlace(
         receiptImage,
         receiptNote,
         socialUrl,
+        JSON.stringify(socialUrls),
         now,
         reviewId,
         placeId,
@@ -2334,7 +2528,8 @@ export async function migrateChunkToTurso(
         typeof raw.receiptNote === 'string'
           ? raw.receiptNote.trim().slice(0, SERVER_LIMITS.RECEIPT_NOTE_MAX)
           : '';
-      const socialUrl = normalizeSafeUrl(raw.socialUrl, SERVER_LIMITS.PROMO_URL_MAX);
+      const socialUrls = normalizeReviewSocialUrlsFromDb(raw.socialUrls, raw.socialUrl);
+      const socialUrl = socialUrls[0] || '';
       const likeCount = Math.max(0, Math.round(Number(raw.likeCount || 0)));
       const createdAt = normalizeTimestamp(raw.createdAt, now);
       const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
@@ -2342,9 +2537,9 @@ export async function migrateChunkToTurso(
       revStmts.push({
         sql: `INSERT INTO reviews (
                 id, place_id, owner_id, author_name, rating, price_rating,
-                comment, photos_json, receipt_image, receipt_note, social_url, like_count,
+                comment, photos_json, receipt_image, receipt_note, social_url, social_urls_json, like_count,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 rating = excluded.rating,
                 price_rating = excluded.price_rating,
@@ -2353,6 +2548,7 @@ export async function migrateChunkToTurso(
                 receipt_image = excluded.receipt_image,
                 receipt_note = excluded.receipt_note,
                 social_url = COALESCE(NULLIF(excluded.social_url, ''), reviews.social_url),
+                social_urls_json = CASE WHEN excluded.social_urls_json != '[]' THEN excluded.social_urls_json ELSE reviews.social_urls_json END,
                 like_count = MAX(reviews.like_count, excluded.like_count),
                 updated_at = MAX(reviews.updated_at, excluded.updated_at)`,
         args: [
@@ -2367,6 +2563,7 @@ export async function migrateChunkToTurso(
           receiptImage,
           receiptNote,
           socialUrl,
+          JSON.stringify(socialUrls),
           likeCount,
           createdAt,
           updatedAt,
@@ -2620,12 +2817,15 @@ export async function importBackupData(
     const seenSocialKeys = new Set<string>();
     const cleanCardPromo = normalizeSafeUrl(p.promoUrl, SERVER_LIMITS.PROMO_URL_MAX);
     if (cleanCardPromo) seenSocialKeys.add(normalizePromoUrlKey(cleanCardPromo));
-    const firstRevSocialRaw = normalizeSafeUrl(firstRev?.socialUrl, SERVER_LIMITS.PROMO_URL_MAX);
-    const firstRevSocial =
-      firstRevSocialRaw && !seenSocialKeys.has(normalizePromoUrlKey(firstRevSocialRaw))
-        ? firstRevSocialRaw
-        : '';
-    if (firstRevSocial) seenSocialKeys.add(normalizePromoUrlKey(firstRevSocial));
+    const firstRevSocials = normalizeReviewSocialUrlsFromDb(
+      firstRev?.socialUrls,
+      firstRev?.socialUrl
+    ).filter((u) => {
+      const k = normalizeLinkDedupeKey(u);
+      if (!k || seenSocialKeys.has(k)) return false;
+      seenSocialKeys.add(k);
+      return true;
+    });
 
     const { placeId } = await createPlace(userId, authorName, {
       name: p.name,
@@ -2649,15 +2849,19 @@ export async function importBackupData(
           : [],
       receiptImage: firstRev?.receiptImage,
       receiptNote: firstRev?.receiptNote,
-      initialSocialUrl: firstRevSocial,
+      initialSocialUrls: firstRevSocials,
     });
 
     for (const extraRev of related.slice(1)) {
-      const extraSocialRaw = normalizeSafeUrl(extraRev.socialUrl, SERVER_LIMITS.PROMO_URL_MAX);
-      const extraSocialKey = extraSocialRaw ? normalizePromoUrlKey(extraSocialRaw) : '';
-      const extraSocial =
-        extraSocialRaw && !seenSocialKeys.has(extraSocialKey) ? extraSocialRaw : '';
-      if (extraSocial) seenSocialKeys.add(extraSocialKey);
+      const extraSocials = normalizeReviewSocialUrlsFromDb(
+        extraRev.socialUrls,
+        extraRev.socialUrl
+      ).filter((u) => {
+        const k = normalizeLinkDedupeKey(u);
+        if (!k || seenSocialKeys.has(k)) return false;
+        seenSocialKeys.add(k);
+        return true;
+      });
 
       await addReviewToPlace(userId, authorName, {
         placeId,
@@ -2670,7 +2874,7 @@ export async function importBackupData(
         photos: extraRev.photos,
         receiptImage: extraRev.receiptImage,
         receiptNote: extraRev.receiptNote,
-        ...(extraSocial ? { socialUrl: extraSocial } : {}),
+        ...(extraSocials.length > 0 ? { socialUrls: extraSocials } : {}),
       });
     }
 

@@ -13,6 +13,7 @@ export const SERVER_LIMITS = {
   MAPS_URL_MAX: 600,
   PROMO_URL_MAX: 600,
   MAX_PROMO_LINKS: 15,
+  MAX_REVIEW_SOCIAL_LINKS: 5,
   EXTRA_INFO_MAX: 1000,
   RECEIPT_NOTE_MAX: 300,
   COMMENT_MIN: 2,
@@ -195,3 +196,59 @@ export function normalizeTimestamp(raw: unknown, fallback: number): number {
   }
   return fallback;
 }
+
+export function normalizeLinkDedupeKey(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname.replace(/\/+$/, '');
+    const search = parsed.search || '';
+    return `${host}${path}${search}`.toLowerCase();
+  } catch {
+    return trimmed
+      .replace(/^https?:\/\//i, '')
+      .replace(/^www\./i, '')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+  }
+}
+
+export function isInstagramUrl(urlString: unknown): boolean {
+  if (typeof urlString !== 'string') return false;
+  const trimmed = urlString.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    return host === 'instagram.com' || host.endsWith('.instagram.com') || host === 'instagr.am';
+  } catch {
+    return false;
+  }
+}
+
+export function extractAllUrlsFromText(rawText: unknown): string[] {
+  if (typeof rawText !== 'string') return [];
+  const text = rawText.trim();
+  if (!text) return [];
+  const matches = text.match(
+    /(?:https?:\/\/[^\s<>"']+|(?:www\.)?(?:instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|x\.com|twitter\.com|linkedin\.com|lnkd\.in)\/[^\s<>"']+|www\.[^\s<>"']+)/gi
+  );
+  if (!matches) return [];
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const rawToken of matches) {
+    const cleanToken = rawToken.replace(/[.,;:!?)]+$/, '');
+    const withProtocol = /^https?:\/\//i.test(cleanToken) ? cleanToken : `https://${cleanToken}`;
+    const safe = normalizeSafeUrl(withProtocol, SERVER_LIMITS.PROMO_URL_MAX);
+    if (!safe) continue;
+    const key = normalizeLinkDedupeKey(safe);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(safe);
+  }
+  return out;
+}
+

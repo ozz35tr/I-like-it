@@ -41,6 +41,8 @@ export interface CreatePlaceInput {
   photos: string[];
   receiptImage?: string;
   receiptNote?: string;
+  initialSocialUrl?: string;
+  initialSocialUrls?: string[];
   isFavorite?: boolean;
 }
 
@@ -75,6 +77,7 @@ export interface AddReviewInput {
   receiptImage?: string;
   receiptNote?: string;
   socialUrl?: string;
+  socialUrls?: string[];
 }
 
 export interface UpdateReviewInput {
@@ -87,6 +90,7 @@ export interface UpdateReviewInput {
   receiptImage?: string;
   receiptNote?: string;
   socialUrl?: string;
+  socialUrls?: string[];
 }
 
 export interface TogglePlaceFavoriteResult {
@@ -297,6 +301,9 @@ export async function apiRequest<T>(
     try {
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
+      if (response.ok) {
+        throw new Error('Sunucudan geçersiz yanıt alındı.');
+      }
       parsed = {};
     }
   }
@@ -310,6 +317,25 @@ export async function apiRequest<T>(
   }
 
   return parsed as T;
+}
+
+function normalizeBootstrapResponse(raw: unknown): BootstrapResponse | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.places)) return null;
+  return {
+    places: obj.places as PlaceItem[],
+    myWishlistPlaces: Array.isArray(obj.myWishlistPlaces) ? (obj.myWishlistPlaces as PlaceItem[]) : [],
+    myFavoritePlaceIds: Array.isArray(obj.myFavoritePlaceIds)
+      ? obj.myFavoritePlaceIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    myReviewedPlaceIds: Array.isArray(obj.myReviewedPlaceIds)
+      ? obj.myReviewedPlaceIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    myLikedReviewKeys: Array.isArray(obj.myLikedReviewKeys)
+      ? obj.myLikedReviewKeys.filter((x): x is string => typeof x === 'string')
+      : [],
+  };
 }
 
 interface BootstrapState {
@@ -400,13 +426,14 @@ export async function refreshTursoBootstrap(force = false): Promise<BootstrapRes
   const cacheKey = `${CACHE_KEY_BOOTSTRAP}_${currentUid || 'guest'}`;
   if (!bootstrapState.data || bootstrapState.uid !== currentUid) {
     const cached = await readCacheSnapshot<BootstrapResponse>(cacheKey);
-    if (cached?.data) {
+    const normalizedCached = normalizeBootstrapResponse(cached?.data);
+    if (cached && normalizedCached) {
       bootstrapState.uid = currentUid;
-      bootstrapState.data = cached.data;
+      bootstrapState.data = normalizedCached;
       bootstrapState.fetchedAt = cached.fetchedAt;
       notifyAllBootstrapSubscribers();
       if (!force && now - cached.fetchedAt < BOOTSTRAP_TTL_MS) {
-        return cached.data;
+        return normalizedCached;
       }
     }
   }
@@ -414,7 +441,11 @@ export async function refreshTursoBootstrap(force = false): Promise<BootstrapRes
   bootstrapInFlightUid = currentUid;
   bootstrapInFlight = (async () => {
     try {
-      const fresh = await apiRequest<BootstrapResponse>('/api/bootstrap', { method: 'GET' });
+      const rawFresh = await apiRequest<BootstrapResponse>('/api/bootstrap', { method: 'GET' });
+      const fresh = normalizeBootstrapResponse(rawFresh);
+      if (!fresh) {
+        throw new Error('Mekân verileri geçersiz formatta döndü.');
+      }
       persistBootstrapToCache(currentUid, fresh);
       notifyAllBootstrapSubscribers();
       return fresh;
@@ -579,7 +610,7 @@ async function fetchReviewsOnce(placeId: string, force = false): Promise<ReviewI
   const cacheKey = `${CACHE_KEY_REVIEWS_PREFIX}${placeId}`;
   if (!force && !mem) {
     const cached = await readCacheSnapshot<ReviewItem[]>(cacheKey);
-    if (cached?.data) {
+    if (cached && Array.isArray(cached.data)) {
       reviewsState.set(placeId, { items: cached.data, fetchedAt: cached.fetchedAt });
       notifyPlaceReviews(placeId);
       if (now - cached.fetchedAt < REVIEWS_TTL_MS) {
@@ -731,6 +762,7 @@ export async function updatePlacePromoUrl(
     promoUrl?: string;
     promoUrlOwnerId?: string;
     promoLinks?: PromoLinkItem[];
+    hasInstagramLink?: boolean;
   }>('/api/places', {
     method: 'PATCH',
     body: {
@@ -749,11 +781,17 @@ export async function updatePlacePromoUrl(
       promoUrl: res.promoUrl ?? res.promoLinks[0]?.url ?? '',
       promoUrlOwnerId: res.promoUrlOwnerId ?? res.promoLinks[0]?.ownerId ?? '',
       promoLinks: res.promoLinks,
+      ...(typeof res.hasInstagramLink === 'boolean'
+        ? { hasInstagramLink: res.hasInstagramLink }
+        : {}),
     });
   } else {
     patchPlaceLocally(placeId, {
       promoUrl: cleanUrl,
       promoUrlOwnerId: cleanUrl ? userId || bootstrapState.uid || '' : '',
+      ...(typeof res.hasInstagramLink === 'boolean'
+        ? { hasInstagramLink: res.hasInstagramLink }
+        : {}),
     });
   }
 }
@@ -793,6 +831,7 @@ export async function updatePlaceDetails(
     promoUrl?: string;
     promoUrlOwnerId?: string;
     promoLinks?: PromoLinkItem[];
+    hasInstagramLink?: boolean;
   }>('/api/places', {
     method: 'PATCH',
     body: { mode: 'details', placeId, ...input, isWishlist: Boolean(isWishlist) },
@@ -806,11 +845,17 @@ export async function updatePlaceDetails(
           promoUrl: res.promoUrl ?? res.promoLinks[0]?.url ?? '',
           promoUrlOwnerId: res.promoUrlOwnerId ?? res.promoLinks[0]?.ownerId ?? '',
           promoLinks: res.promoLinks,
+          ...(typeof res.hasInstagramLink === 'boolean'
+            ? { hasInstagramLink: res.hasInstagramLink }
+            : {}),
         }
       : cleanPromoUrl !== undefined
         ? {
             promoUrl: cleanPromoUrl,
             promoUrlOwnerId: cleanPromoUrl ? userId || bootstrapState.uid || '' : '',
+            ...(typeof res.hasInstagramLink === 'boolean'
+              ? { hasInstagramLink: res.hasInstagramLink }
+              : {}),
           }
         : {}),
     ...(input.name !== undefined ? { name: input.name.trim() } : {}),

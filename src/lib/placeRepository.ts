@@ -62,15 +62,15 @@ export function isLocalDeviceRecord(ownerId?: string | null): boolean {
 
 function mergePlaces(cloudPlaces: PlaceItem[], localPlaces: PlaceItem[]): PlaceItem[] {
   const map = new Map<string, PlaceItem>();
-  for (const item of localPlaces) map.set(item.id, item);
-  for (const item of cloudPlaces) map.set(item.id, item);
+  for (const item of Array.isArray(localPlaces) ? localPlaces : []) map.set(item.id, item);
+  for (const item of Array.isArray(cloudPlaces) ? cloudPlaces : []) map.set(item.id, item);
   return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 function mergeReviews(cloudReviews: ReviewItem[], localReviews: ReviewItem[]): ReviewItem[] {
   const map = new Map<string, ReviewItem>();
-  for (const item of localReviews) map.set(item.id, item);
-  for (const item of cloudReviews) map.set(item.id, item);
+  for (const item of Array.isArray(localReviews) ? localReviews : []) map.set(item.id, item);
+  for (const item of Array.isArray(cloudReviews) ? cloudReviews : []) map.set(item.id, item);
   return Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -84,7 +84,7 @@ export function subscribeUserWishlistPlaceIds(
   }
   return subscribeUserWishlistPlaces(
     actor.uid,
-    (items) => onData(new Set(items.map((p) => p.id))),
+    (items) => onData(new Set((Array.isArray(items) ? items : []).map((p) => p.id))),
     () => onData(new Set())
   );
 }
@@ -103,8 +103,8 @@ export function subscribeUserOrLocalPlaces(
     const emit = () => {
       if (sharedReady || wishlistReady) {
         const map = new Map<string, PlaceItem>();
-        for (const item of sharedPlaces) map.set(item.id, item);
-        for (const item of wishlistPlaces) {
+        for (const item of Array.isArray(sharedPlaces) ? sharedPlaces : []) map.set(item.id, item);
+        for (const item of Array.isArray(wishlistPlaces) ? wishlistPlaces : []) {
           if (!map.has(item.id)) map.set(item.id, item);
         }
         onData(Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt));
@@ -113,7 +113,7 @@ export function subscribeUserOrLocalPlaces(
 
     const unsubShared = subscribePlaces(
       (items) => {
-        sharedPlaces = items;
+        sharedPlaces = Array.isArray(items) ? items : [];
         sharedReady = true;
         emit();
       },
@@ -127,7 +127,7 @@ export function subscribeUserOrLocalPlaces(
     const unsubWishlist = subscribeUserWishlistPlaces(
       actor.uid,
       (items) => {
-        wishlistPlaces = items;
+        wishlistPlaces = Array.isArray(items) ? items : [];
         wishlistReady = true;
         emit();
       },
@@ -157,7 +157,7 @@ export function subscribeUserOrLocalPlaces(
 
   const unsubCloud = subscribePlaces(
     (items) => {
-      cloudPlaces = items;
+      cloudPlaces = Array.isArray(items) ? items : [];
       cloudReady = true;
       emit();
     },
@@ -170,7 +170,7 @@ export function subscribeUserOrLocalPlaces(
 
   const unsubLocal = subscribeLocalPlaces(
     (items) => {
-      localPlaces = items;
+      localPlaces = Array.isArray(items) ? items : [];
       localReady = true;
       emit();
     },
@@ -210,7 +210,7 @@ export function subscribeUserOrLocalPlaceReviews(
   const unsubCloud = subscribePlaceReviews(
     placeId,
     (items) => {
-      cloudReviews = items;
+      cloudReviews = Array.isArray(items) ? items : [];
       cloudReady = true;
       emit();
     },
@@ -224,7 +224,7 @@ export function subscribeUserOrLocalPlaceReviews(
   const unsubLocal = subscribeLocalPlaceReviews(
     placeId,
     (items) => {
-      localReviews = items;
+      localReviews = Array.isArray(items) ? items : [];
       localReady = true;
       emit();
     },
@@ -416,12 +416,12 @@ export async function exportBackup(actor: CloudActor | null | undefined) {
   ]);
 
   const placeMap = new Map<string, unknown>();
-  for (const p of local.places) placeMap.set(p.id, p);
-  for (const p of cloud.places) placeMap.set(p.id, p);
+  for (const p of Array.isArray(local.places) ? local.places : []) placeMap.set(p.id, p);
+  for (const p of Array.isArray(cloud.places) ? cloud.places : []) placeMap.set(p.id, p);
 
   const reviewMap = new Map<string, unknown>();
-  for (const r of local.reviews) reviewMap.set(r.id, r);
-  for (const r of cloud.reviews) reviewMap.set(r.id, r);
+  for (const r of Array.isArray(local.reviews) ? local.reviews : []) reviewMap.set(r.id, r);
+  for (const r of Array.isArray(cloud.reviews) ? cloud.reviews : []) reviewMap.set(r.id, r);
 
   return {
     version: 6,

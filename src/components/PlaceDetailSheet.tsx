@@ -29,10 +29,13 @@ import {
 } from 'lucide-react';
 import { formatFriendlyFirestoreError } from '../lib/firebase';
 import {
+  extractAllUrlsFromText,
   extractPromoLinkInput,
   extractSharedMapsInput,
   getPlaceExternalMapsUrl,
   getPromoPlatformLabel,
+  maskAuthorName,
+  normalizeLinkDedupeKey,
   resolveGoogleMapsLink,
 } from '../lib/mapsLink';
 import { sharePlaceDetails } from '../lib/sharePlace';
@@ -135,6 +138,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [receiptImage, setReceiptImage] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
   const [reviewSocialUrlInput, setReviewSocialUrlInput] = useState('');
+  const [reviewSocialUrls, setReviewSocialUrls] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -152,6 +156,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [editReviewReceiptImage, setEditReviewReceiptImage] = useState('');
   const [editReviewReceiptNote, setEditReviewReceiptNote] = useState('');
   const [editReviewSocialUrlInput, setEditReviewSocialUrlInput] = useState('');
+  const [editReviewSocialUrls, setEditReviewSocialUrls] = useState<string[]>([]);
   const [editReviewError, setEditReviewError] = useState<string | null>(null);
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
 
@@ -229,8 +234,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setCopiedPromoLinkId(null);
     setShowAllCommunityLinks(false);
     setReviewSocialUrlInput('');
+    setReviewSocialUrls([]);
     setEditingReviewId(null);
     setEditReviewSocialUrlInput('');
+    setEditReviewSocialUrls([]);
     setEditReviewError(null);
   }, [place.id]);
 
@@ -305,6 +312,155 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   );
   const canManageCoverPhoto = canAddMissingCoverPhoto || canEditExistingCoverPhoto;
 
+  const getReviewSocialUrls = (rev: ReviewItem): string[] => {
+    const raw =
+      rev.socialUrls && rev.socialUrls.length > 0
+        ? rev.socialUrls
+        : rev.socialUrl
+          ? [rev.socialUrl]
+          : [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const u of raw) {
+      if (!u || !/^https?:\/\//i.test(u)) continue;
+      const key = normalizeLinkDedupeKey(u);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(u);
+    }
+    return out;
+  };
+
+  const getCardSocialLinks = (): PromoLinkItem[] =>
+    place.promoLinks && place.promoLinks.length > 0
+      ? place.promoLinks.filter((item) => Boolean(item.url && /^https?:\/\//i.test(item.url)))
+      : place.promoUrl && /^https?:\/\//i.test(place.promoUrl)
+        ? [
+            {
+              id: 'primary',
+              url: place.promoUrl,
+              ownerId: place.promoUrlOwnerId || place.ownerId,
+              authorName: place.authorName,
+              createdAt: place.createdAt,
+            },
+          ]
+        : [];
+
+  const findDuplicatePlaceLinkError = (
+    candidateUrls: string[],
+    commentText: string,
+    excludeReviewId?: string
+  ): string | null => {
+    const cardKeys = new Set(
+      getCardSocialLinks()
+        .map((l) => normalizeLinkDedupeKey(l.url))
+        .filter(Boolean)
+    );
+    const otherReviewKeys = new Set<string>();
+    for (const rev of reviews) {
+      if (excludeReviewId && rev.id === excludeReviewId) continue;
+      for (const u of getReviewSocialUrls(rev)) {
+        const key = normalizeLinkDedupeKey(u);
+        if (key) otherReviewKeys.add(key);
+      }
+      for (const u of extractAllUrlsFromText(rev.comment)) {
+        const key = normalizeLinkDedupeKey(u);
+        if (key) otherReviewKeys.add(key);
+      }
+    }
+
+    const seenCandidate = new Set<string>();
+    for (const u of candidateUrls) {
+      const key = normalizeLinkDedupeKey(u);
+      if (!key) continue;
+      if (seenCandidate.has(key)) {
+        return 'Aynı bağlantıyı birden fazla kez ekleyemezsiniz.';
+      }
+      seenCandidate.add(key);
+      if (cardKeys.has(key)) {
+        return 'Bu bağlantı mekânın ana sosyal medya linkinde zaten ekli.';
+      }
+      if (otherReviewKeys.has(key)) {
+        return 'Bu bağlantı daha önce başka bir yorumda paylaşılmış.';
+      }
+    }
+
+    for (const u of extractAllUrlsFromText(commentText)) {
+      const key = normalizeLinkDedupeKey(u);
+      if (!key) continue;
+      if (cardKeys.has(key) || otherReviewKeys.has(key)) {
+        return 'Yorum metnindeki bir bağlantı bu mekânda zaten paylaşılmış.';
+      }
+    }
+    return null;
+  };
+
+  const resolveReviewSocialUrlsInput = (
+    currentList: string[],
+    draftInput: string
+  ): { urls: string[] | null; error: string | null } => {
+    const next = [...currentList];
+    const rawDraft = draftInput.trim();
+    if (rawDraft) {
+      const { url } = extractPromoLinkInput(rawDraft);
+      if (!url) {
+        return {
+          urls: null,
+          error:
+            'Geçerli bir sosyal medya veya web bağlantısı girin (Instagram, YouTube, TikTok veya web).',
+        };
+      }
+      const key = normalizeLinkDedupeKey(url);
+      if (next.some((u) => normalizeLinkDedupeKey(u) === key)) {
+        return { urls: null, error: 'Bu bağlantı listede zaten mevcut.' };
+      }
+      if (next.length >= STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS) {
+        return {
+          urls: null,
+          error: `Bir yoruma en fazla ${STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS} bağlantı eklenebilir.`,
+        };
+      }
+      next.push(url);
+    }
+    return { urls: next, error: null };
+  };
+
+  const handleAddNewReviewSocialLinkChip = () => {
+    const raw = reviewSocialUrlInput.trim();
+    if (!raw) return;
+    const { urls, error: resErr } = resolveReviewSocialUrlsInput(reviewSocialUrls, raw);
+    if (resErr || !urls) {
+      setError(resErr || 'Geçerli bir bağlantı girin.');
+      return;
+    }
+    const dupErr = findDuplicatePlaceLinkError(urls, '');
+    if (dupErr) {
+      setError(dupErr);
+      return;
+    }
+    setError(null);
+    setReviewSocialUrls(urls);
+    setReviewSocialUrlInput('');
+  };
+
+  const handleAddEditReviewSocialLinkChip = (revId: string) => {
+    const raw = editReviewSocialUrlInput.trim();
+    if (!raw) return;
+    const { urls, error: resErr } = resolveReviewSocialUrlsInput(editReviewSocialUrls, raw);
+    if (resErr || !urls) {
+      setEditReviewError(resErr || 'Geçerli bir bağlantı girin.');
+      return;
+    }
+    const dupErr = findDuplicatePlaceLinkError(urls, '', revId);
+    if (dupErr) {
+      setEditReviewError(dupErr);
+      return;
+    }
+    setEditReviewError(null);
+    setEditReviewSocialUrls(urls);
+    setEditReviewSocialUrlInput('');
+  };
+
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = comment.trim();
@@ -312,15 +468,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       setError('Lütfen en az 2 karakterlik bir yorum yazın.');
       return;
     }
-    const rawSocial = reviewSocialUrlInput.trim();
-    let cleanSocialUrl = '';
-    if (rawSocial) {
-      const { url } = extractPromoLinkInput(rawSocial);
-      if (!url) {
-        setError('Geçerli bir sosyal medya veya web bağlantısı girin (Instagram, YouTube, Facebook veya web).');
-        return;
-      }
-      cleanSocialUrl = url;
+    const { urls, error: linkResolveErr } = resolveReviewSocialUrlsInput(
+      reviewSocialUrls,
+      reviewSocialUrlInput
+    );
+    if (linkResolveErr || !urls) {
+      setError(linkResolveErr || 'Geçerli bir sosyal medya bağlantısı girin.');
+      return;
+    }
+    const dupErr = findDuplicatePlaceLinkError(urls, trimmed);
+    if (dupErr) {
+      setError(dupErr);
+      return;
     }
     setSubmitting(true);
     setError(null);
@@ -333,13 +492,14 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         photos,
         receiptImage,
         receiptNote: receiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX),
-        ...(cleanSocialUrl ? { socialUrl: cleanSocialUrl } : {}),
+        ...(urls.length > 0 ? { socialUrl: urls[0], socialUrls: urls } : {}),
       });
       setComment('');
       setPhotos([]);
       setReceiptImage('');
       setReceiptNote('');
       setReviewSocialUrlInput('');
+      setReviewSocialUrls([]);
       setRating(5);
       setPriceRating(3);
       setNewReviewRatingTab('venue');
@@ -362,7 +522,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setEditReviewPhotos(rev.photos || []);
     setEditReviewReceiptImage(rev.receiptImage || '');
     setEditReviewReceiptNote(rev.receiptNote || '');
-    setEditReviewSocialUrlInput(rev.socialUrl || '');
+    setEditReviewSocialUrls(getReviewSocialUrls(rev));
+    setEditReviewSocialUrlInput('');
   };
 
   const handleSaveReviewEdit = async (e: React.FormEvent, rev: ReviewItem) => {
@@ -376,15 +537,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       setEditReviewError('Lütfen en az 2 karakterlik bir yorum yazın.');
       return;
     }
-    const rawSocial = editReviewSocialUrlInput.trim();
-    let cleanSocialUrl = '';
-    if (rawSocial) {
-      const { url } = extractPromoLinkInput(rawSocial);
-      if (!url) {
-        setEditReviewError('Geçerli bir sosyal medya veya web bağlantısı girin (Instagram, YouTube, Facebook veya web).');
-        return;
-      }
-      cleanSocialUrl = url;
+    const { urls, error: linkResolveErr } = resolveReviewSocialUrlsInput(
+      editReviewSocialUrls,
+      editReviewSocialUrlInput
+    );
+    if (linkResolveErr || !urls) {
+      setEditReviewError(linkResolveErr || 'Geçerli bir sosyal medya bağlantısı girin.');
+      return;
+    }
+    const dupErr = findDuplicatePlaceLinkError(urls, trimmed, rev.id);
+    if (dupErr) {
+      setEditReviewError(dupErr);
+      return;
     }
     setSavingReviewEdit(true);
     setEditReviewError(null);
@@ -399,10 +563,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         photos: editReviewPhotos,
         receiptImage: editReviewReceiptImage,
         receiptNote: editReviewReceiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX),
-        socialUrl: cleanSocialUrl,
+        socialUrl: urls[0] || '',
+        socialUrls: urls,
       });
       setEditingReviewId(null);
       setEditReviewSocialUrlInput('');
+      setEditReviewSocialUrls([]);
     } catch (err) {
       setEditReviewError(formatFriendlyFirestoreError(err, 'Yorum güncellenemedi.'));
     } finally {
@@ -467,6 +633,20 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
+  const isPromoUrlUsedInReviews = (url: string): boolean => {
+    const targetKey = normalizeLinkDedupeKey(url);
+    if (!targetKey) return false;
+    for (const rev of reviews) {
+      for (const u of getReviewSocialUrls(rev)) {
+        if (normalizeLinkDedupeKey(u) === targetKey) return true;
+      }
+      for (const u of extractAllUrlsFromText(rev.comment)) {
+        if (normalizeLinkDedupeKey(u) === targetKey) return true;
+      }
+    }
+    return false;
+  };
+
   const handleSaveNewPromoLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canAddSocialLink || savingPromo) return;
@@ -479,6 +659,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     const { url } = extractPromoLinkInput(trimmed);
     if (!url) {
       setPromoError('Geçerli bir sosyal medya bağlantısı girin (Instagram, YouTube, Facebook veya web).');
+      return;
+    }
+    if (isPromoUrlUsedInReviews(url)) {
+      setPromoError('Bu bağlantı bu mekândaki bir yorumda zaten paylaşılmış.');
       return;
     }
 
@@ -521,6 +705,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     const { url } = extractPromoLinkInput(trimmed);
     if (!url) {
       setPromoError('Geçerli bir sosyal medya bağlantısı girin (Instagram, YouTube, Facebook veya web).');
+      return;
+    }
+    if (isPromoUrlUsedInReviews(url)) {
+      setPromoError('Bu bağlantı bu mekândaki bir yorumda zaten paylaşılmış.');
       return;
     }
 
@@ -740,27 +928,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       ? effectiveMapsUrlOwnerId === actor.uid
       : isLocalPlace;
 
-  const socialLinks: PromoLinkItem[] =
-    place.promoLinks && place.promoLinks.length > 0
-      ? place.promoLinks.filter((item) => Boolean(item.url && /^https?:\/\//i.test(item.url)))
-      : place.promoUrl && /^https?:\/\//i.test(place.promoUrl)
-        ? [
-            {
-              id: 'primary',
-              url: place.promoUrl,
-              ownerId: place.promoUrlOwnerId || place.ownerId,
-              authorName: place.authorName,
-              createdAt: place.createdAt,
-            },
-          ]
-        : [];
+  const socialLinks: PromoLinkItem[] = getCardSocialLinks();
   const canAddSocialLink = canManagePlace && socialLinks.length === 0;
-  const canManageSingleSocialLink = (link: PromoLinkItem): boolean => {
-    const effectiveOwnerId = link.ownerId || place.ownerId;
-    return actor ? effectiveOwnerId === actor.uid : isLocalPlace;
-  };
-  const communitySocialReviews = reviews.filter((rev) =>
-    Boolean(rev.socialUrl && /^https?:\/\//i.test(rev.socialUrl))
+  const canManageSingleSocialLink = (_link: PromoLinkItem): boolean => canManagePlace;
+  const communitySocialEntries = reviews.flatMap((rev) =>
+    getReviewSocialUrls(rev).map((url, idx) => ({
+      id: `${rev.id}-${idx}`,
+      reviewId: rev.id,
+      url,
+      authorName: rev.authorName,
+      ownerId: rev.ownerId,
+    }))
   );
   const fallbackSearchUrl = getPlaceExternalMapsUrl(place);
 
@@ -914,34 +1092,86 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             onNoteChange={setReceiptNote}
           />
 
-          <div>
+          <div className="space-y-2">
             <label
               htmlFor="new-review-social-url"
-              className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1"
+              className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
             >
-              Kişisel Sosyal Medya / Video Linki <span className="font-normal text-slate-500 dark:text-zinc-400">(İsteğe bağlı)</span>
-            </label>
-            <div className="relative flex items-center">
-              <span className="absolute left-3 pointer-events-none flex items-center justify-center">
-                {extractPromoLinkInput(reviewSocialUrlInput).url ? (
-                  <PromoPlatformIcon url={extractPromoLinkInput(reviewSocialUrlInput).url!} className="w-4 h-4" />
-                ) : (
-                  <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400" />
-                )}
+              Kişisel Sosyal Medya / Video Linkleri{' '}
+              <span className="font-normal text-slate-500 dark:text-zinc-400">
+                (İsteğe bağlı, en fazla {STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS})
               </span>
-              <input
-                id="new-review-social-url"
-                type="text"
-                inputMode="url"
-                maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
-                value={reviewSocialUrlInput}
-                onChange={(e) => setReviewSocialUrlInput(e.target.value)}
-                placeholder="https://... (Instagram, YouTube, TikTok veya web)"
-                className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
-            </div>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
-              Mekânla ilgili kendi paylaşımınızı (Reels, gönderi, video) yorumunuza ekleyebilirsiniz.
+            </label>
+            {reviewSocialUrls.length > 0 && (
+              <div className="space-y-1.5">
+                {reviewSocialUrls.map((url, idx) => (
+                  <div
+                    key={`${url}-${idx}`}
+                    className="rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PromoPlatformIcon url={url} className="w-4 h-4 shrink-0" />
+                      <span className="font-mono text-[11px] text-slate-700 dark:text-zinc-200 truncate">
+                        {url}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReviewSocialUrls((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="Bağlantıyı kaldır"
+                      className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {reviewSocialUrls.length < STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS && (
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 flex items-center min-w-0">
+                  <span className="absolute left-3 pointer-events-none flex items-center justify-center">
+                    {extractPromoLinkInput(reviewSocialUrlInput).url ? (
+                      <PromoPlatformIcon
+                        url={extractPromoLinkInput(reviewSocialUrlInput).url!}
+                        className="w-4 h-4"
+                      />
+                    ) : (
+                      <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400" />
+                    )}
+                  </span>
+                  <input
+                    id="new-review-social-url"
+                    type="text"
+                    inputMode="url"
+                    maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
+                    value={reviewSocialUrlInput}
+                    onChange={(e) => setReviewSocialUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddNewReviewSocialLinkChip();
+                      }
+                    }}
+                    placeholder="https://... (Instagram, YouTube, TikTok veya web)"
+                    className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddNewReviewSocialLinkChip}
+                  disabled={!reviewSocialUrlInput.trim()}
+                  className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-[var(--app-surface-subtle)] disabled:opacity-45 shrink-0 inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Ekle</span>
+                </button>
+              </div>
+            )}
+            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+              Birden fazla paylaşım linki (Reels, video, web) ekleyebilirsiniz; yorum metnindeki linkler de tıklanabilir olur ve aynı link tekrar eklenemez.
             </p>
           </div>
 
@@ -1000,7 +1230,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   {getCategoryLabel(place.category)}
                   {place.locationArea ? ` · ${place.locationArea}` : ''}
                   {place.cuisineType ? ` · ${place.cuisineType}` : ''}
-                  {' · '}Ekleyen: <span className="font-medium text-slate-700 dark:text-zinc-200">{place.authorName}</span>
+                  {' · '}Ekleyen: <span className="font-medium text-slate-700 dark:text-zinc-200">{maskAuthorName(place.authorName)}</span>
                 </p>
                 <h2 id="detail-place-title" className="text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate">
                   {place.name}
@@ -1624,10 +1854,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         <div className="min-w-0">
                           <p className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100 truncate">
                             {linkPlatform ? `Sosyal Medya · ${linkPlatform}` : 'Web Bağlantısı'}
-                            {(isOwnLink || link.authorName) && (
+                            {(isOwnLink || link.authorName || place.authorName) && (
                               <span className="font-normal text-slate-500 dark:text-zinc-400">
                                 {' · '}
-                                {isOwnLink ? 'Siz' : link.authorName}
+                                {maskAuthorName(link.authorName || place.authorName)}
+                                {isOwnLink ? ' (Siz)' : ''}
                               </span>
                             )}
                           </p>
@@ -1741,13 +1972,13 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   </div>
                 ) : null}
 
-                {communitySocialReviews.length > 0 && (
+                {communitySocialEntries.length > 0 && (
                   <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-700 dark:text-zinc-200">
-                        Topluluktan Paylaşılan Linkler ({communitySocialReviews.length})
+                        Topluluktan Paylaşılan Linkler ({communitySocialEntries.length})
                       </span>
-                      {communitySocialReviews.length > 3 && (
+                      {communitySocialEntries.length > 3 && (
                         <button
                           type="button"
                           onClick={() => setShowAllCommunityLinks((prev) => !prev)}
@@ -1755,26 +1986,26 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                         >
                           {showAllCommunityLinks
                             ? 'Daha az göster'
-                            : `Tümünü gör (${communitySocialReviews.length})`}
+                            : `Tümünü gör (${communitySocialEntries.length})`}
                         </button>
                       )}
                     </div>
                     <div className="space-y-1.5">
                       {(showAllCommunityLinks
-                        ? communitySocialReviews
-                        : communitySocialReviews.slice(0, 3)
-                      ).map((rev) => {
-                        const revSocialUrl = rev.socialUrl!;
+                        ? communitySocialEntries
+                        : communitySocialEntries.slice(0, 3)
+                      ).map((entry) => {
+                        const revSocialUrl = entry.url;
                         const revPlatform = getPromoPlatformLabel(revSocialUrl);
-                        const copyId = `community-${rev.id}`;
+                        const copyId = `community-${entry.id}`;
                         const isOwn = Boolean(
-                          (actor && rev.ownerId === actor.uid) ||
-                            (!actor && isLocalDeviceRecord(rev.ownerId))
+                          (actor && entry.ownerId === actor.uid) ||
+                            (!actor && isLocalDeviceRecord(entry.ownerId))
                         );
 
                         return (
                           <div
-                            key={rev.id}
+                            key={entry.id}
                             className="rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] px-2.5 py-1.5 flex items-center justify-between gap-2"
                           >
                             <div className="flex items-center gap-2 min-w-0">
@@ -1801,7 +2032,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                   {revPlatform || 'Web Bağlantısı'}
                                   <span className="text-slate-500 dark:text-zinc-400">
                                     {' · '}
-                                    {isOwn ? 'Siz' : rev.authorName}
+                                    {maskAuthorName(entry.authorName)}
+                                    {isOwn ? ' (Siz)' : ''}
                                   </span>
                                 </p>
                                 <a
@@ -2294,38 +2526,86 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                               onImageChange={setEditReviewReceiptImage}
                               onNoteChange={setEditReviewReceiptNote}
                             />
-                            <div>
+                            <div className="space-y-2">
                               <label
                                 htmlFor={`edit-review-social-url-${rev.id}`}
-                                className="block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1"
+                                className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
                               >
-                                Kişisel Sosyal Medya / Video Linki{' '}
+                                Kişisel Sosyal Medya / Video Linkleri{' '}
                                 <span className="font-normal text-slate-500 dark:text-zinc-400">
-                                  (İsteğe bağlı)
+                                  (İsteğe bağlı, en fazla {STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS})
                                 </span>
                               </label>
-                              <div className="relative flex items-center">
-                                <span className="absolute left-3 pointer-events-none flex items-center justify-center">
-                                  {extractPromoLinkInput(editReviewSocialUrlInput).url ? (
-                                    <PromoPlatformIcon
-                                      url={extractPromoLinkInput(editReviewSocialUrlInput).url!}
-                                      className="w-4 h-4"
+                              {editReviewSocialUrls.length > 0 && (
+                                <div className="space-y-1.5">
+                                  {editReviewSocialUrls.map((url, idx) => (
+                                    <div
+                                      key={`${url}-${idx}`}
+                                      className="rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <PromoPlatformIcon url={url} className="w-4 h-4 shrink-0" />
+                                        <span className="font-mono text-[11px] text-slate-700 dark:text-zinc-200 truncate">
+                                          {url}
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditReviewSocialUrls((prev) =>
+                                            prev.filter((_, i) => i !== idx)
+                                          )
+                                        }
+                                        aria-label="Bağlantıyı kaldır"
+                                        className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 shrink-0"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {editReviewSocialUrls.length < STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS && (
+                                <div className="flex items-center gap-2">
+                                  <div className="relative flex-1 flex items-center min-w-0">
+                                    <span className="absolute left-3 pointer-events-none flex items-center justify-center">
+                                      {extractPromoLinkInput(editReviewSocialUrlInput).url ? (
+                                        <PromoPlatformIcon
+                                          url={extractPromoLinkInput(editReviewSocialUrlInput).url!}
+                                          className="w-4 h-4"
+                                        />
+                                      ) : (
+                                        <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400" />
+                                      )}
+                                    </span>
+                                    <input
+                                      id={`edit-review-social-url-${rev.id}`}
+                                      type="text"
+                                      inputMode="url"
+                                      maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
+                                      value={editReviewSocialUrlInput}
+                                      onChange={(e) => setEditReviewSocialUrlInput(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleAddEditReviewSocialLinkChip(rev.id);
+                                        }
+                                      }}
+                                      placeholder="https://... (Yeni bağlantı ekleyin)"
+                                      className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                                     />
-                                  ) : (
-                                    <Globe className="w-4 h-4 text-slate-400 dark:text-zinc-400" />
-                                  )}
-                                </span>
-                                <input
-                                  id={`edit-review-social-url-${rev.id}`}
-                                  type="text"
-                                  inputMode="url"
-                                  maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
-                                  value={editReviewSocialUrlInput}
-                                  onChange={(e) => setEditReviewSocialUrlInput(e.target.value)}
-                                  placeholder="https://... (Boş bırakırsanız kaldırılır)"
-                                  className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-base sm:text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                                />
-                              </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddEditReviewSocialLinkChip(rev.id)}
+                                    disabled={!editReviewSocialUrlInput.trim()}
+                                    className="min-h-[40px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-[var(--app-surface-subtle)] disabled:opacity-45 shrink-0 inline-flex items-center gap-1"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Ekle</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
                             {editReviewError && (
                               <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
@@ -2379,7 +2659,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                             )}
                             <span className="text-xs text-slate-400 dark:text-zinc-500">·</span>
                             <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
-                              {rev.authorName}
+                              {maskAuthorName(rev.authorName)}
                               {actor && rev.ownerId === actor.uid ? ' (Siz)' : ''}
                             </span>
                             <span className="text-xs text-slate-400 dark:text-zinc-500">·</span>
@@ -2414,58 +2694,70 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           </div>
                         </div>
 
-                        <p className="text-sm text-slate-700 dark:text-zinc-200 leading-relaxed whitespace-pre-line">
-                          {rev.comment}
-                        </p>
+                        <LinkifiedText
+                          text={rev.comment}
+                          className="text-sm text-slate-700 dark:text-zinc-200 leading-relaxed whitespace-pre-line break-words"
+                        />
 
-                        {rev.socialUrl && /^https?:\/\//i.test(rev.socialUrl) && (
-                          <div className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <a
-                                href={rev.socialUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={
-                                  getPromoPlatformLabel(rev.socialUrl)
-                                    ? `${getPromoPlatformLabel(rev.socialUrl)} bağlantısını aç`
-                                    : 'Web bağlantısını aç'
-                                }
-                                aria-label={
-                                  getPromoPlatformLabel(rev.socialUrl)
-                                    ? `${getPromoPlatformLabel(rev.socialUrl)} bağlantısını aç`
-                                    : 'Web bağlantısını aç'
-                                }
-                                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)] shrink-0"
-                              >
-                                <PromoPlatformIcon url={rev.socialUrl} className="w-4 h-4" />
-                              </a>
-                              <div className="min-w-0">
-                                <p className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100 truncate">
-                                  {getPromoPlatformLabel(rev.socialUrl) || 'Web Bağlantısı'}
-                                </p>
-                                <a
-                                  href={rev.socialUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline max-w-full truncate"
+                        {getReviewSocialUrls(rev).length > 0 && (
+                          <div className="space-y-1.5">
+                            {getReviewSocialUrls(rev).map((revSocialUrl, linkIdx) => {
+                              const linkCopyId = `review-${rev.id}-${linkIdx}`;
+                              const platformLabel = getPromoPlatformLabel(revSocialUrl);
+                              return (
+                                <div
+                                  key={linkCopyId}
+                                  className="rounded-xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] px-3 py-2 flex items-center justify-between gap-2"
                                 >
-                                  <span className="truncate">{rev.socialUrl}</span>
-                                  <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
-                                </a>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyPromoUrl(`review-${rev.id}`, rev.socialUrl!)}
-                              aria-label="Yorum sosyal medya linkini kopyala"
-                              className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)] shrink-0"
-                            >
-                              {copiedPromoLinkId === `review-${rev.id}` ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <a
+                                      href={revSocialUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={
+                                        platformLabel
+                                          ? `${platformLabel} bağlantısını aç`
+                                          : 'Web bağlantısını aç'
+                                      }
+                                      aria-label={
+                                        platformLabel
+                                          ? `${platformLabel} bağlantısını aç`
+                                          : 'Web bağlantısını aç'
+                                      }
+                                      className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)] shrink-0"
+                                    >
+                                      <PromoPlatformIcon url={revSocialUrl} className="w-4 h-4" />
+                                    </a>
+                                    <div className="min-w-0">
+                                      <p className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100 truncate">
+                                        {platformLabel || 'Web Bağlantısı'}
+                                      </p>
+                                      <a
+                                        href={revSocialUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline max-w-full truncate"
+                                      >
+                                        <span className="truncate">{revSocialUrl}</span>
+                                        <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                                      </a>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyPromoUrl(linkCopyId, revSocialUrl)}
+                                    aria-label="Yorum sosyal medya linkini kopyala"
+                                    className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg bg-[var(--app-surface)] border border-[var(--app-border)] text-slate-600 dark:text-zinc-300 hover:bg-[var(--app-surface-subtle)] shrink-0"
+                                  >
+                                    {copiedPromoLinkId === linkCopyId ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
 

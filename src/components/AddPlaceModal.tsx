@@ -26,6 +26,7 @@ import { formatFriendlyFirestoreError } from '../lib/firebase';
 import {
   extractPromoLinkInput,
   extractSharedMapsInput,
+  maskAuthorName,
   resolveGoogleMapsLink,
 } from '../lib/mapsLink';
 import { fetchPlaceAutoFill, type AutoFillPlaceCandidate, type AutoFillProvider } from '../lib/placeAutoFill';
@@ -1307,7 +1308,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                             <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
                               {getCategoryLabel(place.category)}
                               {place.locationArea ? ` · ${place.locationArea}` : ''}
-                              {' · '}Ekleyen: {place.authorName}
+                              {' · '}Ekleyen: {maskAuthorName(place.authorName)}
                             </p>
                             <p
                               className={`text-[11px] font-medium mt-0.5 ${

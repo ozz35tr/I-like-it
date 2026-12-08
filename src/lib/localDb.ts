@@ -11,7 +11,12 @@ import {
   normalizeCategory,
   normalizeCuisineTags,
 } from './tursoService';
-import { extractPromoLinkInput } from './mapsLink';
+import {
+  extractAllUrlsFromText,
+  extractPromoLinkInput,
+  isInstagramUrl,
+  normalizeLinkDedupeKey,
+} from './mapsLink';
 
 export interface LegacyLocalPlace {
   id: string;
@@ -201,50 +206,102 @@ function normalizePriceRating(raw: unknown): 1 | 2 | 3 | 4 | 5 | undefined {
 class LocalValidationError extends Error {}
 
 function normalizePromoUrlKey(url: string): string {
-  return url.trim().replace(/\/+$/, '').toLowerCase();
+  return normalizeLinkDedupeKey(url);
 }
 
-function normalizeLocalReviewSocialUrl(raw: unknown): string {
-  if (raw === undefined || raw === null) return '';
-  if (typeof raw !== 'string') {
-    throw new LocalValidationError('Geçersiz sosyal medya bağlantısı.');
+function normalizeLocalReviewSocialUrls(
+  rawSocialUrls: unknown,
+  rawLegacySocialUrl?: unknown
+): string[] {
+  const candidates: string[] = [];
+  if (Array.isArray(rawSocialUrls)) {
+    for (const item of rawSocialUrls) {
+      if (typeof item !== 'string') {
+        throw new LocalValidationError('Geçersiz sosyal medya bağlantısı.');
+      }
+      if (item.trim()) candidates.push(item.trim());
+    }
   }
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  const { url } = extractPromoLinkInput(trimmed);
-  if (!url) {
-    throw new LocalValidationError(
-      'Geçerli bir sosyal medya veya web bağlantısı girin (https://... veya http://...).'
-    );
+  if (rawLegacySocialUrl !== undefined && rawLegacySocialUrl !== null) {
+    if (typeof rawLegacySocialUrl !== 'string') {
+      throw new LocalValidationError('Geçersiz sosyal medya bağlantısı.');
+    }
+    if (rawLegacySocialUrl.trim()) candidates.push(rawLegacySocialUrl.trim());
   }
-  return url;
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of candidates) {
+    const { url } = extractPromoLinkInput(raw);
+    if (!url) {
+      throw new LocalValidationError(
+        'Geçerli bir sosyal medya veya web bağlantısı girin (https://... veya http://...).'
+      );
+    }
+    const key = normalizeLinkDedupeKey(url);
+    if (seen.has(key)) {
+      if (Array.isArray(rawSocialUrls)) {
+        throw new LocalValidationError('Aynı bağlantıyı birden fazla kez ekleyemezsiniz.');
+      }
+      continue;
+    }
+    seen.add(key);
+    out.push(url);
+    if (out.length > STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS) {
+      throw new LocalValidationError(
+        `Bir yoruma en fazla ${STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS} bağlantı eklenebilir.`
+      );
+    }
+  }
+  return out;
 }
 
-function assertNoLocalDuplicateSocialUrl(
+function assertNoLocalDuplicatePlaceLinks(
   place: PlaceItem,
   existingReviews: ReviewItem[],
-  cleanSocialUrl: string,
+  socialUrls: string[],
+  commentText: string,
   excludeReviewId?: string
 ): void {
-  if (!cleanSocialUrl) return;
-  const targetKey = normalizePromoUrlKey(cleanSocialUrl);
+  const commentUrls = extractAllUrlsFromText(commentText);
+  const candidateUrls = [...socialUrls, ...commentUrls];
+  if (candidateUrls.length === 0) return;
+
+  const candidateKeys = new Set(candidateUrls.map((u) => normalizeLinkDedupeKey(u)).filter(Boolean));
+  if (candidateKeys.size === 0) return;
 
   const placeUrls = [
     ...(place.promoUrl ? [place.promoUrl] : []),
     ...((place.promoLinks || []).map((item) => item.url) || []),
   ];
-  if (placeUrls.some((u) => normalizePromoUrlKey(u) === targetKey)) {
-    throw new LocalValidationError('Bu sosyal medya linki bu mekân kartında zaten kayıtlı.');
+  if (placeUrls.some((u) => candidateKeys.has(normalizeLinkDedupeKey(u)))) {
+    throw new LocalValidationError('Bu link bu mekân kartında zaten kayıtlı.');
   }
 
   for (const rev of existingReviews) {
     if (excludeReviewId && rev.id === excludeReviewId) continue;
-    if (rev.socialUrl && normalizePromoUrlKey(rev.socialUrl) === targetKey) {
+    const revLinks = [
+      ...(rev.socialUrls || []),
+      ...(rev.socialUrl ? [rev.socialUrl] : []),
+      ...extractAllUrlsFromText(rev.comment),
+    ];
+    if (revLinks.some((u) => candidateKeys.has(normalizeLinkDedupeKey(u)))) {
       throw new LocalValidationError(
-        'Bu sosyal medya linki bu mekânın başka bir yorumunda zaten paylaşılmış.'
+        'Bu link bu mekânın başka bir yorumunda zaten paylaşılmış.'
       );
     }
   }
+}
+
+function computeLocalHasInstagram(place: PlaceItem, reviews: ReviewItem[]): boolean {
+  if (isInstagramUrl(place.promoUrl)) return true;
+  if ((place.promoLinks || []).some((l) => isInstagramUrl(l.url))) return true;
+  return reviews.some(
+    (r) =>
+      isInstagramUrl(r.socialUrl) ||
+      (r.socialUrls || []).some((u) => isInstagramUrl(u)) ||
+      extractAllUrlsFromText(r.comment).some((u) => isInstagramUrl(u))
+  );
 }
 
 function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
@@ -373,6 +430,9 @@ function normalizePlace(raw: Partial<PlaceItem> & { id: string }): PlaceItem {
         ? raw.hiddenByCount
         : 0,
     hasReceipt: raw.hasReceipt === true,
+    hasInstagramLink:
+      raw.hasInstagramLink === true ||
+      normalizedPromoLinks.some((item) => isInstagramUrl(item.url)),
     likeCount:
       typeof raw.likeCount === 'number' && Number.isFinite(raw.likeCount)
         ? Math.max(0, Math.floor(raw.likeCount))
@@ -401,10 +461,23 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
     typeof raw.receiptNote === 'string'
       ? raw.receiptNote.trim().slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX)
       : '';
-  const socialUrl =
-    typeof raw.socialUrl === 'string' && raw.socialUrl.trim()
-      ? extractPromoLinkInput(raw.socialUrl).url || ''
-      : '';
+  const socialUrls: string[] = [];
+  const seenSocial = new Set<string>();
+  const rawSocialList = [
+    ...(Array.isArray(raw.socialUrls) ? raw.socialUrls : []),
+    ...(typeof raw.socialUrl === 'string' ? [raw.socialUrl] : []),
+  ];
+  for (const item of rawSocialList) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    const { url } = extractPromoLinkInput(item);
+    if (!url) continue;
+    const key = normalizeLinkDedupeKey(url);
+    if (seenSocial.has(key)) continue;
+    seenSocial.add(key);
+    socialUrls.push(url);
+    if (socialUrls.length >= STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS) break;
+  }
+  const socialUrl = socialUrls[0] || '';
 
   return {
     id: raw.id,
@@ -423,6 +496,7 @@ function normalizeReview(raw: Partial<ReviewItem> & { id: string; placeId: strin
     ...(receiptImage ? { receiptImage } : {}),
     ...(receiptNote ? { receiptNote } : {}),
     ...(socialUrl ? { socialUrl } : {}),
+    ...(socialUrls.length > 0 ? { socialUrls } : {}),
     likeCount:
       typeof raw.likeCount === 'number' && Number.isFinite(raw.likeCount)
         ? Math.max(0, Math.floor(raw.likeCount))
@@ -534,6 +608,7 @@ export async function createLocalPlaceWithInitialReview(input: {
   receiptImage?: string;
   receiptNote?: string;
   initialSocialUrl?: string;
+  initialSocialUrls?: string[];
 }): Promise<string> {
   const placeId = generateId();
   const now = Date.now();
@@ -600,6 +675,7 @@ export async function createLocalPlaceWithInitialReview(input: {
       visitorCount: 0,
       hiddenByCount: 0,
       hasReceipt: false,
+      hasInstagramLink: Boolean(cleanPromoUrl && isInstagramUrl(cleanPromoUrl)),
       likeCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -624,15 +700,14 @@ export async function createLocalPlaceWithInitialReview(input: {
   const rating: 1 | 2 | 3 | 4 | 5 = input.initialRating || 5;
   const priceRating = normalizePriceRating(input.initialPriceRating);
   const finalComment = cleanComment.length >= STORAGE_LIMITS.COMMENT_MIN ? cleanComment : 'Ziyaret notu';
-  const rawInitialSocial =
-    typeof input.initialSocialUrl === 'string' && input.initialSocialUrl.trim()
-      ? extractPromoLinkInput(input.initialSocialUrl).url || ''
-      : '';
-  const cleanInitialSocialUrl =
-    rawInitialSocial &&
-    (!cleanPromoUrl || normalizePromoUrlKey(rawInitialSocial) !== normalizePromoUrlKey(cleanPromoUrl))
-      ? rawInitialSocial
-      : '';
+  const rawInitialSocials = normalizeLocalReviewSocialUrls(
+    input.initialSocialUrls,
+    input.initialSocialUrl
+  );
+  const cleanInitialSocials = rawInitialSocials.filter(
+    (u) => !cleanPromoUrl || normalizePromoUrlKey(u) !== normalizePromoUrlKey(cleanPromoUrl)
+  );
+  const cleanInitialSocialUrl = cleanInitialSocials[0] || '';
 
   const review: ReviewItem = {
     id: reviewId,
@@ -646,6 +721,7 @@ export async function createLocalPlaceWithInitialReview(input: {
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
     ...(cleanInitialSocialUrl ? { socialUrl: cleanInitialSocialUrl } : {}),
+    ...(cleanInitialSocials.length > 0 ? { socialUrls: cleanInitialSocials } : {}),
     likeCount: 0,
     createdAt: now,
     updatedAt: now,
@@ -693,6 +769,10 @@ export async function createLocalPlaceWithInitialReview(input: {
     visitorCount: 1,
     hiddenByCount: 0,
     hasReceipt: aggs.hasReceipt,
+    hasInstagramLink:
+      Boolean(cleanPromoUrl && isInstagramUrl(cleanPromoUrl)) ||
+      cleanInitialSocials.some((u) => isInstagramUrl(u)) ||
+      extractAllUrlsFromText(finalComment).some((u) => isInstagramUrl(u)),
     likeCount: aggs.likeCount,
     createdAt: now,
     updatedAt: now,
@@ -766,12 +846,29 @@ export async function updateLocalPlacePromoUrl(
 ): Promise<void> {
   const cleanPromoUrl = promoUrl.trim().slice(0, STORAGE_LIMITS.PROMO_URL_MAX);
   const now = Date.now();
-  const normalizeUrlKey = (u: string) => u.trim().replace(/\/+$/, '').toLowerCase();
+  const normalizeUrlKey = (u: string) => normalizeLinkDedupeKey(u);
 
-  const applyPromoUpdate = (place: PlaceItem): PlaceItem => {
+  const applyPromoUpdate = (place: PlaceItem, placeReviews: ReviewItem[]): PlaceItem => {
     const existingLinks = [...(place.promoLinks || [])];
     const linkId = options?.linkId?.trim() || '';
     const action = options?.action || '';
+
+    const assertCardNotInReviews = (candidateUrl: string) => {
+      const targetKey = normalizeUrlKey(candidateUrl);
+      if (!targetKey) return;
+      for (const rev of placeReviews) {
+        const revLinks = [
+          ...(rev.socialUrls || []),
+          ...(rev.socialUrl ? [rev.socialUrl] : []),
+          ...extractAllUrlsFromText(rev.comment),
+        ];
+        if (revLinks.some((u) => normalizeUrlKey(u) === targetKey)) {
+          throw new LocalValidationError(
+            'Bu sosyal medya linki bu mekânın yorumlarında zaten paylaşılmış.'
+          );
+        }
+      }
+    };
 
     if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
       if (existingLinks.length > 0) {
@@ -781,6 +878,7 @@ export async function updateLocalPlacePromoUrl(
         throw new Error('Sosyal medya linki yalnızca kart sahibi tarafından kendi kartına eklenebilir.');
       }
       if (!cleanPromoUrl) throw new Error('Lütfen eklemek için geçerli bir sosyal medya linki girin.');
+      assertCardNotInReviews(cleanPromoUrl);
       existingLinks.push({
         id: generateId(),
         url: cleanPromoUrl,
@@ -806,6 +904,7 @@ export async function updateLocalPlacePromoUrl(
         if (existingLinks.some((item, idx) => idx !== targetIdx && normalizeUrlKey(item.url) === key)) {
           throw new Error('Bu sosyal medya linki zaten eklenmiş.');
         }
+        assertCardNotInReviews(cleanPromoUrl);
         existingLinks[targetIdx] = {
           ...existingLinks[targetIdx],
           url: cleanPromoUrl,
@@ -814,32 +913,41 @@ export async function updateLocalPlacePromoUrl(
       }
     }
 
-    return {
+    const updatedPlace: PlaceItem = {
       ...place,
       promoLinks: existingLinks,
       promoUrl: existingLinks[0]?.url || '',
       promoUrlOwnerId: existingLinks[0]?.ownerId || '',
       updatedAt: now,
     };
+    updatedPlace.hasInstagramLink = computeLocalHasInstagram(updatedPlace, placeReviews);
+    return updatedPlace;
   };
 
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_PLACES, 'readwrite');
+      const tx = db.transaction([STORE_PLACES, STORE_REVIEWS], 'readwrite');
       const store = tx.objectStore(STORE_PLACES);
+      const revStore = tx.objectStore(STORE_REVIEWS);
       const getReq = store.get(placeId);
+      const revReq = revStore.index('placeId').getAll(placeId);
       getReq.onsuccess = () => {
         const existing = getReq.result as (Partial<PlaceItem> & { id: string }) | undefined;
         if (!existing) {
           reject(new Error('Mekan bulunamadı.'));
           return;
         }
-        try {
-          store.put(applyPromoUpdate(normalizePlace(existing)));
-        } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
+        revReq.onsuccess = () => {
+          const placeReviews = ((revReq.result || []) as Array<
+            Partial<ReviewItem> & { id: string; placeId: string }
+          >).map(normalizeReview);
+          try {
+            store.put(applyPromoUpdate(normalizePlace(existing), placeReviews));
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        };
       };
       getReq.onerror = () => reject(getReq.error || new Error('Mekan güncellenemedi.'));
       tx.oncomplete = () => resolve();
@@ -848,17 +956,19 @@ export async function updateLocalPlacePromoUrl(
     });
   } catch (err) {
     if (
-      err instanceof Error &&
-      (err.message === 'Mekan bulunamadı.' ||
-        err.message.includes('sosyal medya') ||
-        err.message.includes('zaten eklenmiş'))
+      err instanceof LocalValidationError ||
+      (err instanceof Error &&
+        (err.message === 'Mekan bulunamadı.' ||
+          err.message.includes('sosyal medya') ||
+          err.message.includes('zaten')))
     ) {
       throw err;
     }
     const data = readFallbackStore();
     const idx = data.places.findIndex((p) => p.id === placeId);
     if (idx === -1) throw new Error('Mekan bulunamadı.');
-    data.places[idx] = applyPromoUpdate(normalizePlace(data.places[idx]));
+    const placeReviews = data.reviews.filter((r) => r.placeId === placeId).map(normalizeReview);
+    data.places[idx] = applyPromoUpdate(normalizePlace(data.places[idx]), placeReviews);
     writeFallbackStore(data);
   }
 
@@ -1044,6 +1154,7 @@ export async function addLocalReviewToPlace(input: {
   receiptImage?: string;
   receiptNote?: string;
   socialUrl?: string;
+  socialUrls?: string[];
 }): Promise<void> {
   const now = Date.now();
   const cleanComment = input.comment.trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
@@ -1058,7 +1169,8 @@ export async function addLocalReviewToPlace(input: {
   const cleanReceiptNote = (input.receiptNote || '')
     .trim()
     .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
-  const cleanSocialUrl = normalizeLocalReviewSocialUrl(input.socialUrl);
+  const cleanSocialUrls = normalizeLocalReviewSocialUrls(input.socialUrls, input.socialUrl);
+  const cleanSocialUrl = cleanSocialUrls[0] || '';
 
   const review: ReviewItem = {
     id: generateId(),
@@ -1072,6 +1184,7 @@ export async function addLocalReviewToPlace(input: {
     ...(cleanReceiptImage ? { receiptImage: cleanReceiptImage } : {}),
     ...(cleanReceiptNote ? { receiptNote: cleanReceiptNote } : {}),
     ...(cleanSocialUrl ? { socialUrl: cleanSocialUrl } : {}),
+    ...(cleanSocialUrls.length > 0 ? { socialUrls: cleanSocialUrls } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -1099,7 +1212,7 @@ export async function addLocalReviewToPlace(input: {
           const place = normalizePlace(existing);
           const existingReviews = allRaw.map(normalizeReview);
           try {
-            assertNoLocalDuplicateSocialUrl(place, existingReviews, cleanSocialUrl);
+            assertNoLocalDuplicatePlaceLinks(place, existingReviews, cleanSocialUrls, cleanComment);
           } catch (dupErr) {
             reject(dupErr);
             return;
@@ -1115,6 +1228,7 @@ export async function addLocalReviewToPlace(input: {
           place.avgPriceRating = aggs.avgPriceRating;
           place.visitorCount = aggs.visitorCount;
           place.hasReceipt = aggs.hasReceipt;
+          place.hasInstagramLink = computeLocalHasInstagram(place, allReviews);
           place.latestComment = cleanComment || aggs.latestComment;
           place.coverImage = place.coverImage || aggs.coverImage;
           place.visitStatus = 'visited';
@@ -1138,11 +1252,13 @@ export async function addLocalReviewToPlace(input: {
     const existingReviews = data.reviews
       .filter((r) => r.placeId === input.placeId)
       .map(normalizeReview);
-    assertNoLocalDuplicateSocialUrl(place, existingReviews, cleanSocialUrl);
-    const aggs = computeReviewAggregates([review, ...existingReviews], place.coverImage);
+    assertNoLocalDuplicatePlaceLinks(place, existingReviews, cleanSocialUrls, cleanComment);
+    const allReviews = [review, ...existingReviews];
+    const aggs = computeReviewAggregates(allReviews, place.coverImage);
     data.places[idx] = {
       ...place,
       ...aggs,
+      hasInstagramLink: computeLocalHasInstagram(place, allReviews),
       latestComment: cleanComment || aggs.latestComment,
       coverImage: place.coverImage || aggs.coverImage,
       visitStatus: 'visited',
@@ -1165,6 +1281,7 @@ export async function updateLocalReviewInPlace(input: {
   receiptImage?: string;
   receiptNote?: string;
   socialUrl?: string;
+  socialUrls?: string[];
 }): Promise<void> {
   const now = Date.now();
   const cleanComment = input.comment.trim().slice(0, STORAGE_LIMITS.COMMENT_MAX);
@@ -1179,7 +1296,8 @@ export async function updateLocalReviewInPlace(input: {
   const cleanReceiptNote = (input.receiptNote || '')
     .trim()
     .slice(0, STORAGE_LIMITS.RECEIPT_NOTE_MAX);
-  const cleanSocialUrl = normalizeLocalReviewSocialUrl(input.socialUrl);
+  const cleanSocialUrls = normalizeLocalReviewSocialUrls(input.socialUrls, input.socialUrl);
+  const cleanSocialUrl = cleanSocialUrls[0] || '';
 
   const patchReview = (r: ReviewItem): ReviewItem => {
     const next: ReviewItem = {
@@ -1197,6 +1315,8 @@ export async function updateLocalReviewInPlace(input: {
     else delete next.receiptNote;
     if (cleanSocialUrl) next.socialUrl = cleanSocialUrl;
     else delete next.socialUrl;
+    if (cleanSocialUrls.length > 0) next.socialUrls = cleanSocialUrls;
+    else delete next.socialUrls;
     return next;
   };
 
@@ -1219,10 +1339,11 @@ export async function updateLocalReviewInPlace(input: {
           const place = existing ? normalizePlace(existing) : null;
           if (place) {
             try {
-              assertNoLocalDuplicateSocialUrl(
+              assertNoLocalDuplicatePlaceLinks(
                 place,
                 existingReviews,
-                cleanSocialUrl,
+                cleanSocialUrls,
+                cleanComment,
                 input.reviewId
               );
             } catch (dupErr) {
@@ -1243,6 +1364,7 @@ export async function updateLocalReviewInPlace(input: {
             placeStore.put({
               ...place,
               ...aggs,
+              hasInstagramLink: computeLocalHasInstagram(place, updatedReviews),
               updatedAt: now,
             });
           }
@@ -1262,7 +1384,13 @@ export async function updateLocalReviewInPlace(input: {
       .filter((r) => r.placeId === input.placeId)
       .map(normalizeReview);
     if (place) {
-      assertNoLocalDuplicateSocialUrl(place, placeReviews, cleanSocialUrl, input.reviewId);
+      assertNoLocalDuplicatePlaceLinks(
+        place,
+        placeReviews,
+        cleanSocialUrls,
+        cleanComment,
+        input.reviewId
+      );
     }
 
     data.reviews = data.reviews.map((r) =>
@@ -1274,7 +1402,12 @@ export async function updateLocalReviewInPlace(input: {
       .sort((a, b) => b.createdAt - a.createdAt);
     if (idx !== -1 && place) {
       const aggs = computeReviewAggregates(updatedReviews);
-      data.places[idx] = { ...place, ...aggs, updatedAt: now };
+      data.places[idx] = {
+        ...place,
+        ...aggs,
+        hasInstagramLink: computeLocalHasInstagram(place, updatedReviews),
+        updatedAt: now,
+      };
     }
     writeFallbackStore(data);
   }
@@ -1307,7 +1440,12 @@ export async function deleteLocalReviewFromPlace(placeId: string, reviewId: stri
           if (existing) {
             const place = normalizePlace(existing);
             const aggs = computeReviewAggregates(remaining, place.coverImage);
-            placeStore.put({ ...place, ...aggs, updatedAt: Date.now() });
+            placeStore.put({
+              ...place,
+              ...aggs,
+              hasInstagramLink: computeLocalHasInstagram(place, remaining),
+              updatedAt: Date.now(),
+            });
           }
         };
       };
@@ -1327,7 +1465,12 @@ export async function deleteLocalReviewFromPlace(placeId: string, reviewId: stri
     if (idx !== -1) {
       const place = normalizePlace(data.places[idx]);
       const aggs = computeReviewAggregates(remaining, place.coverImage);
-      data.places[idx] = { ...place, ...aggs, updatedAt: Date.now() };
+      data.places[idx] = {
+        ...place,
+        ...aggs,
+        hasInstagramLink: computeLocalHasInstagram(place, remaining),
+        updatedAt: Date.now(),
+      };
     }
     writeFallbackStore(data);
   }
@@ -1485,6 +1628,7 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
       comment: string;
       photos: string[];
       socialUrl?: string;
+      socialUrls?: string[];
     }>
   >();
 
@@ -1493,10 +1637,22 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
       if (r && typeof r.placeId === 'string' && typeof r.comment === 'string') {
         const list = reviewsByPlace.get(r.placeId) || [];
         const priceRating = normalizePriceRating(r.priceRating);
-        const socialUrl =
-          typeof r.socialUrl === 'string' && r.socialUrl.trim()
-            ? extractPromoLinkInput(r.socialUrl).url || ''
-            : '';
+        const socialUrls: string[] = [];
+        const seenR = new Set<string>();
+        const rawList = [
+          ...(Array.isArray(r.socialUrls) ? r.socialUrls : []),
+          ...(typeof r.socialUrl === 'string' ? [r.socialUrl] : []),
+        ];
+        for (const item of rawList) {
+          if (typeof item !== 'string' || !item.trim()) continue;
+          const u = extractPromoLinkInput(item).url || '';
+          if (!u) continue;
+          const k = normalizeLinkDedupeKey(u);
+          if (seenR.has(k)) continue;
+          seenR.add(k);
+          socialUrls.push(u);
+          if (socialUrls.length >= STORAGE_LIMITS.MAX_REVIEW_SOCIAL_LINKS) break;
+        }
         list.push({
           rating:
             r.rating === 1 || r.rating === 2 || r.rating === 3 || r.rating === 4 || r.rating === 5
@@ -1505,7 +1661,8 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
           ...(priceRating ? { priceRating } : {}),
           comment: r.comment,
           photos: Array.isArray(r.photos) ? r.photos.slice(0, STORAGE_LIMITS.MAX_PHOTOS) : [],
-          ...(socialUrl ? { socialUrl } : {}),
+          ...(socialUrls[0] ? { socialUrl: socialUrls[0] } : {}),
+          ...(socialUrls.length > 0 ? { socialUrls } : {}),
         });
         reviewsByPlace.set(r.placeId, list);
       }
@@ -1540,11 +1697,14 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
     const seenSocialKeys = new Set<string>();
     const cardPromo = typeof p.promoUrl === 'string' ? extractPromoLinkInput(p.promoUrl).url || '' : '';
     if (cardPromo) seenSocialKeys.add(normalizePromoUrlKey(cardPromo));
-    const firstSocial =
-      firstRev?.socialUrl && !seenSocialKeys.has(normalizePromoUrlKey(firstRev.socialUrl))
-        ? firstRev.socialUrl
-        : '';
-    if (firstSocial) seenSocialKeys.add(normalizePromoUrlKey(firstSocial));
+    const firstSocials = (firstRev?.socialUrls || (firstRev?.socialUrl ? [firstRev.socialUrl] : [])).filter(
+      (u) => {
+        const k = normalizePromoUrlKey(u);
+        if (!k || seenSocialKeys.has(k)) return false;
+        seenSocialKeys.add(k);
+        return true;
+      }
+    );
 
     const placeId = await createLocalPlaceWithInitialReview({
       name: p.name,
@@ -1561,15 +1721,18 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
       initialPriceRating: isWishlist ? undefined : derivedPriceRating,
       initialComment: isWishlist ? comment : comment.length >= 2 ? comment : 'Ziyaret notu',
       photos: firstRev?.photos || (p.coverImage ? [p.coverImage] : []),
-      initialSocialUrl: firstSocial,
+      initialSocialUrls: firstSocials,
     });
 
     for (const extraRev of relatedReviews.slice(1)) {
-      const extraSocial =
-        extraRev.socialUrl && !seenSocialKeys.has(normalizePromoUrlKey(extraRev.socialUrl))
-          ? extraRev.socialUrl
-          : '';
-      if (extraSocial) seenSocialKeys.add(normalizePromoUrlKey(extraSocial));
+      const extraSocials = (
+        extraRev.socialUrls || (extraRev.socialUrl ? [extraRev.socialUrl] : [])
+      ).filter((u) => {
+        const k = normalizePromoUrlKey(u);
+        if (!k || seenSocialKeys.has(k)) return false;
+        seenSocialKeys.add(k);
+        return true;
+      });
 
       await addLocalReviewToPlace({
         placeId,
@@ -1577,7 +1740,7 @@ export async function importBackupToLocal(jsonText: string): Promise<number> {
         priceRating: extraRev.priceRating,
         comment: extraRev.comment.trim().length >= 2 ? extraRev.comment : 'Ziyaret notu',
         photos: extraRev.photos,
-        ...(extraSocial ? { socialUrl: extraSocial } : {}),
+        ...(extraSocials.length > 0 ? { socialUrls: extraSocials } : {}),
       });
     }
     imported += 1;

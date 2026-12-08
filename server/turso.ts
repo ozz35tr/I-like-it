@@ -90,6 +90,7 @@ const SCHEMA_STATEMENTS = [
     price_rating_sum REAL NOT NULL DEFAULT 0,
     visitor_count INTEGER NOT NULL DEFAULT 0,
     has_receipt INTEGER NOT NULL DEFAULT 0,
+    has_instagram INTEGER NOT NULL DEFAULT 0,
     like_count INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -108,6 +109,7 @@ const SCHEMA_STATEMENTS = [
     receipt_image TEXT NOT NULL DEFAULT '',
     receipt_note TEXT NOT NULL DEFAULT '',
     social_url TEXT NOT NULL DEFAULT '',
+    social_urls_json TEXT NOT NULL DEFAULT '[]',
     like_count INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -154,6 +156,7 @@ const SCHEMA_STATEMENTS = [
     cover_image TEXT NOT NULL DEFAULT '',
     cover_image_owner_id TEXT NOT NULL DEFAULT '',
     latest_comment TEXT NOT NULL DEFAULT '',
+    has_instagram INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, place_id)
@@ -203,14 +206,73 @@ export async function ensureTursoSchema(): Promise<Client> {
             });
           }
         }
+        const addedPlacesHasInstagram = !placesColNames.has('has_instagram');
+        const addedWishlistHasInstagram = !wishlistColNames.has('has_instagram');
+        if (addedPlacesHasInstagram) {
+          alterStmts.push({
+            sql: `ALTER TABLE places ADD COLUMN has_instagram INTEGER NOT NULL DEFAULT 0`,
+            args: [],
+          });
+        }
+        if (addedWishlistHasInstagram) {
+          alterStmts.push({
+            sql: `ALTER TABLE user_wishlist ADD COLUMN has_instagram INTEGER NOT NULL DEFAULT 0`,
+            args: [],
+          });
+        }
         if (!reviewsColNames.has('social_url')) {
           alterStmts.push({
             sql: `ALTER TABLE reviews ADD COLUMN social_url TEXT NOT NULL DEFAULT ''`,
             args: [],
           });
         }
+        if (!reviewsColNames.has('social_urls_json')) {
+          alterStmts.push({
+            sql: `ALTER TABLE reviews ADD COLUMN social_urls_json TEXT NOT NULL DEFAULT '[]'`,
+            args: [],
+          });
+        }
         if (alterStmts.length > 0) {
           await client.batch(alterStmts, 'write');
+        }
+
+        const backfillStmts = [];
+        if (addedPlacesHasInstagram) {
+          backfillStmts.push({
+            sql: `UPDATE places
+                  SET has_instagram = 1
+                  WHERE LOWER(promo_url) LIKE '%instagram.%'
+                     OR LOWER(promo_url) LIKE '%instagr.am%'
+                     OR LOWER(promo_links_json) LIKE '%instagram.%'
+                     OR LOWER(promo_links_json) LIKE '%instagr.am%'
+                     OR EXISTS (
+                       SELECT 1 FROM reviews r
+                       WHERE r.place_id = places.id
+                         AND (
+                           LOWER(r.social_url) LIKE '%instagram.%'
+                           OR LOWER(r.social_url) LIKE '%instagr.am%'
+                           OR LOWER(r.social_urls_json) LIKE '%instagram.%'
+                           OR LOWER(r.social_urls_json) LIKE '%instagr.am%'
+                           OR LOWER(r.comment) LIKE '%instagram.%'
+                           OR LOWER(r.comment) LIKE '%instagr.am%'
+                         )
+                     )`,
+            args: [],
+          });
+        }
+        if (addedWishlistHasInstagram) {
+          backfillStmts.push({
+            sql: `UPDATE user_wishlist
+                  SET has_instagram = 1
+                  WHERE LOWER(promo_url) LIKE '%instagram.%'
+                     OR LOWER(promo_url) LIKE '%instagr.am%'
+                     OR LOWER(promo_links_json) LIKE '%instagram.%'
+                     OR LOWER(promo_links_json) LIKE '%instagr.am%'`,
+            args: [],
+          });
+        }
+        if (backfillStmts.length > 0) {
+          await client.batch(backfillStmts, 'write');
         }
       } catch (err) {
         globalForTurso._tursoSchemaPromise = undefined;

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { PriceRatingDisplay } from './PriceRating';
 import { PromoPlatformIcon } from './PromoPlatformIcon';
-import { formatDistanceLabel, getPromoPlatformLabel } from '../lib/mapsLink';
+import { formatDistanceLabel, getPromoPlatformLabel, maskAuthorName } from '../lib/mapsLink';
 import { isLocalDeviceRecord, type CloudActor } from '../lib/placeRepository';
 import { getCategoryLabel, type PlaceCategory, type PlaceItem } from '../types/place';
 
@@ -469,7 +469,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
         {/* Author, Visitor & Favorite Count */}
         <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
           <p className="truncate min-w-0">
-            Ekleyen: {place.authorName}
+            Ekleyen: {maskAuthorName(place.authorName)}
             {actor && place.ownerId === actor.uid ? ' (Siz)' : ''}
             {actor && place.ownerId !== actor.uid && isMyReviewed && (
               <span className="text-emerald-800 dark:text-emerald-400 font-semibold">

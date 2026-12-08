@@ -410,4 +410,75 @@ export function extractPromoLinkInput(rawText: string): {
   return { url: null, platform: null, kind: null };
 }
 
+export function maskAuthorName(name: string | null | undefined): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return 'K***';
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'K***';
 
+  return words
+    .map((word) => {
+      const chars = Array.from(word);
+      if (chars.length <= 1) return `${chars[0]}**`;
+      if (chars.length <= 3) return `${chars[0]}${'*'.repeat(chars.length - 1)}`;
+      return `${chars.slice(0, 2).join('')}${'*'.repeat(Math.min(chars.length - 2, 4))}`;
+    })
+    .join(' ');
+}
+
+export function isInstagramUrl(urlString: string | null | undefined): boolean {
+  const trimmed = (urlString || '').trim();
+  if (!trimmed) return false;
+  return getPromoPlatformKind(trimmed) === 'instagram';
+}
+
+export function placeHasInstagramLink(place: {
+  hasInstagramLink?: boolean;
+  promoUrl?: string;
+  promoLinks?: Array<{ url: string }>;
+}): boolean {
+  if (place.hasInstagramLink) return true;
+  if (place.promoUrl && isInstagramUrl(place.promoUrl)) return true;
+  if (Array.isArray(place.promoLinks) && place.promoLinks.some((item) => isInstagramUrl(item.url))) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizeLinkDedupeKey(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname.replace(/\/+$/, '');
+    const search = parsed.search || '';
+    return `${host}${path}${search}`.toLowerCase();
+  } catch {
+    return trimmed
+      .replace(/^https?:\/\//i, '')
+      .replace(/^www\./i, '')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+  }
+}
+
+export function extractAllUrlsFromText(rawText: string | null | undefined): string[] {
+  const text = (rawText || '').trim();
+  if (!text) return [];
+  const matches = text.match(
+    /(?:https?:\/\/[^\s<>"']+|(?:www\.)?(?:instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|x\.com|twitter\.com|linkedin\.com|lnkd\.in)\/[^\s<>"']+|www\.[^\s<>"']+)/gi
+  );
+  if (!matches) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const token of matches) {
+    const { url } = extractPromoLinkInput(token);
+    if (!url) continue;
+    const key = normalizeLinkDedupeKey(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(url);
+  }
+  return out;
+}
