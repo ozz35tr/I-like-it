@@ -6,7 +6,11 @@ interface LinkifiedTextProps {
   className?: string;
 }
 
-const URL_REGEX = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
+const URL_REGEX =
+  /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+|(?:instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|x\.com|twitter\.com|linkedin\.com|lnkd\.in|maps\.app\.goo\.gl|goo\.gl|g\.page|share\.google)\/[^\s<>"']+)/gi;
+
+const IS_URL_START_REGEX =
+  /^(?:https?:\/\/|www\.|(?:instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch|x\.com|twitter\.com|linkedin\.com|lnkd\.in|maps\.app\.goo\.gl|goo\.gl|g\.page|share\.google)\/)/i;
 
 function splitTrailingPunctuation(rawUrl: string): { url: string; trailing: string } {
   const match = rawUrl.match(/^(.*?)([.,;:!?)]+)?$/);
@@ -15,6 +19,19 @@ function splitTrailingPunctuation(rawUrl: string): { url: string; trailing: stri
     url: match[1] || rawUrl,
     trailing: match[2] || '',
   };
+}
+
+function normalizeSafeHref(rawUrl: string): string | null {
+  const candidate = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export const LinkifiedText: React.FC<LinkifiedTextProps> = ({ text, className = '' }) => {
@@ -34,13 +51,15 @@ export const LinkifiedText: React.FC<LinkifiedTextProps> = ({ text, className = 
           <p key={lineIdx} className="leading-relaxed">
             {parts.map((part, idx) => {
               if (!part) return null;
-              const isUrl = /^(https?:\/\/|www\.)/i.test(part);
-              if (!isUrl) {
+              if (!IS_URL_START_REGEX.test(part)) {
                 return <React.Fragment key={idx}>{part}</React.Fragment>;
               }
 
               const { url, trailing } = splitTrailingPunctuation(part);
-              const href = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+              const href = normalizeSafeHref(url);
+              if (!href) {
+                return <React.Fragment key={idx}>{part}</React.Fragment>;
+              }
 
               return (
                 <React.Fragment key={idx}>
@@ -49,10 +68,10 @@ export const LinkifiedText: React.FC<LinkifiedTextProps> = ({ text, className = 
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-center gap-0.5 font-medium text-emerald-700 dark:text-emerald-300 underline decoration-emerald-500/50 underline-offset-2 hover:text-emerald-800 dark:hover:text-emerald-200 break-all"
+                    className="inline font-medium text-emerald-700 dark:text-emerald-300 underline decoration-emerald-500/50 underline-offset-2 hover:text-emerald-800 dark:hover:text-emerald-200 break-all"
                   >
                     <span>{url}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0 inline" />
+                    <ExternalLink className="w-3 h-3 ml-0.5 inline align-baseline shrink-0" />
                   </a>
                   {trailing}
                 </React.Fragment>

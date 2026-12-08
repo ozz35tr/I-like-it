@@ -1314,7 +1314,6 @@ export default function App() {
           p.cuisineType,
           ...p.cuisineTypes,
           p.latestComment,
-          p.extraInfo,
           p.authorName,
           getCategoryLabel(p.category),
           p.mapsUrl,

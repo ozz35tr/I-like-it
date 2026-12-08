@@ -148,7 +148,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [priceRating, setPriceRating] = useState<1 | 2 | 3 | 4 | 5>(3);
   const [ratingTab, setRatingTab] = useState<'venue' | 'price'>('venue');
   const [comment, setComment] = useState('');
-  const [extraInfo, setExtraInfo] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [receiptImage, setReceiptImage] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
@@ -880,7 +879,6 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         lng: coords.lng,
         mapsUrl: finalUrl,
         promoUrl: parsedPromo.url || '',
-        extraInfo: extraInfo.trim().slice(0, STORAGE_LIMITS.EXTRA_INFO_MAX),
         initialRating: effectiveVisitStatus === 'visited' ? rating : undefined,
         initialPriceRating: effectiveVisitStatus === 'visited' ? priceRating : undefined,
         initialComment: trimmedComment,
@@ -1937,34 +1935,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               onChange={(e) => setComment(e.target.value)}
               placeholder={
                 effectiveVisitStatus === 'visited'
-                  ? 'Yemekler, kahve veya ortam nasıldı?'
+                  ? 'Yemekler, kahve veya ortam nasıldı? Varsa link de ekleyebilirsiniz.'
                   : 'Neden gitmek istiyorsunuz? (Örn: Kokoreçi meşhurmuş, hafta sonu bakalım)'
               }
               className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600 resize-y"
-            />
-          </div>
-
-          {/* Ek Bilgiler / Linkler */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="place-extra-info" className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
-                Ek Bilgiler / Linkler{' '}
-                <span className="font-normal text-slate-500 dark:text-zinc-400">
-                  (İsteğe Bağlı · Yalnızca kaydı ekleyen düzenler)
-                </span>
-              </label>
-              <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-400 tabular-nums">
-                {extraInfo.length}/{STORAGE_LIMITS.EXTRA_INFO_MAX}
-              </span>
-            </div>
-            <textarea
-              id="place-extra-info"
-              rows={2}
-              maxLength={STORAGE_LIMITS.EXTRA_INFO_MAX}
-              value={extraInfo}
-              onChange={(e) => setExtraInfo(e.target.value)}
-              placeholder="Menü linki, web sayfası, rezervasyon bağlantısı veya ek notlar (Linkler tıklanabilir olur)"
-              className="w-full px-3.5 py-2 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600 resize-y"
             />
           </div>
 
