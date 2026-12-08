@@ -2102,34 +2102,14 @@ export default function App() {
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-0.5">
             <button
               type="button"
-              onClick={() => {
-                setProductFilter('all');
-                setInstagramOnly(false);
-              }}
+              onClick={() => setProductFilter('all')}
               className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
-                productFilter === 'all' && !instagramOnly
+                productFilter === 'all'
                   ? 'bg-emerald-700 text-white border-emerald-700'
                   : 'bg-[var(--app-surface)] text-slate-600 dark:text-zinc-300 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100'
               }`}
             >
               Tümü
-            </button>
-            <button
-              type="button"
-              aria-pressed={instagramOnly}
-              onClick={() => setInstagramOnly((prev) => !prev)}
-              className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 tabular-nums transition-colors ${
-                instagramOnly
-                  ? 'bg-pink-600 text-white border-pink-600'
-                  : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              <PromoPlatformIcon
-                url="https://www.instagram.com/"
-                className={`w-3.5 h-3.5 shrink-0 ${instagramOnly ? '!text-white' : ''}`}
-              />
-              <span>Instagram</span>
-              {instagramCount > 0 ? <span>({instagramCount})</span> : null}
             </button>
             {productFilterOptions.map((opt) => {
               const active = productFilter === opt.key;
@@ -2321,6 +2301,24 @@ export default function App() {
             {/* Unified Sort Bar + Card Color & Icon Legend */}
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-0.5 lg:pb-0">
+                <button
+                  type="button"
+                  aria-pressed={instagramOnly}
+                  onClick={() => setInstagramOnly((prev) => !prev)}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 tabular-nums transition-colors ${
+                    instagramOnly
+                      ? 'bg-pink-600 text-white border-pink-600 shadow-2xs'
+                      : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-[var(--app-surface-subtle)]'
+                  }`}
+                >
+                  <PromoPlatformIcon
+                    url="https://www.instagram.com/"
+                    className={`w-3.5 h-3.5 shrink-0 ${instagramOnly ? '!text-white' : ''}`}
+                  />
+                  <span>Instagram</span>
+                  {instagramCount > 0 ? <span>({instagramCount})</span> : null}
+                </button>
+                <div className="h-5 w-px bg-[var(--app-border)] shrink-0 mx-0.5" aria-hidden="true" />
                 {(
                   [
                     ...(userCoords ? ([['distance', 'Mesafe']] as const) : []),
