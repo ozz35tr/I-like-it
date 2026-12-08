@@ -15,6 +15,7 @@ import {
 } from './server/apiHandlers.js';
 import {
   handleAutofillPlace,
+  handleResolveDispatch,
   handleResolveMapsLink,
   handleResolveSocialLink,
   handleReverseGeocode,
@@ -36,6 +37,7 @@ async function startServer() {
   app.all('/api/migrate', (req, res) => void handleMigrate(req, res));
   app.all('/api/backup', (req, res) => void handleBackup(req, res));
 
+  app.all('/api/resolve', (req, res) => void handleResolveDispatch(req, res));
   app.get('/api/resolve-maps-link', (req, res) => void handleResolveMapsLink(req, res));
   app.get('/api/resolve-social-link', (req, res) => void handleResolveSocialLink(req, res));
   app.get('/api/reverse-geocode', (req, res) => void handleReverseGeocode(req, res));

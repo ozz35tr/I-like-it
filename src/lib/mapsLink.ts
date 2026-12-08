@@ -144,7 +144,7 @@ export async function reverseGeocodeArea(lat: number, lng: number): Promise<stri
 
   try {
     const res = await fetch(
-      `/api/reverse-geocode?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`,
+      `/api/resolve?fn=geocode&lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`,
       { signal: AbortSignal.timeout(4000) }
     );
     if (res.ok) {
@@ -275,7 +275,7 @@ export async function resolveGoogleMapsLink(
   const localParsed = parseGoogleMapsUrlLocally(url);
 
   try {
-    const res = await fetch(`/api/resolve-maps-link?url=${encodeURIComponent(url)}`, {
+    const res = await fetch(`/api/resolve?fn=maps&url=${encodeURIComponent(url)}`, {
       signal,
     });
     if (res.ok) {

@@ -1747,3 +1747,44 @@ export async function handleAutofillPlace(
 
   sendJson(res, 200, { found: false, provider: 'openstreetmap', candidates: [] });
 }
+
+export async function handleResolveDispatch(
+  req: UnifiedRequest,
+  res: UnifiedResponse
+): Promise<void> {
+  const fn = getQueryParam(req, 'fn').trim().toLowerCase();
+  if (fn === 'maps') {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Bu HTTP metodu desteklenmiyor.' });
+      return;
+    }
+    await handleResolveMapsLink(req, res);
+    return;
+  }
+  if (fn === 'social') {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Bu HTTP metodu desteklenmiyor.' });
+      return;
+    }
+    await handleResolveSocialLink(req, res);
+    return;
+  }
+  if (fn === 'geocode') {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Bu HTTP metodu desteklenmiyor.' });
+      return;
+    }
+    await handleReverseGeocode(req, res);
+    return;
+  }
+  if (fn === 'autofill') {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Bu HTTP metodu desteklenmiyor.' });
+      return;
+    }
+    await handleAutofillPlace(req, res);
+    return;
+  }
+  sendJson(res, 400, { error: 'Geçersiz çözümleme işlemi.' });
+}
+

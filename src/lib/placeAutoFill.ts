@@ -124,7 +124,7 @@ export async function fetchPlaceAutoFill(
   }
 
   try {
-    const response = await fetch('/api/autofill-place', {
+    const response = await fetch('/api/resolve?fn=autofill', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

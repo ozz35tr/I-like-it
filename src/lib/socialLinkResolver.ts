@@ -587,7 +587,7 @@ export async function resolveSocialLink(
 
   try {
     const res = await fetch(
-      `/api/resolve-social-link?url=${encodeURIComponent(parsed.url)}`,
+      `/api/resolve?fn=social&url=${encodeURIComponent(parsed.url)}`,
       { signal }
     );
     if (res.ok) {

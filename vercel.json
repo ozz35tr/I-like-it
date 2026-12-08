@@ -21,6 +21,22 @@
   ],
   "rewrites": [
     {
+      "source": "/api/autofill-place",
+      "destination": "/api/resolve?fn=autofill"
+    },
+    {
+      "source": "/api/resolve-maps-link",
+      "destination": "/api/resolve?fn=maps"
+    },
+    {
+      "source": "/api/resolve-social-link",
+      "destination": "/api/resolve?fn=social"
+    },
+    {
+      "source": "/api/reverse-geocode",
+      "destination": "/api/resolve?fn=geocode"
+    },
+    {
       "source": "/__/auth/(.*)",
       "destination": "https://my-project-1520322965491.firebaseapp.com/__/auth/$1"
     },
