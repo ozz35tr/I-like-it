@@ -39,6 +39,15 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: basePath,
           scope: basePath,
+          share_target: {
+            action: basePath,
+            method: 'GET',
+            params: {
+              title: 'share_title',
+              text: 'share_text',
+              url: 'share_url',
+            },
+          },
           icons: [
             {
               src: `${basePath}pwa-192x192-2.png?v=5`,
@@ -64,7 +73,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          ignoreURLParametersMatching: [/^v$/],
+          ignoreURLParametersMatching: [/^v$/, /^share_/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,jpg}'],

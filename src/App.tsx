@@ -70,6 +70,11 @@ import {
 } from './lib/mapsLink';
 import { sharePlaceDetails } from './lib/sharePlace';
 import {
+  readSharedPayloadFromLocation,
+  stripShareQueryParamsFromWindowUrl,
+  type SharedPlacePrefill,
+} from './lib/shareTarget';
+import {
   clearFirestoreReadCaches,
   exportBackup,
   importBackup,
@@ -227,6 +232,11 @@ export default function App() {
   const [detailPlace, setDetailPlace] = useState<PlaceItem | null>(null);
   const [detailDraftOptions, setDetailDraftOptions] = useState<SelectExistingPlaceOptions | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [pendingSharePrefill, setPendingSharePrefill] = useState<SharedPlacePrefill | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return readSharedPayloadFromLocation(window.location.search);
+  });
+  const [activeSharePrefill, setActiveSharePrefill] = useState<SharedPlacePrefill | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const inFlightWishlistIdsRef = useRef<Set<string>>(new Set());
   const inFlightFavoriteIdsRef = useRef<Set<string>>(new Set());
@@ -611,6 +621,27 @@ export default function App() {
       setDetailPlace(matched);
     }
   }, [allPlaces, loadingPlaces]);
+
+  useEffect(() => {
+    if (!authReady || !pendingSharePrefill) return;
+    stripShareQueryParamsFromWindowUrl();
+    setActiveSharePrefill(pendingSharePrefill);
+    setPendingSharePrefill(null);
+    setDetailPlace(null);
+    setShowAddModal(true);
+  }, [authReady, pendingSharePrefill]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const incoming = readSharedPayloadFromLocation(window.location.search);
+      if (incoming) {
+        setPendingSharePrefill(incoming);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     const hasOverlayOpen =
@@ -2460,12 +2491,14 @@ export default function App() {
             actor && listFilter === 'wishlist' ? 'wishlist' : 'visited'
           }
           defaultFavorite={Boolean(actor && listFilter === 'favorites')}
+          initialPrefill={activeSharePrefill}
           knownRegions={knownRegions}
           existingPlaces={allPlaces}
           myWishlistPlaceIds={myWishlistPlaceIds}
           myReviewedPlaceIds={myReviewedPlaceIds}
           onSelectExistingPlace={(existing, options) => {
             setShowAddModal(false);
+            setActiveSharePrefill(null);
             setDetailDraftOptions(options || null);
             setDetailPlace(existing);
           }}
@@ -2473,12 +2506,17 @@ export default function App() {
             await handleTogglePlaceWishlist(existing);
             if (actor) {
               setShowAddModal(false);
+              setActiveSharePrefill(null);
             }
           }}
           onRequestSignIn={() => openAuthModal('login')}
-          onClose={() => setShowAddModal(false)}
+          onClose={() => {
+            setShowAddModal(false);
+            setActiveSharePrefill(null);
+          }}
           onCreated={(_createdId, createdStatus, addedFavorite) => {
             setShowAddModal(false);
+            setActiveSharePrefill(null);
             if (actor) {
               if (createdStatus === 'wishlist') {
                 setListFilter('wishlist');

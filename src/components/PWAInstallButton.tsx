@@ -108,6 +108,15 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
                     </li>
                   </ol>
 
+                  <div className="mt-4 rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border)] p-3 text-xs text-slate-600 dark:text-zinc-300 leading-relaxed space-y-1">
+                    <p className="font-semibold text-slate-800 dark:text-zinc-100">
+                      Instagram’dan iPhone’a Link Aktarma
+                    </p>
+                    <p>
+                      iPhone’da web uygulamaları Paylaş menüsünde doğrudan görünmediği için Instagram’da bağlantıyı kopyalayıp uygulamada <strong>Ekle → Panodaki Linki Getir</strong> butonunu kullanabilirsiniz.
+                    </p>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setShowIOSGuide(false)}

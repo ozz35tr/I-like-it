@@ -30,6 +30,11 @@ import {
   resolveGoogleMapsLink,
 } from '../lib/mapsLink';
 import { fetchPlaceAutoFill, type AutoFillPlaceCandidate, type AutoFillProvider } from '../lib/placeAutoFill';
+import {
+  extractLinkPrefillFromClipboardText,
+  parseSharedPlacePayload,
+  type SharedPlacePrefill,
+} from '../lib/shareTarget';
 import { inferPlaceMetadataFromText, resolveSocialLink } from '../lib/socialLinkResolver';
 import { createPlace, type CloudActor } from '../lib/placeRepository';
 import {
@@ -61,6 +66,7 @@ interface AddPlaceModalProps {
   unverifiedEmail?: string | null;
   defaultVisitStatus?: VisitStatus;
   defaultFavorite?: boolean;
+  initialPrefill?: SharedPlacePrefill | null;
   knownRegions?: string[];
   existingPlaces?: PlaceItem[];
   myWishlistPlaceIds?: Set<string>;
@@ -77,6 +83,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   unverifiedEmail = null,
   defaultVisitStatus = 'visited',
   defaultFavorite = false,
+  initialPrefill = null,
   knownRegions = [],
   existingPlaces = [],
   myWishlistPlaceIds,
@@ -88,7 +95,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   onCreated,
 }) => {
   const [visitStatus, setVisitStatus] = useState<VisitStatus>(
-    actor ? defaultVisitStatus : 'visited'
+    actor ? (initialPrefill ? 'wishlist' : defaultVisitStatus) : 'visited'
   );
   const [isFavorite, setIsFavorite] = useState<boolean>(
     actor ? defaultFavorite : false
@@ -96,7 +103,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
   const effectiveVisitStatus: VisitStatus = actor ? visitStatus : 'visited';
 
-  const [mapsInput, setMapsInput] = useState('');
+  const [mapsInput, setMapsInput] = useState(initialPrefill?.mapsInput || '');
   const [cleanMapsUrl, setCleanMapsUrl] = useState('');
   const [resolvedMapsUrl, setResolvedMapsUrl] = useState('');
   const [resolvingLink, setResolvingLink] = useState(false);
@@ -104,12 +111,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [pasteHint, setPasteHint] = useState<string | null>(null);
   const mapsInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [promoInput, setPromoInput] = useState('');
+  const [promoInput, setPromoInput] = useState(initialPrefill?.promoInput || '');
   const [promoPasteHint, setPromoPasteHint] = useState<string | null>(null);
   const [resolvingSocial, setResolvingSocial] = useState(false);
   const promoInputRef = useRef<HTMLInputElement | null>(null);
+  const [quickClipboardHint, setQuickClipboardHint] = useState<string | null>(null);
 
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initialPrefill?.nameHint || '');
   const [category, setCategory] = useState<PlaceCategory>('restaurant');
   const nameTouchedRef = useRef(false);
   const categoryTouchedRef = useRef(false);
@@ -658,6 +666,54 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     promoInputRef.current?.select();
   };
 
+  const handleSmartQuickPasteFromClipboard = async () => {
+    setError(null);
+    setQuickClipboardHint(null);
+
+    if (!navigator.clipboard?.readText) {
+      setQuickClipboardHint('Tarayıcınız tek dokunuşta pano okumayı desteklemiyor. Aşağıdaki Harita veya Sosyal Medya kutusuna yapıştırabilirsiniz.');
+      return;
+    }
+
+    try {
+      const clipText = (await navigator.clipboard.readText()).trim();
+      if (!clipText) {
+        setQuickClipboardHint('Panoda kopyalanmış bir link bulunamadı. Instagram veya Google Haritalar’dan linki kopyalayıp tekrar deneyin.');
+        return;
+      }
+
+      const parsed =
+        extractLinkPrefillFromClipboardText(clipText) ||
+        parseSharedPlacePayload({ text: clipText, source: 'clipboard' });
+
+      if (!parsed || (!parsed.promoInput && !parsed.mapsInput)) {
+        setQuickClipboardHint('Panodaki metinde geçerli bir Instagram veya Google Haritalar bağlantısı bulunamadı.');
+        return;
+      }
+
+      if (parsed.promoInput) {
+        promoTouchedRef.current = true;
+        autoFilledPromoUrlRef.current = '';
+        setPromoInput(parsed.promoInput);
+        setPromoPasteHint(null);
+      }
+      if (parsed.mapsInput) {
+        mapsTouchedRef.current = true;
+        autoFilledMapsUrlRef.current = '';
+        setMapsInput(parsed.mapsInput);
+        setPasteHint(null);
+      }
+      if (parsed.nameHint && !name.trim()) {
+        setName(parsed.nameHint);
+      }
+      if (actor) {
+        setVisitStatus('wishlist');
+      }
+    } catch {
+      setQuickClipboardHint('Pano erişimine izin verilmedi. Aşağıdaki Sosyal Medya veya Harita kutusuna dokunup Yapıştır yapabilirsiniz.');
+    }
+  };
+
   useEffect(() => {
     if (!trimmedPromoInput || !parsedPromo.url) {
       setResolvingSocial(false);
@@ -952,6 +1008,46 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 >
                   {unverifiedEmail ? 'E-postayı Doğrula' : 'Giriş Yap / Kayıt Ol'}
                 </button>
+              )}
+            </div>
+          )}
+
+          {initialPrefill && (
+            <div className="rounded-xl bg-fuchsia-50 dark:bg-fuchsia-500/15 border border-fuchsia-200 dark:border-fuchsia-400/35 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-fuchsia-950 dark:text-fuchsia-100">
+              <PromoPlatformIcon
+                url={initialPrefill.promoInput || 'https://www.instagram.com/'}
+                className="w-4 h-4 shrink-0 mt-0.5"
+              />
+              <div className="space-y-0.5 min-w-0">
+                <p className="font-semibold">
+                  Paylaşılan bağlantı Gurme Log’a aktarıldı
+                </p>
+                <p className="text-[11px] opacity-90 leading-relaxed">
+                  Mekân adı, bölge ve kategori bilgileri otomatik getiriliyor. Kaydetmeden önce kontrol edip düzeltebilirsiniz.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {!initialPrefill && !mapsInput && !promoInput && !name && (
+            <div className="rounded-xl bg-[var(--app-surface-subtle)] border border-dashed border-[var(--app-border-strong)] px-3.5 py-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-600 dark:text-zinc-300 leading-snug">
+                  Instagram veya Google Haritalar’dan link kopyaladıysanız tek dokunuşla aktarın:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSmartQuickPasteFromClipboard()}
+                  className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-500 shadow-xs transition-colors"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-white" />
+                  <span>Panodaki Linki Getir</span>
+                </button>
+              </div>
+              {quickClipboardHint && (
+                <p className="text-[11px] text-slate-600 dark:text-zinc-300 leading-relaxed">
+                  {quickClipboardHint}
+                </p>
               )}
             </div>
           )}
