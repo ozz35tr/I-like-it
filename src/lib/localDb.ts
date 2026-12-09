@@ -16,6 +16,7 @@ import {
   extractPromoLinkInput,
   isInstagramUrl,
   normalizeLinkDedupeKey,
+  toTurkishSentenceCase,
 } from './mapsLink';
 
 export interface LegacyLocalPlace {
@@ -614,7 +615,7 @@ export async function createLocalPlaceWithInitialReview(input: {
   const now = Date.now();
   const visitStatus: VisitStatus = input.visitStatus === 'wishlist' ? 'wishlist' : 'visited';
 
-  const cleanName = input.name.trim().slice(0, STORAGE_LIMITS.NAME_MAX);
+  const cleanName = toTurkishSentenceCase(input.name).slice(0, STORAGE_LIMITS.NAME_MAX);
   const { cuisineTypes, cuisineType } = normalizeCuisineTags(input.cuisineTypes, input.cuisineType);
   const cleanLocationArea = (input.locationArea || '').trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX);
   const cleanLat = typeof input.lat === 'number' && Number.isFinite(input.lat) ? input.lat : null;

@@ -527,10 +527,45 @@ export async function handleResolveMapsLink(
       }
     }
 
+    let photoDataUrl = '';
+    if (finalHtml) {
+      const ogImage = extractMetaTag(finalHtml, 'og:image');
+      if (ogImage) {
+        photoDataUrl = await fetchAndEncodeGooglePhotoUrl(ogImage);
+      }
+    }
+
+    if (!photoDataUrl && (name || (typeof urlInfo.lat === 'number' && typeof urlInfo.lng === 'number'))) {
+      const googleMapsApiKey =
+        process.env.GOOGLE_MAPS_API_KEY?.trim() || process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || '';
+      if (googleMapsApiKey && Date.now() >= googlePlacesCooldownUntil) {
+        try {
+          const query = name || `${urlInfo.lat},${urlInfo.lng}`;
+          const placesLookup = await searchPlacesWithGooglePlacesApi({
+            apiKey: googleMapsApiKey,
+            textQuery: query,
+            locationBias:
+              typeof urlInfo.lat === 'number' && typeof urlInfo.lng === 'number'
+                ? { lat: urlInfo.lat, lng: urlInfo.lng }
+                : undefined,
+            pageSize: 1,
+          });
+          if (placesLookup.ok && placesLookup.candidates[0]?.photoDataUrl) {
+            photoDataUrl = placesLookup.candidates[0].photoDataUrl;
+          } else if (!placesLookup.ok && placesLookup.status === 429) {
+            googlePlacesCooldownUntil = Date.now() + GOOGLE_PLACES_COOLDOWN_MS;
+          }
+        } catch {
+          // Photo lookup is optional; ignore errors
+        }
+      }
+    }
+
     sendJson(res, 200, {
       resolvedUrl: currentUrl,
       name,
       address,
+      ...(photoDataUrl ? { photoDataUrl } : {}),
       lat: urlInfo.lat,
       lng: urlInfo.lng,
     });
@@ -669,6 +704,7 @@ export interface AutoFillPlaceCandidate {
   mapsUrl: string;
   promoUrl: string;
   noteSnippet: string;
+  photoDataUrl?: string;
   lat?: number;
   lng?: number;
 }
@@ -677,6 +713,12 @@ interface GooglePlaceAddressComponent {
   longText?: string;
   shortText?: string;
   types?: string[];
+}
+
+interface GooglePlacesPhoto {
+  name?: string;
+  widthPx?: number;
+  heightPx?: number;
 }
 
 interface GooglePlacesTextSearchPlace {
@@ -691,6 +733,74 @@ interface GooglePlacesTextSearchPlace {
   primaryTypeDisplayName?: { text?: string; languageCode?: string };
   types?: string[];
   websiteUri?: string;
+  photos?: GooglePlacesPhoto[];
+}
+
+function isAllowedGooglePhotoHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === 'streetviewpixels-pa.googleapis.com' ||
+    /^lh[3-6]\.googleusercontent\.com$/.test(host) ||
+    /^geo\d\.ggpht\.com$/.test(host)
+  );
+}
+
+async function fetchAndEncodeGooglePhotoUrl(rawUrl: string): Promise<string> {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return '';
+    if (!isAllowedGooglePhotoHost(parsed.hostname)) return '';
+    const fullLower = parsed.toString().toLowerCase();
+    if (
+      fullLower.includes('gstatic.com') ||
+      fullLower.includes('google_logo') ||
+      fullLower.includes('maps_logo') ||
+      fullLower.includes('staticmap') ||
+      fullLower.includes('/maps/vt')
+    ) {
+      return '';
+    }
+
+    const res = await fetch(parsed.toString(), {
+      method: 'GET',
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return '';
+    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!contentType.startsWith('image/')) return '';
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.byteLength < 1000 || buffer.byteLength > 135000) return '';
+    return `data:${contentType};base64,${buffer.toString('base64')}`;
+  } catch {
+    return '';
+  }
+}
+
+async function fetchGooglePlacePhotoDataUrl(
+  photoResourceName: string,
+  apiKey: string
+): Promise<string> {
+  const cleanName = photoResourceName.trim();
+  if (!cleanName || !/^places\/[^/]+\/photos\/[^/]+$/i.test(cleanName)) return '';
+  try {
+    const mediaMetaRes = await fetch(
+      `https://places.googleapis.com/v1/${cleanName}/media?maxWidthPx=480&skipHttpRedirect=true`,
+      {
+        method: 'GET',
+        headers: {
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        },
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    if (!mediaMetaRes.ok) return '';
+    const mediaJson = (await mediaMetaRes.json()) as { photoUri?: string };
+    if (!mediaJson.photoUri) return '';
+    return await fetchAndEncodeGooglePhotoUrl(mediaJson.photoUri);
+  } catch {
+    return '';
+  }
 }
 
 function foldTurkishText(value: string): string {
@@ -900,6 +1010,8 @@ function buildSearchQueryText(params: {
 async function searchPlacesWithGooglePlacesApi(params: {
   apiKey: string;
   textQuery: string;
+  locationBias?: { lat: number; lng: number };
+  pageSize?: number;
 }): Promise<{
   ok: boolean;
   status: number;
@@ -919,7 +1031,30 @@ async function searchPlacesWithGooglePlacesApi(params: {
     'places.primaryTypeDisplayName',
     'places.types',
     'places.websiteUri',
+    'places.photos',
   ].join(',');
+
+  const requestBody: Record<string, unknown> = {
+    textQuery: params.textQuery,
+    languageCode: 'tr',
+    regionCode: 'TR',
+    pageSize: params.pageSize ?? 6,
+  };
+  if (
+    params.locationBias &&
+    Number.isFinite(params.locationBias.lat) &&
+    Number.isFinite(params.locationBias.lng)
+  ) {
+    requestBody.locationBias = {
+      circle: {
+        center: {
+          latitude: params.locationBias.lat,
+          longitude: params.locationBias.lng,
+        },
+        radius: 600.0,
+      },
+    };
+  }
 
   // Do not automatically retry 429/403/400 responses from Places API (New)
   const response = await fetch(endpoint, {
@@ -930,12 +1065,7 @@ async function searchPlacesWithGooglePlacesApi(params: {
       'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
       'X-Goog-FieldMask': fieldMask,
     },
-    body: JSON.stringify({
-      textQuery: params.textQuery,
-      languageCode: 'tr',
-      regionCode: 'TR',
-      pageSize: 6,
-    }),
+    body: JSON.stringify(requestBody),
     signal: AbortSignal.timeout(8000),
   });
 
@@ -963,7 +1093,8 @@ async function searchPlacesWithGooglePlacesApi(params: {
   const rawPlaces = Array.isArray(data.places) ? data.places : [];
 
   const candidates: AutoFillPlaceCandidate[] = [];
-  for (const place of rawPlaces) {
+  for (let i = 0; i < rawPlaces.length; i += 1) {
+    const place = rawPlaces[i];
     const cleanName = (place.displayName?.text || '').trim().slice(0, 100);
     if (!cleanName) continue;
 
@@ -989,6 +1120,14 @@ async function searchPlacesWithGooglePlacesApi(params: {
         ? place.location.longitude
         : undefined;
 
+    let photoDataUrl: string | undefined;
+    if (i === 0 && Array.isArray(place.photos) && place.photos[0]?.name) {
+      const encoded = await fetchGooglePlacePhotoDataUrl(place.photos[0].name, params.apiKey);
+      if (encoded) {
+        photoDataUrl = encoded;
+      }
+    }
+
     candidates.push({
       placeId: place.id,
       name: cleanName,
@@ -1000,6 +1139,7 @@ async function searchPlacesWithGooglePlacesApi(params: {
       mapsUrl: mapsUri,
       promoUrl,
       noteSnippet: '',
+      ...(photoDataUrl ? { photoDataUrl } : {}),
       lat,
       lng,
     });
@@ -1493,7 +1633,7 @@ export async function handleAutofillPlace(
         knownRegions.length > 0 ? `- Kullanıcının sık kullandığı bölgeler: ${knownRegions.join(', ')}` : '',
         '',
         'İzin verilen category değerleri (sadece birini seç veya boş bırak):',
-        'restaurant (Restoran), esnaf (Lokanta/Esnaf), cafe (Kafe), pastane (Pastane/Tatlıcı), bufe (Büfe/Sokak Lezzeti/Kokoreç/Kumru), bar (Bar/Pub), bakery (Tatlı & Fırın), bistro (Bistro/Meyhane/Ocakbaşı), hamburger (Hamburger Restoranı/Burgerci), kasap (Kasap/Et Satış & Izgara), sarkuteri (Şarküteri/Kahvaltılık/Meze), isletme (Genel İşletme).',
+        'restaurant (Restoran), esnaf (Lokanta/Esnaf), cafe (Kafe), pastane (Pastane/Tatlıcı), bufe (Büfe/Sokak Lezzeti/Kokoreç/Kumru), bar (Bar/Pub), bakery (Tatlı & Fırın), bistro (Bistro/Meyhane/Ocakbaşı), hamburger (Hamburger Rest./Burgerci), kasap (Kasap/Et Satış & Izgara), sarkuteri (Şarküteri/Kahvaltılık/Meze), isletme (Genel İşletme).',
         '',
         'Öncelikli cuisineTypes etiketleri (uygunsa bunlardan 1-4 tane seç, gerekirse kısa Türkçe yemek adı ekle):',
         'Kebap, Köfte, Et, Tavuk, Çiğ Köfte, Kokoreç, Hamburger, Balık & Deniz Ürünleri, Döner & İskender, Lahmacun & Pide, Pizza, Ev Yemeği, Kahve & Tatlı, Kahvaltı, Sokak Lezzetleri.',
@@ -1634,6 +1774,31 @@ export async function handleAutofillPlace(
           }
 
           if (candidates.length > 0) {
+            if (
+              !candidates[0].photoDataUrl &&
+              googleMapsApiKey &&
+              Date.now() >= googlePlacesCooldownUntil &&
+              (candidates[0].mapsUrl || candidates[0].locationArea || (candidates[0].lat !== undefined && candidates[0].lng !== undefined))
+            ) {
+              try {
+                const photoQuery = [candidates[0].name, candidates[0].locationArea].filter(Boolean).join(' ');
+                const placesPhotoLookup = await searchPlacesWithGooglePlacesApi({
+                  apiKey: googleMapsApiKey,
+                  textQuery: photoQuery,
+                  locationBias:
+                    typeof candidates[0].lat === 'number' && typeof candidates[0].lng === 'number'
+                      ? { lat: candidates[0].lat, lng: candidates[0].lng }
+                      : undefined,
+                  pageSize: 1,
+                });
+                if (placesPhotoLookup.ok && placesPhotoLookup.candidates[0]?.photoDataUrl) {
+                  candidates[0].photoDataUrl = placesPhotoLookup.candidates[0].photoDataUrl;
+                }
+              } catch {
+                // Optional photo enrichment; ignore errors
+              }
+            }
+
             const okPayload = {
               found: true,
               provider: 'gemini',

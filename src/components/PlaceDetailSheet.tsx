@@ -1003,7 +1003,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             </p>
           </div>
 
-          <PhotoUploader photos={photos} onChange={setPhotos} />
+          <PhotoUploader
+            photos={photos}
+            onChange={setPhotos}
+            enableGlobalPaste={!editingCoverPhoto && !editingReviewId}
+          />
 
           <ReceiptUploader
             receiptImage={receiptImage}
@@ -1148,6 +1152,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           setCoverPhotoError(null);
                         }}
                         label={place.coverImage ? 'Mekân Fotoğrafını Güncelle' : 'Mekân Fotoğrafı Ekle'}
+                        enableGlobalPaste={true}
                       />
                       <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                         Mekâna henüz gitmemiş olsanız da puan veya yorum eklemeden fotoğraf kaydedebilirsiniz.
@@ -2290,7 +2295,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                                 Metin içerisine yazdığınız linkler otomatik olarak tıklanabilir olur.
                               </p>
                             </div>
-                            <PhotoUploader photos={editReviewPhotos} onChange={setEditReviewPhotos} />
+                            <PhotoUploader
+                              photos={editReviewPhotos}
+                              onChange={setEditReviewPhotos}
+                              enableGlobalPaste={!editingCoverPhoto}
+                            />
                             <ReceiptUploader
                               receiptImage={editReviewReceiptImage}
                               receiptNote={editReviewReceiptNote}

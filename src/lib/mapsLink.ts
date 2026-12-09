@@ -4,6 +4,7 @@ export interface ResolvedMapsLink {
   name: string;
   address: string;
   locationArea: string;
+  photoDataUrl?: string;
   lat?: number;
   lng?: number;
 }
@@ -63,6 +64,26 @@ export function extractLocationAreaFromAddress(address: string): string {
     return parts.slice(-2).join(', ').slice(0, 80);
   }
   return withoutCountry.slice(0, 80);
+}
+
+export function toTurkishSentenceCase(raw: string | null | undefined): string {
+  const clean = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const lower = clean.toLocaleLowerCase('tr');
+  let capitalizeNext = true;
+  let out = '';
+  for (const ch of lower) {
+    if (capitalizeNext && /\p{L}/u.test(ch)) {
+      out += ch.toLocaleUpperCase('tr');
+      capitalizeNext = false;
+    } else {
+      out += ch;
+      if (ch === '.' || ch === '!' || ch === '?') {
+        capitalizeNext = true;
+      }
+    }
+  }
+  return out;
 }
 
 export function normalizeTurkishSearchText(value: string): string {
@@ -287,6 +308,10 @@ export async function resolveGoogleMapsLink(
         name: data.name || localParsed.name || sharedLabel || '',
         address,
         locationArea: extractLocationAreaFromAddress(address),
+        photoDataUrl:
+          typeof data.photoDataUrl === 'string' && data.photoDataUrl.startsWith('data:image/')
+            ? data.photoDataUrl
+            : undefined,
         lat: typeof data.lat === 'number' ? data.lat : localParsed.lat,
         lng: typeof data.lng === 'number' ? data.lng : localParsed.lng,
       };

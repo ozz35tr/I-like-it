@@ -20,6 +20,7 @@ export interface AutoFillPlaceCandidate {
   mapsUrl: string;
   promoUrl: string;
   noteSnippet: string;
+  photoDataUrl?: string;
   lat: number | null;
   lng: number | null;
 }
@@ -52,7 +53,10 @@ function normalizeCandidate(raw: Record<string, unknown>): AutoFillPlaceCandidat
   const rawCategory = typeof raw.category === 'string' ? raw.category.trim() : '';
   const lowerCategory = rawCategory.toLocaleLowerCase('tr');
   const category: PlaceCategory | null =
-    lowerCategory === 'hamburger' || lowerCategory === 'hamburger restoranı'
+    lowerCategory === 'hamburger' ||
+    lowerCategory === 'hamburger restoranı' ||
+    lowerCategory === 'hamburger rest.' ||
+    lowerCategory === 'hamburger rest'
       ? 'hamburger'
       : VALID_CATEGORIES.has(lowerCategory)
         ? (lowerCategory as PlaceCategory)
@@ -75,6 +79,10 @@ function normalizeCandidate(raw: Record<string, unknown>): AutoFillPlaceCandidat
     mapsUrl: typeof raw.mapsUrl === 'string' ? raw.mapsUrl.trim() : '',
     promoUrl: typeof raw.promoUrl === 'string' ? raw.promoUrl.trim() : '',
     noteSnippet: typeof raw.noteSnippet === 'string' ? raw.noteSnippet.trim() : '',
+    photoDataUrl:
+      typeof raw.photoDataUrl === 'string' && raw.photoDataUrl.startsWith('data:image/')
+        ? raw.photoDataUrl
+        : undefined,
     lat: typeof raw.lat === 'number' && Number.isFinite(raw.lat) ? raw.lat : null,
     lng: typeof raw.lng === 'number' && Number.isFinite(raw.lng) ? raw.lng : null,
   };

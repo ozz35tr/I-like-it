@@ -23,14 +23,17 @@ import {
 } from 'lucide-react';
 import { findPotentialDuplicatePlaces } from '../lib/duplicatePlaceCheck';
 import { formatFriendlyFirestoreError } from '../lib/firebase';
+import { compressImageDataUrl } from '../lib/imageUtils';
 import {
   extractPromoLinkInput,
   extractSharedMapsInput,
   maskAuthorName,
   resolveGoogleMapsLink,
+  toTurkishSentenceCase,
 } from '../lib/mapsLink';
 import { fetchPlaceAutoFill, type AutoFillPlaceCandidate, type AutoFillProvider } from '../lib/placeAutoFill';
 import {
+  extractCleanNoteFromClipboardText,
   extractLinkPrefillFromClipboardText,
   parseSharedPlacePayload,
   type SharedPlacePrefill,
@@ -117,7 +120,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const promoInputRef = useRef<HTMLInputElement | null>(null);
   const [quickClipboardHint, setQuickClipboardHint] = useState<string | null>(null);
 
-  const [name, setName] = useState(initialPrefill?.nameHint || '');
+  const [name, setName] = useState(() =>
+    toTurkishSentenceCase(initialPrefill?.nameHint || '').slice(0, STORAGE_LIMITS.NAME_MAX)
+  );
   const [category, setCategory] = useState<PlaceCategory>('restaurant');
   const nameTouchedRef = useRef(false);
   const categoryTouchedRef = useRef(false);
@@ -125,6 +130,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const cuisinesTouchedRef = useRef(false);
   const mapsTouchedRef = useRef(false);
   const promoTouchedRef = useRef(false);
+  const photosTouchedRef = useRef(false);
 
   const [autoFilling, setAutoFilling] = useState(false);
   const [searchCandidates, setSearchCandidates] = useState<AutoFillPlaceCandidate[]>([]);
@@ -142,6 +148,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const autoFilledNameRef = useRef('');
   const autoFilledMapsUrlRef = useRef('');
   const autoFilledPromoUrlRef = useRef('');
+  const autoFilledPhotoRef = useRef('');
   const lastLookupKeyRef = useRef('');
 
   const [selectedCuisines, setSelectedCuisines] = useState<string[]>([]);
@@ -155,7 +162,12 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(5);
   const [priceRating, setPriceRating] = useState<1 | 2 | 3 | 4 | 5>(3);
   const [ratingTab, setRatingTab] = useState<'venue' | 'price'>('venue');
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(() =>
+    actor && initialPrefill?.noteHint
+      ? initialPrefill.noteHint.slice(0, STORAGE_LIMITS.COMMENT_MAX)
+      : ''
+  );
+  const [notePasteHint, setNotePasteHint] = useState<string | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
   const [receiptImage, setReceiptImage] = useState('');
   const [receiptNote, setReceiptNote] = useState('');
@@ -268,6 +280,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     promoInput,
     coords,
     comment,
+    photos,
     effectiveVisitStatus,
   });
   latestFormRef.current = {
@@ -279,6 +292,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     promoInput,
     coords,
     comment,
+    photos,
     effectiveVisitStatus,
   };
 
@@ -297,6 +311,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       mapsUrl?: string;
       promoUrl?: string;
       noteSnippet?: string;
+      photoDataUrl?: string;
       lat?: number | null;
       lng?: number | null;
     },
@@ -311,7 +326,9 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     const filledLabels: string[] = [];
     const force = Boolean(options.forceCandidateOverwrite);
 
-    const nextName = data.name?.trim().slice(0, STORAGE_LIMITS.NAME_MAX) || '';
+    const nextName = data.name
+      ? toTurkishSentenceCase(data.name).slice(0, STORAGE_LIMITS.NAME_MAX)
+      : '';
     if (
       nextName &&
       (force || !current.name.trim() || (options.allowNameOverwrite && !nameTouchedRef.current))
@@ -373,6 +390,36 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     if (snippet && current.effectiveVisitStatus === 'wishlist' && !current.comment.trim()) {
       setComment((prev) => (prev.trim() ? prev : snippet.slice(0, STORAGE_LIMITS.COMMENT_MAX)));
       filledLabels.push('Not');
+    }
+
+    const rawPhoto = data.photoDataUrl?.trim() || '';
+    const canAttachAutoPhoto =
+      Boolean(rawPhoto) &&
+      !photosTouchedRef.current &&
+      (current.photos.length === 0 ||
+        (force &&
+          current.photos.length === 1 &&
+          current.photos[0] === autoFilledPhotoRef.current));
+
+    if (canAttachAutoPhoto) {
+      filledLabels.push('Fotoğraf');
+      void compressImageDataUrl(rawPhoto)
+        .then((compressed) => {
+          if (photosTouchedRef.current) return;
+          setPhotos((prev) => {
+            if (
+              prev.length === 0 ||
+              (prev.length === 1 && prev[0] === autoFilledPhotoRef.current)
+            ) {
+              autoFilledPhotoRef.current = compressed;
+              return [compressed];
+            }
+            return prev;
+          });
+        })
+        .catch(() => {
+          // Ignore optional photo compression errors
+        });
     }
 
     if (filledLabels.length > 0 || snippet) {
@@ -559,7 +606,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     setCoords({ lat: null, lng: null });
 
     if (sharedLabel && !latestFormRef.current.name.trim() && !nameTouchedRef.current) {
-      const trimmedLabel = sharedLabel.slice(0, STORAGE_LIMITS.NAME_MAX);
+      const trimmedLabel = toTurkishSentenceCase(sharedLabel).slice(0, STORAGE_LIMITS.NAME_MAX);
       autoFilledNameRef.current = trimmedLabel;
       setName(trimmedLabel);
     }
@@ -585,6 +632,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             locationArea: resolvedArea || localInferred.locationArea,
             category: localInferred.category,
             cuisineTypes: localInferred.cuisineTypes,
+            photoDataUrl: resolved?.photoDataUrl,
             lat: typeof resolved?.lat === 'number' ? resolved.lat : null,
             lng: typeof resolved?.lng === 'number' ? resolved.lng : null,
           },
@@ -626,6 +674,11 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       try {
         const clipText = await navigator.clipboard.readText();
         if (clipText.trim()) {
+          const { url } = extractSharedMapsInput(clipText);
+          if (!url) {
+            setPasteHint('Panodaki metin geçerli bir Google Haritalar bağlantısı içermiyor.');
+            return;
+          }
           mapsTouchedRef.current = true;
           setMapsInput(clipText.trim());
           return;
@@ -650,8 +703,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
       try {
         const clipText = await navigator.clipboard.readText();
         if (clipText.trim()) {
+          const parsed = extractPromoLinkInput(clipText);
+          if (!parsed.url) {
+            setPromoPasteHint('Panodaki metin geçerli bir sosyal medya veya web bağlantısı içermiyor.');
+            return;
+          }
           promoTouchedRef.current = true;
-          setPromoInput(clipText.trim());
+          setPromoInput(parsed.url);
           return;
         }
         setPromoPasteHint('Panoda kopyalanmış metin yok. Bağlantıyı doğrudan kutuya yapıştırabilirsiniz.');
@@ -664,6 +722,34 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
 
     promoInputRef.current?.focus();
     promoInputRef.current?.select();
+  };
+
+  const handlePasteNoteFromClipboard = async () => {
+    setError(null);
+    setNotePasteHint(null);
+
+    if (!navigator.clipboard?.readText) {
+      setNotePasteHint('Not kutusunun içine dokunup Yapıştır (veya Ctrl+V) yapabilirsiniz.');
+      return;
+    }
+
+    try {
+      const clipText = (await navigator.clipboard.readText()).trim();
+      if (!clipText) {
+        setNotePasteHint('Panoda kopyalanmış not metni bulunamadı.');
+        return;
+      }
+      const cleanNote = extractCleanNoteFromClipboardText(clipText);
+      if (!cleanNote) {
+        setNotePasteHint('Panoda yalnızca bağlantı var; buraya sadece isteğe bağlı not metni yapıştırılabilir.');
+        return;
+      }
+      setComment((prev) =>
+        (prev.trim() ? `${prev.trim()}\n${cleanNote}` : cleanNote).slice(0, STORAGE_LIMITS.COMMENT_MAX)
+      );
+    } catch {
+      setNotePasteHint('Pano erişimine izin verilmedi. Not kutusunun içine dokunup Yapıştır yapabilirsiniz.');
+    }
   };
 
   const handleSmartQuickPasteFromClipboard = async () => {
@@ -704,10 +790,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         setPasteHint(null);
       }
       if (parsed.nameHint && !name.trim()) {
-        setName(parsed.nameHint);
+        setName(toTurkishSentenceCase(parsed.nameHint).slice(0, STORAGE_LIMITS.NAME_MAX));
       }
       if (actor) {
         setVisitStatus('wishlist');
+        if (parsed.noteHint && !comment.trim()) {
+          setComment(parsed.noteHint.slice(0, STORAGE_LIMITS.COMMENT_MAX));
+        }
       }
     } catch {
       setQuickClipboardHint('Pano erişimine izin verilmedi. Aşağıdaki Sosyal Medya veya Harita kutusuna dokunup Yapıştır yapabilirsiniz.');
@@ -865,7 +954,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const trimmedName = name.trim();
+    const trimmedName = toTurkishSentenceCase(name).slice(0, STORAGE_LIMITS.NAME_MAX);
     const trimmedComment = comment.trim();
     const trimmedMapsInput = mapsInput.trim();
     const extracted = trimmedMapsInput ? extractSharedMapsInput(trimmedMapsInput) : { url: null };
@@ -1117,6 +1206,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                         autoFilledNameRef.current = '';
                       }
                       setName(val);
+                    }}
+                    onBlur={() => {
+                      if (!autoFilling && name.trim()) {
+                        setName((prev) =>
+                          toTurkishSentenceCase(prev).slice(0, STORAGE_LIMITS.NAME_MAX)
+                        );
+                      }
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
@@ -2014,13 +2110,25 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           )}
 
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
               <label htmlFor="place-comment" className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
                 {effectiveVisitStatus === 'visited' ? 'Yorum *' : 'Not (İsteğe Bağlı)'}
               </label>
-              <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-400 tabular-nums">
-                {comment.length}/{STORAGE_LIMITS.COMMENT_MAX}
-              </span>
+              <div className="flex items-center gap-2">
+                {effectiveVisitStatus === 'wishlist' && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteNoteFromClipboard()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--app-surface-subtle)] border border-[var(--app-border)] text-[11px] font-semibold text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-soft)] transition-colors"
+                  >
+                    <ClipboardPaste className="w-3 h-3 shrink-0" />
+                    <span>Panodan Yapıştır</span>
+                  </button>
+                )}
+                <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-400 tabular-nums">
+                  {comment.length}/{STORAGE_LIMITS.COMMENT_MAX}
+                </span>
+              </div>
             </div>
             <textarea
               id="place-comment"
@@ -2028,7 +2136,31 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               rows={effectiveVisitStatus === 'visited' ? 3 : 2}
               maxLength={STORAGE_LIMITS.COMMENT_MAX}
               value={comment}
-              onChange={(e) => setComment(e.target.value)}
+              onChange={(e) => {
+                setComment(e.target.value);
+                if (notePasteHint) setNotePasteHint(null);
+              }}
+              onPaste={(e) => {
+                if (effectiveVisitStatus !== 'wishlist') return;
+                const pasted = e.clipboardData?.getData('text');
+                if (pasted) {
+                  e.preventDefault();
+                  const cleanNote = extractCleanNoteFromClipboardText(pasted);
+                  if (!cleanNote) {
+                    setNotePasteHint(
+                      'Panoda yalnızca bağlantı var; buraya sadece isteğe bağlı not metni yapıştırılabilir.'
+                    );
+                    return;
+                  }
+                  setNotePasteHint(null);
+                  setComment((prev) =>
+                    (prev.trim() ? `${prev.trim()}\n${cleanNote}` : cleanNote).slice(
+                      0,
+                      STORAGE_LIMITS.COMMENT_MAX
+                    )
+                  );
+                }
+              }}
               placeholder={
                 effectiveVisitStatus === 'visited'
                   ? 'Yemekler, kahve veya ortam nasıldı? Varsa link de ekleyebilirsiniz.'
@@ -2036,11 +2168,19 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               }
               className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface-soft)] text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600 resize-y"
             />
+            {effectiveVisitStatus === 'wishlist' && notePasteHint && (
+              <p className="mt-1 text-[11px] text-slate-600 dark:text-zinc-300 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] rounded-lg px-2.5 py-1.5">
+                {notePasteHint}
+              </p>
+            )}
           </div>
 
           <PhotoUploader
             photos={photos}
-            onChange={setPhotos}
+            onChange={(next) => {
+              photosTouchedRef.current = true;
+              setPhotos(next);
+            }}
             label={
               effectiveVisitStatus === 'wishlist'
                 ? `Mekân Fotoğrafı (İsteğe Bağlı · en fazla ${STORAGE_LIMITS.MAX_PHOTOS})`

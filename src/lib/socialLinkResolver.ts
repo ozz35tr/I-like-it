@@ -560,11 +560,25 @@ function cleanInstagramDisplayName(rawName: string): string {
 
 function cleanInstagramNoteSnippet(description: string): string {
   if (!description) return '';
-  return description
+  let cleaned = description
     .replace(/https?:\/\/[^\s]+/gi, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 220);
+    .trim();
+
+  // Strip "12K Followers, 34 Following, 56 Posts - See Instagram photos and videos from ..."
+  if (/\d+\s*(followers|following|posts|takipçi|takip|gönderi)/i.test(cleaned) && /see instagram photos/i.test(cleaned)) {
+    return '';
+  }
+
+  // Strip "1,234 likes, 56 comments - username on Date: \"actual caption\""
+  const likesPrefixMatch = cleaned.match(
+    /^[\d.,KMkm]+\s+likes?,\s+[\d.,KMkm]+\s+comments?\s+-\s+[^:]{1,80}:\s*[""']?([\s\S]+?)[""']?$/i
+  );
+  if (likesPrefixMatch?.[1]) {
+    cleaned = likesPrefixMatch[1].trim();
+  }
+
+  return cleaned.slice(0, 220);
 }
 
 export async function resolveSocialLink(

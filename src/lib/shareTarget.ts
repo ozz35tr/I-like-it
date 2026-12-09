@@ -4,6 +4,7 @@ import {
   extractSharedMapsInput,
   getPromoPlatformKind,
   isAllowedGoogleMapsHost,
+  toTurkishSentenceCase,
 } from './mapsLink';
 import { STORAGE_LIMITS } from '../types/place';
 
@@ -11,6 +12,7 @@ export interface SharedPlacePrefill {
   promoInput?: string;
   mapsInput?: string;
   nameHint?: string;
+  noteHint?: string;
   source: 'share_target' | 'url_param' | 'clipboard';
 }
 
@@ -53,7 +55,42 @@ function cleanNameHint(raw: string): string {
   if (!withoutUrls || withoutUrls.length < 2 || isGenericShareBoilerplate(withoutUrls)) {
     return '';
   }
-  return withoutUrls.slice(0, STORAGE_LIMITS.NAME_MAX);
+  return toTurkishSentenceCase(withoutUrls).slice(0, STORAGE_LIMITS.NAME_MAX);
+}
+
+export function extractCleanNoteFromClipboardText(rawText: string): string {
+  let clean = (rawText || '')
+    .replace(/https?:\/\/[^\s]+/gi, ' ')
+    .replace(/(?:www\.)?(?:instagram\.com|instagr\.am|maps\.app\.goo\.gl|goo\.gl|share\.google)\/[^\s]+/gi, ' ')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!clean) return '';
+  if (
+    /\d+\s*(followers|following|posts|takipçi|takip|gönderi)/i.test(clean) &&
+    /see instagram photos/i.test(clean)
+  ) {
+    return '';
+  }
+
+  const likesPrefixMatch = clean.match(
+    /^[\d.,KMkm]+\s+likes?,\s+[\d.,KMkm]+\s+comments?\s+-\s+[^:]{1,80}:\s*[""']?([\s\S]+?)[""']?$/i
+  );
+  if (likesPrefixMatch?.[1]) {
+    clean = likesPrefixMatch[1].trim();
+  }
+
+  if (
+    /^(instagram|google maps|google haritalar|youtube|tiktok|facebook|check out this|watch this reel)$/i.test(
+      clean
+    )
+  ) {
+    return '';
+  }
+
+  return clean.slice(0, STORAGE_LIMITS.COMMENT_MAX);
 }
 
 export function parseSharedPlacePayload(input: {
@@ -99,7 +136,7 @@ export function parseSharedPlacePayload(input: {
     promoInput = instagramFirst || urls[0];
   }
 
-  // 3. Extract optional name hint if safe & concise
+  // 3. Extract optional name hint ONLY from Maps shared label or explicit clean title
   let nameHint = '';
   if (mapsLabel) {
     nameHint = cleanNameHint(mapsLabel);
@@ -111,7 +148,23 @@ export function parseSharedPlacePayload(input: {
     nameHint = cleanNameHint(rawText);
   }
 
-  if (!promoInput && !mapsInput && !nameHint) {
+  // 4. Extract descriptive note hint (for optional note section only)
+  let noteHint = '';
+  if (rawText) {
+    let candidateNote = extractCleanNoteFromClipboardText(rawText);
+    if (
+      candidateNote &&
+      nameHint &&
+      candidateNote.toLocaleLowerCase('tr') === nameHint.toLocaleLowerCase('tr')
+    ) {
+      candidateNote = '';
+    }
+    if (candidateNote && candidateNote.length >= 4) {
+      noteHint = candidateNote;
+    }
+  }
+
+  if (!promoInput && !mapsInput && !nameHint && !noteHint) {
     return null;
   }
 
@@ -119,6 +172,7 @@ export function parseSharedPlacePayload(input: {
     ...(promoInput ? { promoInput } : {}),
     ...(mapsInput ? { mapsInput } : {}),
     ...(nameHint ? { nameHint } : {}),
+    ...(noteHint ? { noteHint } : {}),
     source: input.source,
   };
 }

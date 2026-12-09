@@ -99,7 +99,7 @@ export const CATEGORY_LABELS: Record<BuiltInPlaceCategory, string> = {
   bar: 'Bar',
   bakery: 'Tatlı & Fırın',
   bistro: 'Bistro',
-  hamburger: 'Hamburger Restoranı',
+  hamburger: 'Hamburger Rest.',
   kasap: 'Kasap',
   sarkuteri: 'Şarküteri',
   isletme: 'İşletme',
@@ -111,7 +111,13 @@ export function getCategoryLabel(category: string | null | undefined): string {
   const clean = (category || '').trim();
   if (!clean) return CATEGORY_LABELS.restaurant;
   const lower = clean.toLocaleLowerCase('tr');
-  if (lower === 'hamburger' || lower === 'hamburger restoranı' || lower === 'hamburger restorani') {
+  if (
+    lower === 'hamburger' ||
+    lower === 'hamburger restoranı' ||
+    lower === 'hamburger restorani' ||
+    lower === 'hamburger rest.' ||
+    lower === 'hamburger rest'
+  ) {
     return CATEGORY_LABELS.hamburger;
   }
   if (lower === 'kasap') return CATEGORY_LABELS.kasap;

@@ -31,7 +31,7 @@ export const BUILT_IN_CATEGORIES: Record<string, string> = {
   bar: 'Bar',
   bakery: 'Tatlı & Fırın',
   bistro: 'Bistro',
-  hamburger: 'Hamburger Restoranı',
+  hamburger: 'Hamburger Rest.',
   kasap: 'Kasap',
   sarkuteri: 'Şarküteri',
   isletme: 'İşletme',
@@ -59,7 +59,9 @@ export function normalizeCategory(raw: unknown): string {
   if (
     lower === 'hamburger' ||
     lower === 'hamburger restoranı' ||
-    lower === 'hamburger restorani'
+    lower === 'hamburger restorani' ||
+    lower === 'hamburger rest.' ||
+    lower === 'hamburger rest'
   ) {
     return 'hamburger';
   }
@@ -174,8 +176,28 @@ export function normalizeOptionalRating(raw: unknown): 1 | 2 | 3 | 4 | 5 | undef
   return undefined;
 }
 
+export function toTurkishSentenceCase(raw: string): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const lower = clean.toLocaleLowerCase('tr');
+  let capitalizeNext = true;
+  let out = '';
+  for (const ch of lower) {
+    if (capitalizeNext && /\p{L}/u.test(ch)) {
+      out += ch.toLocaleUpperCase('tr');
+      capitalizeNext = false;
+    } else {
+      out += ch;
+      if (ch === '.' || ch === '!' || ch === '?') {
+        capitalizeNext = true;
+      }
+    }
+  }
+  return out;
+}
+
 export function normalizeName(raw: unknown): string {
-  const clean = typeof raw === 'string' ? raw.trim().slice(0, SERVER_LIMITS.NAME_MAX) : '';
+  const clean = typeof raw === 'string' ? toTurkishSentenceCase(raw).slice(0, SERVER_LIMITS.NAME_MAX) : '';
   if (clean.length < SERVER_LIMITS.NAME_MIN) {
     throw new HttpError(400, `Mekan adı en az ${SERVER_LIMITS.NAME_MIN} karakter olmalıdır.`);
   }
