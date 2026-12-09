@@ -62,6 +62,19 @@ export interface UpdatePlaceDetailsInput {
   category?: PlaceCategory;
 }
 
+export interface AdminUpdatePlaceInput {
+  name?: string;
+  category?: PlaceCategory;
+  locationArea?: string;
+  cuisineType?: string;
+  cuisineTypes?: string[];
+  lat?: number | null;
+  lng?: number | null;
+  mapsUrl?: string;
+  promoUrl?: string;
+  extraInfo?: string;
+}
+
 export interface UpdatePromoUrlOptions {
   linkId?: string;
   action?: 'add' | 'update' | 'delete';
@@ -124,6 +137,7 @@ interface BootstrapResponse {
   myFavoritePlaceIds: string[];
   myReviewedPlaceIds: string[];
   myLikedReviewKeys: string[];
+  isAdmin?: boolean;
 }
 
 export function resolveSafeAuthorName(
@@ -393,6 +407,7 @@ function normalizeBootstrapResponse(raw: unknown): BootstrapResponse | null {
     myLikedReviewKeys: Array.isArray(obj.myLikedReviewKeys)
       ? obj.myLikedReviewKeys.filter((x): x is string => typeof x === 'string')
       : [],
+    isAdmin: obj.isAdmin === true,
   };
 }
 
@@ -418,6 +433,7 @@ const placesErrorListeners = new Set<(err: Error) => void>();
 const wishlistListeners = new Map<string, Set<(places: PlaceItem[]) => void>>();
 const favoriteListeners = new Map<string, Set<(ids: string[]) => void>>();
 const likedReviewKeysListeners = new Map<string, Set<(keys: string[]) => void>>();
+const adminListeners = new Map<string, Set<(isAdmin: boolean) => void>>();
 
 const reviewsState = new Map<string, { items: ReviewItem[]; fetchedAt: number; etag?: string }>();
 const reviewsInFlight = new Map<string, Promise<ReviewItem[]>>();
@@ -444,6 +460,10 @@ function notifyAllBootstrapSubscribers(): void {
     const likeSet = likedReviewKeysListeners.get(uid);
     if (likeSet) {
       for (const listener of likeSet) listener(data.myLikedReviewKeys);
+    }
+    const adminSet = adminListeners.get(uid);
+    if (adminSet) {
+      for (const listener of adminSet) listener(Boolean(data.isAdmin));
     }
   }
 }
@@ -665,6 +685,27 @@ export function subscribeUserLikedReviewKeys(
 
   return () => {
     likedReviewKeysListeners.get(userId)?.delete(onData);
+  };
+}
+
+export function subscribeIsAdmin(
+  userId: string,
+  onData: (isAdmin: boolean) => void
+): () => void {
+  let set = adminListeners.get(userId);
+  if (!set) {
+    set = new Set();
+    adminListeners.set(userId, set);
+  }
+  set.add(onData);
+
+  if (bootstrapState.data && bootstrapState.uid === userId) {
+    onData(Boolean(bootstrapState.data.isAdmin));
+  }
+  void refreshTursoBootstrap(false).catch(() => {});
+
+  return () => {
+    adminListeners.get(userId)?.delete(onData);
   };
 }
 
@@ -999,6 +1040,70 @@ export async function updatePlaceCoverImage(
     coverImage: finalCover,
     coverImageOwnerId: nextOwner,
   });
+}
+
+export async function updatePlaceFullAsAdmin(
+  placeId: string,
+  input: AdminUpdatePlaceInput,
+  isWishlist?: boolean
+): Promise<PlaceItem | null> {
+  const res = await apiRequest<{ ok?: boolean; place?: PlaceItem | null }>('/api/places', {
+    method: 'PATCH',
+    body: {
+      mode: 'adminFullEdit',
+      placeId,
+      ...input,
+      isWishlist: Boolean(isWishlist),
+    },
+    requireAuth: true,
+  });
+
+  if (res.place && bootstrapState.data) {
+    const updatedPlace = res.place;
+    const replaceMatching = (list: PlaceItem[]) =>
+      list.map((p) => (p.id === placeId ? updatedPlace : p));
+    persistBootstrapToCache(bootstrapState.uid, {
+      ...bootstrapState.data,
+      places: replaceMatching(bootstrapState.data.places),
+      myWishlistPlaces: replaceMatching(bootstrapState.data.myWishlistPlaces),
+    });
+    notifyAllBootstrapSubscribers();
+    return updatedPlace;
+  }
+
+  await refreshTursoBootstrap(true);
+  return res.place ?? null;
+}
+
+export async function mergePlacesAsAdmin(
+  sourcePlaceId: string,
+  targetPlaceId: string
+): Promise<PlaceItem | null> {
+  const res = await apiRequest<{
+    ok?: boolean;
+    targetPlace?: PlaceItem | null;
+    sourcePlaceId?: string;
+  }>('/api/places', {
+    method: 'PATCH',
+    body: {
+      mode: 'merge',
+      placeId: sourcePlaceId,
+      targetPlaceId,
+    },
+    requireAuth: true,
+  });
+
+  reviewsState.delete(sourcePlaceId);
+  reviewsState.delete(targetPlaceId);
+  void deleteCacheSnapshot(`${CACHE_KEY_REVIEWS_PREFIX}${sourcePlaceId}`);
+  void deleteCacheSnapshot(`${CACHE_KEY_REVIEWS_PREFIX}${targetPlaceId}`);
+
+  await Promise.all([
+    refreshTursoBootstrap(true),
+    fetchReviewsOnce(targetPlaceId, true).catch(() => []),
+  ]);
+
+  return res.targetPlace ?? null;
 }
 
 export async function addReviewToPlace(

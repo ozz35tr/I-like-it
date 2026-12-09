@@ -126,7 +126,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
     : 0;
   const canToggleAsWishlist = Boolean(actor) && !isMyReviewed;
   const canDeletePlace = actor
-    ? place.ownerId === actor.uid
+    ? place.ownerId === actor.uid || Boolean(actor.isAdmin)
     : isLocalDeviceRecord(place.ownerId);
 
   const hasLink = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));

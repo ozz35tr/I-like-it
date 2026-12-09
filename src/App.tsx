@@ -36,6 +36,7 @@ import {
   Navigation,
   Plus,
   Search,
+  ShieldCheck,
   Star,
   Upload,
   Users,
@@ -81,6 +82,7 @@ import {
   migrateLegacyHamburgerCategories,
   removePlace,
   subscribeFavoritePlaceIds,
+  subscribeUserIsAdmin,
   subscribeUserOrLocalPlaces,
   subscribeUserWishlistPlaceIds,
   syncUserWishlistToShared,
@@ -276,16 +278,27 @@ export default function App() {
     return resolveSafeAuthorName(authDisplayNameRaw, authEmail);
   }, [authUid, authDisplayNameRaw, authEmail, authRevision]);
 
+  const [isAdmin, setIsAdmin] = useState(false);
+
   const actor: CloudActor | null = useMemo(
     () =>
       authReady && authUid && isEmailVerified
         ? {
             uid: authUid,
             authorName: loggedInDisplayName,
+            isAdmin,
           }
         : null,
-    [authReady, authUid, isEmailVerified, loggedInDisplayName]
+    [authReady, authUid, isEmailVerified, loggedInDisplayName, isAdmin]
   );
+
+  useEffect(() => {
+    if (!authReady || !authUid || !isEmailVerified) {
+      setIsAdmin(false);
+      return;
+    }
+    return subscribeUserIsAdmin(authUid, setIsAdmin);
+  }, [authReady, authUid, isEmailVerified]);
 
   const infoTipContent = useMemo<Record<string, { title: string; text: string }>>(
     () => ({
@@ -1589,6 +1602,15 @@ export default function App() {
                   <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate max-w-[68px] sm:max-w-[160px]">
                     {loggedInDisplayName}
                   </span>
+                  {actor?.isAdmin && (
+                    <span
+                      title="Yönetici (Admin) Yetkisi Aktif"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-700 text-white text-[10px] font-semibold shrink-0"
+                    >
+                      <ShieldCheck className="w-3 h-3 shrink-0" />
+                      <span>Admin</span>
+                    </span>
+                  )}
                   {unverifiedUser && (
                     <button
                       type="button"
@@ -2540,6 +2562,7 @@ export default function App() {
           actor={actor}
           unverifiedEmail={unverifiedUser?.email ?? null}
           place={liveDetailPlace}
+          allPlaces={allPlaces}
           isInUserWishlist={actor ? myWishlistPlaceIds.has(liveDetailPlace.id) : false}
           isFavorited={
             actor
@@ -2556,6 +2579,16 @@ export default function App() {
           onRevertedToWishlist={(revertedPlace) => {
             setNotice(`${revertedPlace.name} Gitmek İstiyorum olarak güncellendi.`);
             window.setTimeout(() => setNotice(null), 2800);
+          }}
+          onMerged={(targetPlace) => {
+            if (targetPlace) {
+              setDetailPlace(targetPlace);
+              setNotice(`Kayıt "${targetPlace.name}" ile birleştirildi.`);
+            } else {
+              handleCloseDetailPlace();
+              setNotice('Çift mekân kaydı birleştirildi.');
+            }
+            window.setTimeout(() => setNotice(null), 3200);
           }}
           onRequestSignIn={() => openAuthModal('login')}
           onClose={handleCloseDetailPlace}
@@ -2652,7 +2685,11 @@ export default function App() {
       <ConfirmDeleteModal
         open={Boolean(pendingDeletePlace)}
         title={pendingDeletePlace ? `${pendingDeletePlace.name} silinsin mi?` : 'Mekân silinsin mi?'}
-        description="Bu mekân kaydı ve size ait değerlendirmeler kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        description={
+          actor?.isAdmin
+            ? 'Bu mekân kaydı ve ilgili tüm değerlendirmeler kalıcı olarak silinecektir. Bu işlem geri alınamaz.'
+            : 'Bu mekân kaydı ve size ait değerlendirmeler kalıcı olarak silinecektir. Bu işlem geri alınamaz.'
+        }
         confirmLabel="Mekânı Sil"
         deleting={deletingPlace}
         error={deletePlaceError}

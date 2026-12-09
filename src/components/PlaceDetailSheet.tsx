@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  GitMerge,
   Globe,
   Heart,
   Link2,
@@ -20,6 +21,7 @@ import {
   Receipt,
   RotateCcw,
   Share2,
+  ShieldCheck,
   Star,
   Trash2,
   Users,
@@ -35,11 +37,15 @@ import {
   getPromoPlatformLabel,
   maskAuthorName,
   normalizeLinkDedupeKey,
+  normalizeTurkishSearchText,
   resolveGoogleMapsLink,
+  toTurkishTitleCase,
 } from '../lib/mapsLink';
 import { sharePlaceDetails } from '../lib/sharePlace';
 import {
   addReview,
+  adminMergePlaces,
+  adminUpdatePlace,
   deleteReview,
   isLocalDeviceRecord,
   markPlaceAsWishlist,
@@ -75,6 +81,7 @@ interface PlaceDetailSheetProps {
   actor?: CloudActor | null;
   unverifiedEmail?: string | null;
   place: PlaceItem;
+  allPlaces?: PlaceItem[];
   isInUserWishlist?: boolean;
   isFavorited?: boolean;
   initialShowReviewForm?: boolean;
@@ -84,6 +91,7 @@ interface PlaceDetailSheetProps {
   onToggleUserWishlist?: (place: PlaceItem) => Promise<void> | void;
   onToggleFavorite?: (place: PlaceItem) => Promise<void> | void;
   onRevertedToWishlist?: (place: PlaceItem) => void;
+  onMerged?: (targetPlace: PlaceItem | null) => void;
   onRequestSignIn?: () => void;
   onClose: () => void;
   onDeleted: () => void;
@@ -102,6 +110,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   actor,
   unverifiedEmail = null,
   place,
+  allPlaces = [],
   isInUserWishlist = false,
   isFavorited = false,
   initialShowReviewForm = false,
@@ -111,6 +120,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   onToggleUserWishlist,
   onToggleFavorite,
   onRevertedToWishlist,
+  onMerged,
   onRequestSignIn,
   onClose,
   onDeleted,
@@ -182,6 +192,25 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
 
+  // Admin full place edit & duplicate merge states
+  const [editingAdminPlace, setEditingAdminPlace] = useState(false);
+  const [adminNameDraft, setAdminNameDraft] = useState(place.name);
+  const [adminCategoryDraft, setAdminCategoryDraft] = useState<PlaceCategory>(place.category);
+  const [adminCustomCategory, setAdminCustomCategory] = useState('');
+  const [adminLocationDraft, setAdminLocationDraft] = useState(place.locationArea || '');
+  const [adminCuisinesDraft, setAdminCuisinesDraft] = useState<string[]>(place.cuisineTypes || []);
+  const [adminCustomCuisine, setAdminCustomCuisine] = useState('');
+  const [adminMapsUrlDraft, setAdminMapsUrlDraft] = useState(place.mapsUrl || '');
+  const [adminPromoUrlDraft, setAdminPromoUrlDraft] = useState(place.promoUrl || '');
+  const [savingAdminPlace, setSavingAdminPlace] = useState(false);
+  const [adminPlaceError, setAdminPlaceError] = useState<string | null>(null);
+
+  const [mergingPlaceOpen, setMergingPlaceOpen] = useState(false);
+  const [mergeSearchQuery, setMergeSearchQuery] = useState('');
+  const [selectedMergeTargetId, setSelectedMergeTargetId] = useState('');
+  const [mergingPlace, setMergingPlace] = useState(false);
+  const [mergeError, setMergeError] = useState<string | null>(null);
+
   // Delete confirmation states
   const [confirmDeletePlaceOpen, setConfirmDeletePlaceOpen] = useState(false);
   const [deletingPlace, setDeletingPlace] = useState(false);
@@ -191,9 +220,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   const [deleteReviewError, setDeleteReviewError] = useState<string | null>(null);
 
   const isLocalPlace = isLocalDeviceRecord(place.ownerId);
+  const isAdmin = Boolean(actor?.isAdmin);
   const canWritePlaceOrReview = Boolean(actor) || isLocalPlace;
   const canAddReview = Boolean(actor);
-  const canManagePlace = actor ? place.ownerId === actor.uid : isLocalPlace;
+  const canManagePlace = actor ? place.ownerId === actor.uid || isAdmin : isLocalPlace;
   const isWishlist = place.visitStatus === 'wishlist' && place.reviewCount === 0;
   const hasUserVisited = Boolean(
     actor && (place.ownerId === actor.uid || reviews.some((r) => r.ownerId === actor.uid))
@@ -225,6 +255,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setShowAllCommunityLinks(false);
     setEditingReviewId(null);
     setEditReviewError(null);
+    setEditingAdminPlace(false);
+    setAdminPlaceError(null);
+    setMergingPlaceOpen(false);
+    setMergeSearchQuery('');
+    setSelectedMergeTargetId('');
+    setMergeError(null);
   }, [place.id]);
 
   useEffect(() => {
@@ -237,7 +273,20 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setSelectedCuisines(place.cuisineTypes || []);
     setLocationDraft(place.locationArea || '');
     setCategoryDraft(place.category);
-  }, [place.cuisineTypes, place.locationArea, place.category]);
+    setAdminNameDraft(place.name);
+    setAdminCategoryDraft(place.category);
+    setAdminLocationDraft(place.locationArea || '');
+    setAdminCuisinesDraft(place.cuisineTypes || []);
+    setAdminMapsUrlDraft(place.mapsUrl || '');
+    setAdminPromoUrlDraft(place.promoUrl || '');
+  }, [
+    place.name,
+    place.cuisineTypes,
+    place.locationArea,
+    place.category,
+    place.mapsUrl,
+    place.promoUrl,
+  ]);
 
   useEffect(() => {
     setLoadingReviews(true);
@@ -308,7 +357,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     !hasAnyPhoto &&
     (!loadingReviews || place.reviewCount === 0);
   const canEditExistingCoverPhoto = Boolean(
-    place.coverImage && (actor ? effectiveCoverOwnerId === actor.uid : isLocalPlace)
+    place.coverImage && (actor ? effectiveCoverOwnerId === actor.uid || isAdmin : isLocalPlace)
   );
   const canManageCoverPhoto = canAddMissingCoverPhoto || canEditExistingCoverPhoto;
 
@@ -463,7 +512,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   const handleSaveReviewEdit = async (e: React.FormEvent, rev: ReviewItem) => {
     e.preventDefault();
-    if (actor && rev.ownerId !== actor.uid) {
+    if (actor && !isAdmin && rev.ownerId !== actor.uid) {
       setEditReviewError('Yalnızca kendi yorumunuzu düzenleyebilirsiniz.');
       return;
     }
@@ -829,12 +878,207 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
+  const toggleAdminCuisineTag = (label: string) => {
+    const clean = label.trim().slice(0, STORAGE_LIMITS.CUISINE_TYPE_MAX);
+    if (!clean) return;
+    const key = clean.toLocaleLowerCase('tr');
+
+    setAdminCuisinesDraft((prev) => {
+      const exists = prev.some((item) => item.toLocaleLowerCase('tr') === key);
+      if (exists) {
+        return prev.filter((item) => item.toLocaleLowerCase('tr') !== key);
+      }
+      if (prev.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES) {
+        return prev;
+      }
+      return [...prev, clean];
+    });
+  };
+
+  const handleAddAdminCustomCuisine = () => {
+    const parts = adminCustomCuisine
+      .split(',')
+      .map((s) => s.trim().slice(0, STORAGE_LIMITS.CUISINE_TYPE_MAX))
+      .filter(Boolean);
+    if (parts.length === 0) return;
+
+    setAdminCuisinesDraft((prev) => {
+      const next = [...prev];
+      for (const p of parts) {
+        if (next.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES) break;
+        if (!next.some((item) => item.toLocaleLowerCase('tr') === p.toLocaleLowerCase('tr'))) {
+          next.push(p);
+        }
+      }
+      return next;
+    });
+    setAdminCustomCuisine('');
+  };
+
+  const handleSaveAdminPlace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || savingAdminPlace) return;
+
+    const formattedName = toTurkishTitleCase(adminNameDraft.trim());
+    if (formattedName.length < STORAGE_LIMITS.NAME_MIN) {
+      setAdminPlaceError(`Mekân adı en az ${STORAGE_LIMITS.NAME_MIN} karakter olmalıdır.`);
+      return;
+    }
+
+    const rawMaps = adminMapsUrlDraft.trim();
+    let cleanMapsUrl = '';
+    if (rawMaps) {
+      const parsed = extractSharedMapsInput(rawMaps);
+      if (!parsed.url) {
+        setAdminPlaceError('Geçerli bir Google Haritalar bağlantısı girin.');
+        return;
+      }
+      cleanMapsUrl = parsed.url;
+    }
+
+    const rawPromo = adminPromoUrlDraft.trim();
+    let cleanPromoUrl = '';
+    if (rawPromo) {
+      const parsedPromo = extractPromoLinkInput(rawPromo);
+      if (!parsedPromo.url) {
+        setAdminPlaceError(
+          'Geçerli bir sosyal medya veya web bağlantısı girin (Instagram, YouTube, Facebook veya web).'
+        );
+        return;
+      }
+      if (isPromoUrlUsedInReviews(parsedPromo.url)) {
+        setAdminPlaceError('Bu sosyal medya bağlantısı bu mekândaki bir yorumda zaten paylaşılmış.');
+        return;
+      }
+      cleanPromoUrl = parsedPromo.url;
+    }
+
+    setSavingAdminPlace(true);
+    setAdminPlaceError(null);
+    setError(null);
+    try {
+      const pendingCustomCuisines = adminCustomCuisine
+        .split(',')
+        .map((s) => s.trim().slice(0, STORAGE_LIMITS.CUISINE_TYPE_MAX))
+        .filter(Boolean);
+      const nextCuisines = [...adminCuisinesDraft];
+      for (const p of pendingCustomCuisines) {
+        if (nextCuisines.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES) break;
+        if (!nextCuisines.some((item) => item.toLocaleLowerCase('tr') === p.toLocaleLowerCase('tr'))) {
+          nextCuisines.push(p);
+        }
+      }
+      const pendingCategory = adminCustomCategory.trim().slice(0, STORAGE_LIMITS.CATEGORY_MAX);
+      const nextCategory = pendingCategory || adminCategoryDraft;
+
+      let nextArea = adminLocationDraft.trim().slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX);
+      let nextLat: number | null = place.lat ?? null;
+      let nextLng: number | null = place.lng ?? null;
+
+      if (cleanMapsUrl && cleanMapsUrl !== (place.mapsUrl || '')) {
+        const resolved = await resolveGoogleMapsLink(cleanMapsUrl).catch(() => null);
+        if (resolved) {
+          if (resolved.lat != null && resolved.lng != null) {
+            nextLat = resolved.lat;
+            nextLng = resolved.lng;
+          }
+          if (!nextArea && resolved.locationArea) {
+            nextArea = resolved.locationArea.slice(0, STORAGE_LIMITS.LOCATION_AREA_MAX);
+          }
+        }
+      } else if (!cleanMapsUrl) {
+        nextLat = null;
+        nextLng = null;
+      }
+
+      await adminUpdatePlace(
+        actor,
+        place.id,
+        {
+          name: formattedName,
+          category: nextCategory,
+          locationArea: nextArea,
+          cuisineTypes: nextCuisines,
+          cuisineType: nextCuisines.join(', '),
+          lat: nextLat,
+          lng: nextLng,
+          mapsUrl: cleanMapsUrl,
+          promoUrl: cleanPromoUrl,
+        },
+        isWishlist
+      );
+
+      setAdminNameDraft(formattedName);
+      setAdminCategoryDraft(nextCategory);
+      setAdminCustomCategory('');
+      setAdminCuisinesDraft(nextCuisines);
+      setAdminCustomCuisine('');
+      setAdminLocationDraft(nextArea);
+      setAdminMapsUrlDraft(cleanMapsUrl);
+      setAdminPromoUrlDraft(cleanPromoUrl);
+      setEditingAdminPlace(false);
+    } catch (err) {
+      setAdminPlaceError(formatFriendlyFirestoreError(err, 'Mekân bilgileri güncellenemedi.'));
+    } finally {
+      setSavingAdminPlace(false);
+    }
+  };
+
+  const mergeCandidatePlaces = (() => {
+    if (!isAdmin || !mergingPlaceOpen) return [];
+    const currentTokens = normalizeTurkishSearchText(place.name)
+      .split(/\s+/)
+      .filter((t) => t.length >= 2);
+    const queryNorm = normalizeTurkishSearchText(mergeSearchQuery);
+
+    const others = allPlaces.filter((p) => p.id !== place.id);
+    const filtered = queryNorm
+      ? others.filter((p) => {
+          const hay = normalizeTurkishSearchText(
+            `${p.name} ${p.locationArea} ${getCategoryLabel(p.category)} ${p.authorName}`
+          );
+          return queryNorm.split(/\s+/).every((part) => hay.includes(part));
+        })
+      : others;
+
+    return [...filtered]
+      .sort((a, b) => {
+        const score = (item: PlaceItem) => {
+          const itemNorm = normalizeTurkishSearchText(item.name);
+          const overlap = currentTokens.reduce(
+            (acc, token) => acc + (itemNorm.includes(token) ? 1 : 0),
+            0
+          );
+          return overlap * 10 + item.reviewCount;
+        };
+        return score(b) - score(a);
+      })
+      .slice(0, queryNorm ? 15 : 8);
+  })();
+
+  const handleConfirmMergePlace = async () => {
+    if (!isAdmin || !selectedMergeTargetId || mergingPlace) return;
+    setMergingPlace(true);
+    setMergeError(null);
+    setError(null);
+    try {
+      const targetPlace = await adminMergePlaces(actor, place.id, selectedMergeTargetId);
+      setMergingPlaceOpen(false);
+      setSelectedMergeTargetId('');
+      onMerged?.(targetPlace);
+    } catch (err) {
+      setMergeError(formatFriendlyFirestoreError(err, 'Mekânlar birleştirilemedi.'));
+    } finally {
+      setMergingPlace(false);
+    }
+  };
+
   const hasSavedMapsUrl = Boolean(place.mapsUrl && /^https?:\/\//i.test(place.mapsUrl));
   const effectiveMapsUrlOwnerId = hasSavedMapsUrl ? place.mapsUrlOwnerId || place.ownerId : '';
   const canManageMapsUrl = !hasSavedMapsUrl
     ? canWritePlaceOrReview
     : actor
-      ? effectiveMapsUrlOwnerId === actor.uid
+      ? effectiveMapsUrlOwnerId === actor.uid || isAdmin
       : isLocalPlace;
 
   const socialLinks: PromoLinkItem[] = getCardSocialLinks();
@@ -2133,6 +2377,350 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   </div>
                 </div>
               )}
+
+              {isAdmin && (
+                <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-500/30 p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                      <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <span>Yönetici Araçları</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMergingPlaceOpen(false);
+                          setMergeError(null);
+                          setAdminPlaceError(null);
+                          setEditingAdminPlace((prev) => !prev);
+                        }}
+                        className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                          editingAdminPlace
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-[var(--app-surface)] border-emerald-300 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20'
+                        }`}
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        <span>{editingAdminPlace ? 'Formu Kapat' : 'Kaydı Düzenle'}</span>
+                      </button>
+                      {allPlaces.some((p) => p.id !== place.id) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAdminPlace(false);
+                            setAdminPlaceError(null);
+                            setMergeError(null);
+                            setMergingPlaceOpen((prev) => !prev);
+                          }}
+                          className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                            mergingPlaceOpen
+                              ? 'bg-slate-900 dark:bg-emerald-700 text-white border-slate-900 dark:border-emerald-700'
+                              : 'bg-[var(--app-surface)] border-[var(--app-border-strong)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--app-surface-subtle)]'
+                          }`}
+                        >
+                          <GitMerge className="w-3.5 h-3.5 shrink-0" />
+                          <span>{mergingPlaceOpen ? 'Kapat' : 'Çift Kaydı Birleştir'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {editingAdminPlace && (
+                    <form onSubmit={(e) => void handleSaveAdminPlace(e)} className="space-y-3 pt-1 border-t border-emerald-200/80 dark:border-emerald-500/25">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-place-name"
+                          className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                        >
+                          Mekân İşletme Adı (Title Case)
+                        </label>
+                        <input
+                          id="admin-place-name"
+                          type="text"
+                          required
+                          maxLength={STORAGE_LIMITS.NAME_MAX}
+                          value={adminNameDraft}
+                          onChange={(e) => setAdminNameDraft(e.target.value)}
+                          onBlur={() =>
+                            setAdminNameDraft((prev) =>
+                              prev.trim() ? toTurkishTitleCase(prev) : prev
+                            )
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                          Mekân Türü
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {BUILT_IN_CATEGORY_KEYS.map((cat) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setAdminCategoryDraft(cat)}
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                                getCategoryLabel(adminCategoryDraft) === getCategoryLabel(cat)
+                                  ? 'bg-slate-900 dark:bg-emerald-700 text-white border-slate-900 dark:border-emerald-700'
+                                  : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
+                              }`}
+                            >
+                              {getCategoryLabel(cat)}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={STORAGE_LIMITS.CATEGORY_MAX}
+                          value={adminCustomCategory}
+                          onChange={(e) => setAdminCustomCategory(e.target.value)}
+                          placeholder="Veya özel mekân türü yazın..."
+                          className="w-full min-h-[36px] px-3 py-1 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-place-area"
+                          className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                        >
+                          Bölge / Semt / İlçe
+                        </label>
+                        <input
+                          id="admin-place-area"
+                          type="text"
+                          maxLength={STORAGE_LIMITS.LOCATION_AREA_MAX}
+                          value={adminLocationDraft}
+                          onChange={(e) => setAdminLocationDraft(e.target.value)}
+                          placeholder="Örn: Bostanlı, Karşıyaka, İzmir"
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="block text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                          Ürün Çeşidi ({adminCuisinesDraft.length}/{STORAGE_LIMITS.MAX_CUISINE_TYPES})
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {PRODUCT_TYPE_PRESETS.map((preset) => {
+                            const active = adminCuisinesDraft.some(
+                              (c) => c.toLocaleLowerCase('tr') === preset.toLocaleLowerCase('tr')
+                            );
+                            return (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => toggleAdminCuisineTag(preset)}
+                                className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-emerald-700 text-white border-emerald-700'
+                                    : 'bg-[var(--app-surface)] text-slate-700 dark:text-zinc-200 border-[var(--app-border)] hover:bg-[var(--app-surface-subtle)]'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            );
+                          })}
+                          {adminCuisinesDraft
+                            .filter(
+                              (c) =>
+                                !PRODUCT_TYPE_PRESETS.some(
+                                  (preset) => preset.toLocaleLowerCase('tr') === c.toLocaleLowerCase('tr')
+                                )
+                            )
+                            .map((custom) => (
+                              <button
+                                key={custom}
+                                type="button"
+                                onClick={() => toggleAdminCuisineTag(custom)}
+                                className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-700 text-white border border-emerald-700 whitespace-nowrap"
+                              >
+                                <span>{custom}</span>
+                                <X className="w-3 h-3" />
+                              </button>
+                            ))}
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            maxLength={STORAGE_LIMITS.CUISINE_TYPE_MAX}
+                            value={adminCustomCuisine}
+                            onChange={(e) => setAdminCustomCuisine(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddAdminCustomCuisine();
+                              }
+                            }}
+                            placeholder="Özel ürün ekle..."
+                            className="flex-1 min-w-0 min-h-[36px] px-3 py-1 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddAdminCustomCuisine}
+                            disabled={
+                              !adminCustomCuisine.trim() ||
+                              adminCuisinesDraft.length >= STORAGE_LIMITS.MAX_CUISINE_TYPES
+                            }
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-semibold text-slate-700 dark:text-zinc-200 disabled:opacity-40"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                            <span>Ekle</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-place-maps"
+                          className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                        >
+                          Google Haritalar Linki
+                        </label>
+                        <input
+                          id="admin-place-maps"
+                          type="text"
+                          maxLength={STORAGE_LIMITS.MAPS_URL_MAX}
+                          value={adminMapsUrlDraft}
+                          onChange={(e) => setAdminMapsUrlDraft(e.target.value)}
+                          placeholder="https://maps.app.goo.gl/..."
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="admin-place-promo"
+                          className="block text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                        >
+                          Ana Sosyal Medya / Web Linki
+                        </label>
+                        <input
+                          id="admin-place-promo"
+                          type="text"
+                          maxLength={STORAGE_LIMITS.PROMO_URL_MAX}
+                          value={adminPromoUrlDraft}
+                          onChange={(e) => setAdminPromoUrlDraft(e.target.value)}
+                          placeholder="https://www.instagram.com/..."
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+
+                      {adminPlaceError && (
+                        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
+                          {adminPlaceError}
+                        </p>
+                      )}
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingAdminPlace}
+                          onClick={() => {
+                            setEditingAdminPlace(false);
+                            setAdminPlaceError(null);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                        >
+                          İptal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingAdminPlace}
+                          className="min-h-[38px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1.5"
+                        >
+                          {savingAdminPlace && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Admin Güncellemesini Kaydet</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {mergingPlaceOpen && (
+                    <div className="space-y-2.5 pt-1 border-t border-emerald-200/80 dark:border-emerald-500/25">
+                      <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
+                        <span className="font-semibold">{place.name}</span> kaydındaki tüm yorumlar, beğeniler ve favoriler seçeceğiniz ana mekâna aktarılır ve bu mükerrer kart silinir.
+                      </p>
+                      <input
+                        type="text"
+                        value={mergeSearchQuery}
+                        onChange={(e) => setMergeSearchQuery(e.target.value)}
+                        placeholder="Birleştirilecek ana mekânı ara..."
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[var(--app-border-strong)] bg-[var(--app-surface)] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+                        {mergeCandidatePlaces.length === 0 ? (
+                          <p className="text-xs text-slate-500 dark:text-zinc-400 py-2 text-center">
+                            Eşleşen hedef mekân bulunamadı.
+                          </p>
+                        ) : (
+                          mergeCandidatePlaces.map((candidate) => {
+                            const selected = selectedMergeTargetId === candidate.id;
+                            return (
+                              <button
+                                key={candidate.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedMergeTargetId(candidate.id);
+                                  setMergeError(null);
+                                }}
+                                className={`w-full text-left px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2 ${
+                                  selected
+                                    ? 'bg-emerald-700 text-white border-emerald-700'
+                                    : 'bg-[var(--app-surface)] border-[var(--app-border)] text-slate-800 dark:text-zinc-100 hover:bg-[var(--app-surface-subtle)]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold truncate">{candidate.name}</p>
+                                  <p
+                                    className={`text-[11px] truncate ${
+                                      selected ? 'text-emerald-100' : 'text-slate-500 dark:text-zinc-400'
+                                    }`}
+                                  >
+                                    {getCategoryLabel(candidate.category)}
+                                    {candidate.locationArea ? ` · ${candidate.locationArea}` : ''}
+                                    {` · ${candidate.reviewCount} yorum`}
+                                  </p>
+                                </div>
+                                {selected && <Check className="w-4 h-4 shrink-0" />}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                      {mergeError && (
+                        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium break-words">
+                          {mergeError}
+                        </p>
+                      )}
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={mergingPlace}
+                          onClick={() => {
+                            setMergingPlaceOpen(false);
+                            setSelectedMergeTargetId('');
+                            setMergeError(null);
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] text-xs font-medium text-slate-600 dark:text-zinc-300"
+                        >
+                          Vazgeç
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!selectedMergeTargetId || mergingPlace}
+                          onClick={() => void handleConfirmMergePlace()}
+                          className="min-h-[38px] px-4 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 inline-flex items-center gap-1.5"
+                        >
+                          {mergingPlace && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Birleştirmeyi Onayla</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-4">
@@ -2213,9 +2801,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                     const isOwnReview = actor
                       ? rev.ownerId === actor.uid
                       : isLocalDeviceRecord(rev.ownerId);
+                    const canModerateReview = isOwnReview || isAdmin;
                     const isEditingThis = editingReviewId === rev.id;
 
-                    if (isEditingThis && isOwnReview) {
+                    if (isEditingThis && canModerateReview) {
                       return (
                         <form
                           key={rev.id}
@@ -2225,7 +2814,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                           <div className="rounded-2xl bg-[var(--app-surface-soft)] border border-[var(--app-border)] p-3.5 space-y-3">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
-                                Yorumunuzu Düzenleyin
+                                {isOwnReview ? 'Yorumunuzu Düzenleyin' : 'Yorumu Düzenle (Admin)'}
                               </span>
                               <button
                                 type="button"
@@ -2367,7 +2956,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
                           <div className="flex items-center gap-1 shrink-0">
 
-                            {isOwnReview && (
+                            {canModerateReview && (
                               <>
                                 <button
                                   type="button"
@@ -2560,7 +3149,11 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
       <ConfirmDeleteModal
         open={confirmDeletePlaceOpen}
         title={`${place.name} silinsin mi?`}
-        description="Bu mekân kaydı ve size ait değerlendirmeler kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        description={
+          isAdmin && place.ownerId !== actor?.uid
+            ? 'Bu mekân kaydı ve ilgili tüm değerlendirmeler ortak listeden kalıcı olarak silinecektir. Bu işlem geri alınamaz.'
+            : 'Bu mekân kaydı ve size ait değerlendirmeler kalıcı olarak silinecektir. Bu işlem geri alınamaz.'
+        }
         confirmLabel="Mekânı Sil"
         deleting={deletingPlace}
         error={deletePlaceError}
@@ -2575,8 +3168,16 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
       <ConfirmDeleteModal
         open={Boolean(pendingDeleteReview)}
-        title="Yorumunuz silinsin mi?"
-        description="Bu mekân için bıraktığınız puan, yorum ve varsa eklediğiniz fotoğraflar/fiş kalıcı olarak kaldırılacaktır."
+        title={
+          pendingDeleteReview && isAdmin && pendingDeleteReview.ownerId !== actor?.uid
+            ? 'Yorum silinsin mi?'
+            : 'Yorumunuz silinsin mi?'
+        }
+        description={
+          pendingDeleteReview && isAdmin && pendingDeleteReview.ownerId !== actor?.uid
+            ? 'Seçilen kullanıcı değerlendirmesi, fotoğrafları ve varsa fiş/fiyat bilgisi kalıcı olarak kaldırılacaktır.'
+            : 'Bu mekân için bıraktığınız puan, yorum ve varsa eklediğiniz fotoğraflar/fiş kalıcı olarak kaldırılacaktır.'
+        }
         confirmLabel="Yorumu Sil"
         deleting={deletingReview}
         error={deleteReviewError}

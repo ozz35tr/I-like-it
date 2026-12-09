@@ -890,15 +890,48 @@ async function ensureLegacyOwnerUidsConsolidated(client: Client): Promise<void> 
   await globalForRepo._legacyOzanConsolidationPromise;
 }
 
+async function recordAdminAuditLog(
+  client: Client,
+  params: {
+    adminUid: string;
+    adminName: string;
+    action: string;
+    targetType: 'place' | 'review';
+    targetId: string;
+    details?: Record<string, unknown>;
+    createdAt?: number;
+  }
+): Promise<void> {
+  await client.execute({
+    sql: `INSERT INTO admin_audit_logs (
+            id, admin_uid, admin_name, action, target_type, target_id, details_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      generateServerId(),
+      params.adminUid,
+      params.adminName.slice(0, SERVER_LIMITS.AUTHOR_NAME_MAX),
+      params.action.slice(0, 80),
+      params.targetType,
+      params.targetId,
+      JSON.stringify(params.details || {}).slice(0, 4000),
+      params.createdAt ?? Date.now(),
+    ],
+  });
+}
+
 export interface BootstrapPayload {
   places: PlaceDto[];
   myWishlistPlaces: PlaceDto[];
   myFavoritePlaceIds: string[];
   myReviewedPlaceIds: string[];
   myLikedReviewKeys: string[];
+  isAdmin: boolean;
 }
 
-export async function getBootstrapData(userId?: string | null): Promise<BootstrapPayload> {
+export async function getBootstrapData(
+  userId?: string | null,
+  isAdmin = false
+): Promise<BootstrapPayload> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
 
@@ -922,6 +955,7 @@ export async function getBootstrapData(userId?: string | null): Promise<Bootstra
       myFavoritePlaceIds: [],
       myReviewedPlaceIds: [],
       myLikedReviewKeys: [],
+      isAdmin: false,
     };
   }
 
@@ -959,6 +993,7 @@ export async function getBootstrapData(userId?: string | null): Promise<Bootstra
     myFavoritePlaceIds: favRes.rows.map((r) => String(r.place_id)),
     myReviewedPlaceIds: reviewedRes.rows.map((r) => String(r.place_id)),
     myLikedReviewKeys: likesRes.rows.map((r) => `${String(r.place_id)}:${String(r.review_id)}`),
+    isAdmin: Boolean(isAdmin),
   };
 }
 
@@ -1305,10 +1340,272 @@ export async function createPlace(
   return { placeId, place: externalizePlaceDto(place) };
 }
 
+async function mergePlacesAsAdmin(
+  client: Client,
+  adminUid: string,
+  adminName: string,
+  sourcePlaceId: string,
+  targetPlaceId: string,
+  now = Date.now()
+): Promise<{ targetPlace: PlaceDto | null; sourcePlaceId: string }> {
+  if (sourcePlaceId === targetPlaceId) {
+    throw new HttpError(400, 'Aynı mekân kendisiyle birleştirilemez.');
+  }
+
+  const [sourceRes, targetRes] = await Promise.all([
+    client.execute({ sql: `SELECT * FROM places WHERE id = ?`, args: [sourcePlaceId] }),
+    client.execute({ sql: `SELECT * FROM places WHERE id = ?`, args: [targetPlaceId] }),
+  ]);
+
+  const sourceRow = sourceRes.rows[0];
+  const targetRow = targetRes.rows[0];
+  if (!sourceRow) {
+    throw new HttpError(404, 'Birleştirilecek kaynak mekân bulunamadı.');
+  }
+  if (!targetRow) {
+    throw new HttpError(404, 'Hedef mekân bulunamadı.');
+  }
+
+  const [sourceReviewsRes, targetReviewsRes, sourceWishRes] = await Promise.all([
+    client.execute({ sql: `SELECT * FROM reviews WHERE place_id = ?`, args: [sourcePlaceId] }),
+    client.execute({ sql: `SELECT id, owner_id FROM reviews WHERE place_id = ?`, args: [targetPlaceId] }),
+    client.execute({ sql: `SELECT user_id FROM user_wishlist WHERE place_id = ?`, args: [sourcePlaceId] }),
+  ]);
+
+  const targetOwnerId = String(targetRow.owner_id || '');
+  const sourceOwnerId = String(sourceRow.owner_id || '');
+  const targetAuthorName = String(targetRow.author_name || 'Kullanıcı');
+  const sourceAuthorName = String(sourceRow.author_name || 'Kullanıcı');
+
+  const targetCuisineRaw = parseJsonStringArray(targetRow.cuisine_types_json);
+  const sourceCuisineRaw = parseJsonStringArray(sourceRow.cuisine_types_json);
+  const { cuisineTypes: mergedCuisines, cuisineType: mergedCuisineSummary } = normalizeCuisineTags(
+    [
+      ...normalizeCuisineTags(targetCuisineRaw, targetRow.cuisine_type).cuisineTypes,
+      ...normalizeCuisineTags(sourceCuisineRaw, sourceRow.cuisine_type).cuisineTypes,
+    ],
+    undefined
+  );
+
+  const targetLinks = normalizePromoLinks(
+    targetRow.promo_links_json,
+    targetRow.promo_url,
+    targetRow.promo_url_owner_id,
+    targetOwnerId,
+    targetAuthorName,
+    Number(targetRow.created_at || now)
+  );
+  const sourceLinks = normalizePromoLinks(
+    sourceRow.promo_links_json,
+    sourceRow.promo_url,
+    sourceRow.promo_url_owner_id,
+    sourceOwnerId,
+    sourceAuthorName,
+    Number(sourceRow.created_at || now)
+  );
+
+  const mergedLinks: PromoLinkDto[] = [];
+  const seenLinkKeys = new Set<string>();
+  const seenLinkIds = new Set<string>();
+  for (const item of [...targetLinks, ...sourceLinks]) {
+    const key = normalizePromoUrlKey(item.url);
+    if (!key || seenLinkKeys.has(key)) continue;
+    seenLinkKeys.add(key);
+    let nextId = item.id;
+    while (seenLinkIds.has(nextId)) {
+      nextId = generateServerId();
+    }
+    seenLinkIds.add(nextId);
+    mergedLinks.push({ ...item, id: nextId });
+    if (mergedLinks.length >= SERVER_LIMITS.MAX_PROMO_LINKS) break;
+  }
+
+  const nextPrimaryPromoUrl = mergedLinks[0]?.url || '';
+  const nextPrimaryPromoOwnerId = mergedLinks[0]?.ownerId || '';
+  const nextPromoLinksJson = JSON.stringify(mergedLinks);
+
+  const targetArea = String(targetRow.location_area || '').trim();
+  const sourceArea = String(sourceRow.location_area || '').trim();
+  const nextArea = targetArea || sourceArea;
+
+  const targetLat = typeof targetRow.lat === 'number' && Number.isFinite(targetRow.lat) ? targetRow.lat : null;
+  const targetLng = typeof targetRow.lng === 'number' && Number.isFinite(targetRow.lng) ? targetRow.lng : null;
+  const sourceLat = typeof sourceRow.lat === 'number' && Number.isFinite(sourceRow.lat) ? sourceRow.lat : null;
+  const sourceLng = typeof sourceRow.lng === 'number' && Number.isFinite(sourceRow.lng) ? sourceRow.lng : null;
+  const nextLat = targetLat !== null && targetLng !== null ? targetLat : sourceLat;
+  const nextLng = targetLat !== null && targetLng !== null ? targetLng : sourceLng;
+
+  const targetMapsUrl = String(targetRow.maps_url || '').trim();
+  const sourceMapsUrl = String(sourceRow.maps_url || '').trim();
+  const nextMapsUrl = targetMapsUrl || sourceMapsUrl;
+  const nextMapsUrlOwnerId = targetMapsUrl
+    ? String(targetRow.maps_url_owner_id || targetOwnerId || '')
+    : sourceMapsUrl
+      ? String(sourceRow.maps_url_owner_id || sourceOwnerId || '')
+      : '';
+
+  const targetCover = String(targetRow.cover_image || '').trim();
+  const sourceCover = String(sourceRow.cover_image || '').trim();
+  const nextCover = targetCover || sourceCover;
+  const nextCoverOwnerId = targetCover
+    ? String(targetRow.cover_image_owner_id || targetOwnerId || '')
+    : sourceCover
+      ? String(sourceRow.cover_image_owner_id || sourceOwnerId || '')
+      : '';
+
+  const targetExtraInfo = String(targetRow.extra_info || '').trim();
+  const sourceExtraInfo = String(sourceRow.extra_info || '').trim();
+  const nextExtraInfo = targetExtraInfo || sourceExtraInfo;
+
+  const reviewedUserIdsAfterMerge = new Set<string>();
+  for (const r of targetReviewsRes.rows) {
+    if (r.owner_id) reviewedUserIdsAfterMerge.add(String(r.owner_id));
+  }
+  for (const r of sourceReviewsRes.rows) {
+    if (r.owner_id) reviewedUserIdsAfterMerge.add(String(r.owner_id));
+  }
+
+  const statements = [
+    {
+      sql: `UPDATE reviews SET place_id = ? WHERE place_id = ?`,
+      args: [targetPlaceId, sourcePlaceId],
+    },
+    {
+      sql: `UPDATE review_likes SET place_id = ? WHERE place_id = ?`,
+      args: [targetPlaceId, sourcePlaceId],
+    },
+    {
+      sql: `INSERT OR IGNORE INTO place_favorites (place_id, user_id, created_at)
+            SELECT ?, user_id, created_at FROM place_favorites WHERE place_id = ?`,
+      args: [targetPlaceId, sourcePlaceId],
+    },
+    {
+      sql: `DELETE FROM place_favorites WHERE place_id = ?`,
+      args: [sourcePlaceId],
+    },
+    {
+      sql: `DELETE FROM user_wishlist
+            WHERE place_id = ?
+              AND user_id IN (SELECT user_id FROM user_wishlist WHERE place_id = ?)`,
+      args: [sourcePlaceId, targetPlaceId],
+    },
+    {
+      sql: `UPDATE user_wishlist SET place_id = ? WHERE place_id = ?`,
+      args: [targetPlaceId, sourcePlaceId],
+    },
+    {
+      sql: `UPDATE places
+            SET cuisine_type = ?,
+                cuisine_types_json = ?,
+                location_area = ?,
+                lat = ?,
+                lng = ?,
+                maps_url = ?,
+                maps_url_owner_id = ?,
+                promo_url = ?,
+                promo_url_owner_id = ?,
+                promo_links_json = ?,
+                extra_info = ?,
+                cover_image = ?,
+                cover_image_owner_id = ?,
+                updated_at = ?
+            WHERE id = ?`,
+      args: [
+        mergedCuisineSummary,
+        JSON.stringify(mergedCuisines),
+        nextArea,
+        nextLat,
+        nextLng,
+        nextMapsUrl,
+        nextMapsUrlOwnerId,
+        nextPrimaryPromoUrl,
+        nextPrimaryPromoOwnerId,
+        nextPromoLinksJson,
+        nextExtraInfo,
+        nextCover,
+        nextCoverOwnerId,
+        now,
+        targetPlaceId,
+      ],
+    },
+    {
+      sql: `UPDATE user_wishlist
+            SET cuisine_type = ?,
+                cuisine_types_json = ?,
+                location_area = ?,
+                lat = ?,
+                lng = ?,
+                maps_url = ?,
+                maps_url_owner_id = ?,
+                promo_url = ?,
+                promo_url_owner_id = ?,
+                promo_links_json = ?,
+                extra_info = ?,
+                cover_image = ?,
+                cover_image_owner_id = ?,
+                updated_at = ?
+            WHERE place_id = ?`,
+      args: [
+        mergedCuisineSummary,
+        JSON.stringify(mergedCuisines),
+        nextArea,
+        nextLat,
+        nextLng,
+        nextMapsUrl,
+        nextMapsUrlOwnerId,
+        nextPrimaryPromoUrl,
+        nextPrimaryPromoOwnerId,
+        nextPromoLinksJson,
+        nextExtraInfo,
+        nextCover,
+        nextCoverOwnerId,
+        now,
+        targetPlaceId,
+      ],
+    },
+    {
+      sql: `DELETE FROM places WHERE id = ?`,
+      args: [sourcePlaceId],
+    },
+  ];
+
+  for (const wishUser of sourceWishRes.rows) {
+    const uid = String(wishUser.user_id || '');
+    if (uid && reviewedUserIdsAfterMerge.has(uid)) {
+      statements.push({
+        sql: `DELETE FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+        args: [uid, targetPlaceId],
+      });
+    }
+  }
+
+  await client.batch(statements, 'write');
+
+  const targetPlace = await recomputePlaceAggregates(client, targetPlaceId, now);
+  await recordAdminAuditLog(client, {
+    adminUid,
+    adminName,
+    action: 'admin_merge_places',
+    targetType: 'place',
+    targetId: targetPlaceId,
+    details: {
+      sourcePlaceId,
+      sourceName: String(sourceRow.name || ''),
+      targetPlaceId,
+      targetName: String(targetRow.name || ''),
+      movedReviewsCount: sourceReviewsRes.rows.length,
+    },
+    createdAt: now,
+  });
+
+  return { targetPlace, sourcePlaceId };
+}
+
 export async function updatePlace(
   userId: string,
   payload: Record<string, unknown>,
-  authorName = 'Kullanıcı'
+  authorName = 'Kullanıcı',
+  isAdmin = false
 ): Promise<Record<string, unknown> | void> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
@@ -1316,6 +1613,14 @@ export async function updatePlace(
   const mode = typeof payload.mode === 'string' ? payload.mode : '';
   const isWishlist = payload.isWishlist === true;
   const now = Date.now();
+
+  if (mode === 'merge') {
+    if (!isAdmin) {
+      throw new HttpError(403, 'Çift kayıtları birleştirme işlemi yalnızca admin tarafından yapılabilir.');
+    }
+    const targetPlaceId = assertValidDocId(payload.targetPlaceId, 'hedef mekân');
+    return mergePlacesAsAdmin(client, userId, authorName, placeId, targetPlaceId, now);
+  }
 
   const [placeRes, wishRes] = await Promise.all([
     client.execute({ sql: `SELECT * FROM places WHERE id = ?`, args: [placeId] }),
@@ -1332,6 +1637,9 @@ export async function updatePlace(
   }
 
   const canWriteShared = Boolean(placeRow);
+  const sourcePlaceRow = placeRow ?? wishRow;
+  const placeOwnerId = String(sourcePlaceRow?.owner_id || wishRow?.user_id || '');
+  const placeAuthorName = String(sourcePlaceRow?.author_name || 'Kullanıcı');
 
   if (mode === 'coverImage') {
     if (typeof payload.coverImage !== 'string') {
@@ -1373,14 +1681,19 @@ export async function updatePlace(
       if (!cleanCoverImage) {
         throw new HttpError(400, 'Lütfen eklemek için bir fotoğraf seçin.');
       }
-    } else if (!existingCover || existingCoverOwnerId !== userId) {
+    } else if (!isAdmin && (!existingCover || existingCoverOwnerId !== userId)) {
       throw new HttpError(
         403,
         'Başkası tarafından eklenmiş fotoğrafı silemez veya güncelleyemezsiniz.'
       );
     }
 
-    const nextCoverOwnerId = cleanCoverImage ? userId : '';
+    const isAdminOverride = isAdmin && hasExistingPhoto && existingCoverOwnerId !== userId;
+    const nextCoverOwnerId = cleanCoverImage
+      ? isAdminOverride
+        ? existingCoverOwnerId || placeOwnerId || userId
+        : userId
+      : '';
     const statements = [];
     if (placeRow) {
       statements.push({
@@ -1393,6 +1706,11 @@ export async function updatePlace(
         sql: `UPDATE user_wishlist SET cover_image = ?, cover_image_owner_id = ?, updated_at = ? WHERE place_id = ? AND cover_image = ''`,
         args: [cleanCoverImage, nextCoverOwnerId, now, placeId],
       });
+    } else if (isAdmin && placeRow) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET cover_image = ?, cover_image_owner_id = ?, updated_at = ? WHERE place_id = ?`,
+        args: [cleanCoverImage, nextCoverOwnerId, now, placeId],
+      });
     } else if (wishRow) {
       statements.push({
         sql: `UPDATE user_wishlist SET cover_image = ?, cover_image_owner_id = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
@@ -1400,6 +1718,17 @@ export async function updatePlace(
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
+    if (isAdminOverride) {
+      await recordAdminAuditLog(client, {
+        adminUid: userId,
+        adminName: authorName,
+        action: cleanCoverImage ? 'admin_update_cover_image' : 'admin_delete_cover_image',
+        targetType: 'place',
+        targetId: placeId,
+        details: { originalOwnerId: existingCoverOwnerId },
+        createdAt: now,
+      });
+    }
     return {
       coverImage: placeRow
         ? externalizeImageUrl('place', placeId, cleanCoverImage)
@@ -1430,14 +1759,19 @@ export async function updatePlace(
       if (!cleanMapsUrl) {
         throw new HttpError(400, 'Lütfen eklemek için geçerli bir Google Haritalar linki girin.');
       }
-    } else if (existingMapsOwnerId !== userId) {
+    } else if (!isAdmin && existingMapsOwnerId !== userId) {
       throw new HttpError(
         403,
         'Başkası tarafından eklenmiş Google Haritalar linkini güncelleyemez veya silemezsiniz.'
       );
     }
 
-    const nextMapsOwnerId = cleanMapsUrl ? userId : '';
+    const isAdminOverride = isAdmin && Boolean(existingMapsUrl) && existingMapsOwnerId !== userId;
+    const nextMapsOwnerId = cleanMapsUrl
+      ? isAdminOverride
+        ? existingMapsOwnerId || placeOwnerId || userId
+        : userId
+      : '';
     const statements = [];
     if (canWriteShared) {
       statements.push({
@@ -1450,6 +1784,11 @@ export async function updatePlace(
         sql: `UPDATE user_wishlist SET maps_url = ?, maps_url_owner_id = ?, updated_at = ? WHERE place_id = ? AND maps_url = ''`,
         args: [cleanMapsUrl, nextMapsOwnerId, now, placeId],
       });
+    } else if (isAdmin && canWriteShared) {
+      statements.push({
+        sql: `UPDATE user_wishlist SET maps_url = ?, maps_url_owner_id = ?, updated_at = ? WHERE place_id = ?`,
+        args: [cleanMapsUrl, nextMapsOwnerId, now, placeId],
+      });
     } else if (wishRow || isWishlist) {
       statements.push({
         sql: `UPDATE user_wishlist SET maps_url = ?, maps_url_owner_id = ?, updated_at = ? WHERE user_id = ? AND place_id = ?`,
@@ -1457,6 +1796,17 @@ export async function updatePlace(
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
+    if (isAdminOverride) {
+      await recordAdminAuditLog(client, {
+        adminUid: userId,
+        adminName: authorName,
+        action: cleanMapsUrl ? 'admin_update_maps_url' : 'admin_delete_maps_url',
+        targetType: 'place',
+        targetId: placeId,
+        details: { originalOwnerId: existingMapsOwnerId },
+        createdAt: now,
+      });
+    }
     return;
   }
 
@@ -1474,13 +1824,12 @@ export async function updatePlace(
         : '';
 
     const sourceRow = placeRow ?? wishRow;
-    const placeOwnerId = String(sourceRow?.owner_id || wishRow?.user_id || '');
     const existingLinks = normalizePromoLinks(
       sourceRow?.promo_links_json,
       sourceRow?.promo_url,
       sourceRow?.promo_url_owner_id,
       placeOwnerId,
-      String(sourceRow?.author_name || 'Kullanıcı'),
+      placeAuthorName,
       Number(sourceRow?.created_at || now)
     );
 
@@ -1509,6 +1858,8 @@ export async function updatePlace(
     };
 
     const nextLinks = [...existingLinks];
+    let adminAuditAction = '';
+    let adminAuditOwnerId = '';
 
     if (action === 'add' || (!linkId && !action && existingLinks.length === 0)) {
       if (existingLinks.length > 0) {
@@ -1517,7 +1868,7 @@ export async function updatePlace(
           'Bu kartta zaten bir sosyal medya linki var; ek sosyal medya linki eklenemez.'
         );
       }
-      if (placeOwnerId !== userId) {
+      if (!isAdmin && placeOwnerId !== userId) {
         throw new HttpError(
           403,
           'Sosyal medya linki yalnızca kart sahibi tarafından kendi kartına eklenebilir.'
@@ -1527,13 +1878,18 @@ export async function updatePlace(
         throw new HttpError(400, 'Lütfen eklemek için geçerli bir sosyal medya linki girin.');
       }
       assertCardLinkNotInReviews(cleanPromoUrl);
+      const isAdminOverride = isAdmin && placeOwnerId !== userId;
       nextLinks.push({
         id: generateServerId(),
         url: cleanPromoUrl,
-        ownerId: userId,
-        authorName,
+        ownerId: isAdminOverride ? placeOwnerId || userId : userId,
+        authorName: isAdminOverride ? placeAuthorName : authorName,
         createdAt: now,
       });
+      if (isAdminOverride) {
+        adminAuditAction = 'admin_add_promo_link';
+        adminAuditOwnerId = placeOwnerId;
+      }
     } else {
       const targetIdx = linkId
         ? existingLinks.findIndex((item) => item.id === linkId)
@@ -1547,15 +1903,20 @@ export async function updatePlace(
 
       const targetLink = existingLinks[targetIdx];
       const targetOwnerId = targetLink.ownerId || placeOwnerId;
-      if (targetOwnerId !== userId) {
+      if (!isAdmin && targetOwnerId !== userId) {
         throw new HttpError(
           403,
           'Başkası tarafından eklenmiş sosyal medya linkini güncelleyemez veya silemezsiniz.'
         );
       }
+      const isAdminOverride = isAdmin && targetOwnerId !== userId;
 
       if (action === 'delete' || !cleanPromoUrl) {
         nextLinks.splice(targetIdx, 1);
+        if (isAdminOverride) {
+          adminAuditAction = 'admin_delete_promo_link';
+          adminAuditOwnerId = targetOwnerId;
+        }
       } else {
         const updatedKey = normalizePromoUrlKey(cleanPromoUrl);
         if (
@@ -1569,9 +1930,13 @@ export async function updatePlace(
         nextLinks[targetIdx] = {
           ...targetLink,
           url: cleanPromoUrl,
-          ownerId: userId,
-          authorName,
+          ownerId: isAdminOverride ? targetOwnerId : userId,
+          authorName: isAdminOverride ? targetLink.authorName || placeAuthorName : authorName,
         };
+        if (isAdminOverride) {
+          adminAuditAction = 'admin_update_promo_link';
+          adminAuditOwnerId = targetOwnerId;
+        }
       }
     }
 
@@ -1597,6 +1962,17 @@ export async function updatePlace(
       });
     }
     if (statements.length > 0) await client.batch(statements, 'write');
+    if (adminAuditAction) {
+      await recordAdminAuditLog(client, {
+        adminUid: userId,
+        adminName: authorName,
+        action: adminAuditAction,
+        targetType: 'place',
+        targetId: placeId,
+        details: { originalOwnerId: adminAuditOwnerId },
+        createdAt: now,
+      });
+    }
     return {
       promoUrl: nextPrimaryUrl,
       promoUrlOwnerId: nextPrimaryOwnerId,
@@ -1657,6 +2033,278 @@ export async function updatePlace(
     return;
   }
 
+  if (mode === 'adminFullEdit') {
+    if (!isAdmin) {
+      throw new HttpError(403, 'Bu işlem için yönetici yetkisi gerekiyor.');
+    }
+
+    const sourceRow = placeRow ?? wishRow;
+    const cleanName =
+      typeof payload.name === 'string' && payload.name.trim().length >= SERVER_LIMITS.NAME_MIN
+        ? normalizeName(payload.name)
+        : String(sourceRow?.name || '');
+    const cleanCategory =
+      typeof payload.category === 'string' && payload.category.trim()
+        ? normalizeCategory(payload.category)
+        : normalizeCategory(sourceRow?.category);
+    const hasCuisine = 'cuisineTypes' in payload || 'cuisineType' in payload;
+    const { cuisineTypes, cuisineType } = hasCuisine
+      ? normalizeCuisineTags(payload.cuisineTypes, payload.cuisineType)
+      : normalizeCuisineTags(parseJsonStringArray(sourceRow?.cuisine_types_json), sourceRow?.cuisine_type);
+    const cleanArea =
+      typeof payload.locationArea === 'string'
+        ? payload.locationArea.trim().slice(0, SERVER_LIMITS.LOCATION_AREA_MAX)
+        : String(sourceRow?.location_area || '');
+
+    const hasLatLng = 'lat' in payload || 'lng' in payload;
+    const cleanLat = hasLatLng
+      ? normalizeCoord(payload.lat, -90, 90)
+      : typeof sourceRow?.lat === 'number' && Number.isFinite(sourceRow.lat)
+        ? sourceRow.lat
+        : null;
+    const cleanLng = hasLatLng
+      ? normalizeCoord(payload.lng, -180, 180)
+      : typeof sourceRow?.lng === 'number' && Number.isFinite(sourceRow.lng)
+        ? sourceRow.lng
+        : null;
+
+    const hasMapsUrl = 'mapsUrl' in payload;
+    const rawMapsInput = typeof payload.mapsUrl === 'string' ? payload.mapsUrl.trim() : '';
+    const cleanMapsUrl = hasMapsUrl
+      ? normalizeSafeUrl(rawMapsInput, SERVER_LIMITS.MAPS_URL_MAX)
+      : String(sourceRow?.maps_url || '');
+    if (hasMapsUrl && rawMapsInput && !cleanMapsUrl) {
+      throw new HttpError(400, 'Geçerli bir Google Haritalar bağlantısı girin.');
+    }
+    const existingMapsOwner = String(sourceRow?.maps_url_owner_id || placeOwnerId || '');
+    const nextMapsOwnerId = cleanMapsUrl ? existingMapsOwner || userId : '';
+
+    const hasPromoUrl = 'promoUrl' in payload;
+    const rawPromoInput = typeof payload.promoUrl === 'string' ? payload.promoUrl.trim() : '';
+    const cleanPromoUrl = hasPromoUrl
+      ? normalizeSafeUrl(rawPromoInput, SERVER_LIMITS.PROMO_URL_MAX)
+      : undefined;
+    if (hasPromoUrl && rawPromoInput && !cleanPromoUrl) {
+      throw new HttpError(400, 'Geçerli bir sosyal medya veya web bağlantısı girin.');
+    }
+
+    const existingLinks = normalizePromoLinks(
+      sourceRow?.promo_links_json,
+      sourceRow?.promo_url,
+      sourceRow?.promo_url_owner_id,
+      placeOwnerId,
+      placeAuthorName,
+      Number(sourceRow?.created_at || now)
+    );
+    const reviewsRes = await client.execute({
+      sql: `SELECT id, social_url, social_urls_json, comment FROM reviews WHERE place_id = ?`,
+      args: [placeId],
+    });
+    const reviewList = reviewsRes.rows.map((row) => rowToReview(row));
+
+    let nextLinks = [...existingLinks];
+    if (cleanPromoUrl !== undefined) {
+      if (!cleanPromoUrl) {
+        if (nextLinks.length > 0) nextLinks.shift();
+      } else {
+        const targetKey = normalizeLinkDedupeKey(cleanPromoUrl);
+        for (const rev of reviewList) {
+          const revLinks = [
+            ...(rev.socialUrls || []),
+            ...(rev.socialUrl ? [rev.socialUrl] : []),
+            ...extractAllUrlsFromText(rev.comment),
+          ];
+          if (revLinks.some((u) => normalizeLinkDedupeKey(u) === targetKey)) {
+            throw new HttpError(
+              400,
+              'Bu sosyal medya linki bu mekânın yorumlarında zaten paylaşılmış.'
+            );
+          }
+        }
+        if (nextLinks.length > 0) {
+          nextLinks = nextLinks.filter(
+            (item, idx) => idx === 0 || normalizePromoUrlKey(item.url) !== targetKey
+          );
+          nextLinks[0] = {
+            ...nextLinks[0],
+            url: cleanPromoUrl,
+            ownerId: nextLinks[0].ownerId || placeOwnerId || userId,
+            authorName: nextLinks[0].authorName || placeAuthorName,
+          };
+        } else {
+          nextLinks = [
+            {
+              id: generateServerId(),
+              url: cleanPromoUrl,
+              ownerId: placeOwnerId || userId,
+              authorName: placeAuthorName,
+              createdAt: now,
+            },
+          ];
+        }
+      }
+    }
+
+    const nextPrimaryPromoUrl = nextLinks[0]?.url || '';
+    const nextPrimaryPromoOwnerId = nextLinks[0]?.ownerId || '';
+    const nextLinksJson = JSON.stringify(nextLinks);
+    const nextHasInstagram = computePlaceHasInstagram(nextLinks, reviewList) ? 1 : 0;
+
+    const cleanExtraInfo =
+      'extraInfo' in payload && typeof payload.extraInfo === 'string'
+        ? payload.extraInfo.trim().slice(0, SERVER_LIMITS.EXTRA_INFO_MAX)
+        : String(sourceRow?.extra_info || '');
+
+    const statements = [];
+    if (canWriteShared) {
+      statements.push({
+        sql: `UPDATE places
+              SET name = ?,
+                  category = ?,
+                  cuisine_type = ?,
+                  cuisine_types_json = ?,
+                  location_area = ?,
+                  lat = ?,
+                  lng = ?,
+                  maps_url = ?,
+                  maps_url_owner_id = ?,
+                  promo_url = ?,
+                  promo_url_owner_id = ?,
+                  promo_links_json = ?,
+                  has_instagram = ?,
+                  extra_info = ?,
+                  updated_at = ?
+              WHERE id = ?`,
+        args: [
+          cleanName,
+          cleanCategory,
+          cuisineType,
+          JSON.stringify(cuisineTypes),
+          cleanArea,
+          cleanLat,
+          cleanLng,
+          cleanMapsUrl,
+          nextMapsOwnerId,
+          nextPrimaryPromoUrl,
+          nextPrimaryPromoOwnerId,
+          nextLinksJson,
+          nextHasInstagram,
+          cleanExtraInfo,
+          now,
+          placeId,
+        ],
+      });
+      statements.push({
+        sql: `UPDATE user_wishlist
+              SET name = ?,
+                  category = ?,
+                  cuisine_type = ?,
+                  cuisine_types_json = ?,
+                  location_area = ?,
+                  lat = ?,
+                  lng = ?,
+                  maps_url = ?,
+                  maps_url_owner_id = ?,
+                  promo_url = ?,
+                  promo_url_owner_id = ?,
+                  promo_links_json = ?,
+                  has_instagram = ?,
+                  extra_info = ?,
+                  updated_at = ?
+              WHERE place_id = ?`,
+        args: [
+          cleanName,
+          cleanCategory,
+          cuisineType,
+          JSON.stringify(cuisineTypes),
+          cleanArea,
+          cleanLat,
+          cleanLng,
+          cleanMapsUrl,
+          nextMapsOwnerId,
+          nextPrimaryPromoUrl,
+          nextPrimaryPromoOwnerId,
+          nextLinksJson,
+          nextHasInstagram,
+          cleanExtraInfo,
+          now,
+          placeId,
+        ],
+      });
+    } else if (wishRow) {
+      statements.push({
+        sql: `UPDATE user_wishlist
+              SET name = ?,
+                  category = ?,
+                  cuisine_type = ?,
+                  cuisine_types_json = ?,
+                  location_area = ?,
+                  lat = ?,
+                  lng = ?,
+                  maps_url = ?,
+                  maps_url_owner_id = ?,
+                  promo_url = ?,
+                  promo_url_owner_id = ?,
+                  promo_links_json = ?,
+                  has_instagram = ?,
+                  extra_info = ?,
+                  updated_at = ?
+              WHERE user_id = ? AND place_id = ?`,
+        args: [
+          cleanName,
+          cleanCategory,
+          cuisineType,
+          JSON.stringify(cuisineTypes),
+          cleanArea,
+          cleanLat,
+          cleanLng,
+          cleanMapsUrl,
+          nextMapsOwnerId,
+          nextPrimaryPromoUrl,
+          nextPrimaryPromoOwnerId,
+          nextLinksJson,
+          nextHasInstagram,
+          cleanExtraInfo,
+          now,
+          userId,
+          placeId,
+        ],
+      });
+    }
+
+    if (statements.length > 0) await client.batch(statements, 'write');
+
+    if (placeOwnerId !== userId) {
+      await recordAdminAuditLog(client, {
+        adminUid: userId,
+        adminName: authorName,
+        action: 'admin_edit_place',
+        targetType: 'place',
+        targetId: placeId,
+        details: {
+          originalOwnerId: placeOwnerId,
+          prevName: String(sourceRow?.name || ''),
+          nextName: cleanName,
+        },
+        createdAt: now,
+      });
+    }
+
+    if (canWriteShared) {
+      const updatedPlace = await recomputePlaceAggregates(client, placeId, now);
+      return { place: updatedPlace };
+    }
+    const refreshedWishRes = await client.execute({
+      sql: `SELECT * FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
+      args: [userId, placeId],
+    });
+    return {
+      place: refreshedWishRes.rows[0]
+        ? rowToWishlistPlace(refreshedWishRes.rows[0], { externalizeImages: true })
+        : null,
+    };
+  }
+
   if (mode === 'details') {
     const cleanExtraInfo =
       typeof payload.extraInfo === 'string'
@@ -1667,14 +2315,13 @@ export async function updatePlace(
         ? normalizeSafeUrl(payload.promoUrl, SERVER_LIMITS.PROMO_URL_MAX)
         : undefined;
     const sourceRow = placeRow ?? wishRow;
-    const placeOwnerId = String(sourceRow?.owner_id || wishRow?.user_id || '');
-    if ('extraInfo' in payload && placeOwnerId !== userId) {
+    if ('extraInfo' in payload && !isAdmin && placeOwnerId !== userId) {
       throw new HttpError(
         403,
         'Ek bilgiler ve linkler alanı yalnızca kaydı ekleyen kullanıcı tarafından düzenlenebilir.'
       );
     }
-    if (('name' in payload || 'category' in payload) && placeOwnerId !== userId) {
+    if (('name' in payload || 'category' in payload) && !isAdmin && placeOwnerId !== userId) {
       throw new HttpError(403, 'Bu kaydın temel bilgilerini yalnızca kaydı ekleyen düzenleyebilir.');
     }
     const existingLinks = normalizePromoLinks(
@@ -1682,14 +2329,14 @@ export async function updatePlace(
       sourceRow?.promo_url,
       sourceRow?.promo_url_owner_id,
       placeOwnerId,
-      String(sourceRow?.author_name || 'Kullanıcı'),
+      placeAuthorName,
       Number(sourceRow?.created_at || now)
     );
     const existingPromoUrl = existingLinks[0]?.url || '';
     const existingPromoOwnerId = existingPromoUrl
       ? existingLinks[0]?.ownerId || placeOwnerId
       : '';
-    if (cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl) {
+    if (cleanPromoUrl !== undefined && cleanPromoUrl !== existingPromoUrl && !isAdmin) {
       if (!existingPromoUrl) {
         if (placeOwnerId !== userId) {
           throw new HttpError(
@@ -1730,6 +2377,7 @@ export async function updatePlace(
         }
       }
     }
+    const isAdminOverride = isAdmin && placeOwnerId !== userId;
     if (shouldUpdatePromo && cleanPromoUrl !== undefined) {
       if (!cleanPromoUrl) {
         if (nextLinks.length > 0) nextLinks.shift();
@@ -1741,16 +2389,16 @@ export async function updatePlace(
         nextLinks[0] = {
           ...nextLinks[0],
           url: cleanPromoUrl,
-          ownerId: userId,
-          authorName,
+          ownerId: isAdminOverride ? nextLinks[0].ownerId || placeOwnerId : userId,
+          authorName: isAdminOverride ? nextLinks[0].authorName || placeAuthorName : authorName,
         };
       } else {
         nextLinks = [
           {
             id: generateServerId(),
             url: cleanPromoUrl,
-            ownerId: userId,
-            authorName,
+            ownerId: isAdminOverride ? placeOwnerId || userId : userId,
+            authorName: isAdminOverride ? placeAuthorName : authorName,
             createdAt: now,
           },
         ];
@@ -1765,7 +2413,7 @@ export async function updatePlace(
 
     const cleanName =
       typeof payload.name === 'string' && payload.name.trim().length >= SERVER_LIMITS.NAME_MIN
-        ? payload.name.trim().slice(0, SERVER_LIMITS.NAME_MAX)
+        ? normalizeName(payload.name)
         : undefined;
     const cleanCategory =
       typeof payload.category === 'string' && payload.category.trim()
@@ -1796,6 +2444,13 @@ export async function updatePlace(
         args.push(placeId);
         return { sql: `UPDATE places SET ${sets.join(', ')} WHERE id = ?`, args };
       }
+      if (isAdmin && canWriteShared) {
+        args.push(placeId);
+        return {
+          sql: `UPDATE user_wishlist SET ${sets.join(', ')} WHERE place_id = ?`,
+          args,
+        };
+      }
       args.push(userId, placeId);
       return {
         sql: `UPDATE user_wishlist SET ${sets.join(', ')} WHERE user_id = ? AND place_id = ?`,
@@ -1805,8 +2460,21 @@ export async function updatePlace(
 
     const statements = [];
     if (canWriteShared) statements.push(applyToTable('places'));
-    if (wishRow || isWishlist) statements.push(applyToTable('user_wishlist'));
+    if (wishRow || isWishlist || (isAdmin && canWriteShared)) {
+      statements.push(applyToTable('user_wishlist'));
+    }
     if (statements.length > 0) await client.batch(statements, 'write');
+    if (isAdminOverride) {
+      await recordAdminAuditLog(client, {
+        adminUid: userId,
+        adminName: authorName,
+        action: 'admin_update_details',
+        targetType: 'place',
+        targetId: placeId,
+        details: { originalOwnerId: placeOwnerId },
+        createdAt: now,
+      });
+    }
     if (shouldUpdatePromo) {
       return {
         promoUrl: nextPrimaryUrl,
@@ -1824,14 +2492,16 @@ export async function updatePlace(
 export async function deletePlace(
   userId: string,
   placeIdRaw: string,
-  isWishlist = false
+  isWishlist = false,
+  isAdmin = false,
+  adminName = 'Admin'
 ): Promise<void> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
   const placeId = assertValidDocId(placeIdRaw, 'mekân');
 
   const [placeRes, wishRes] = await Promise.all([
-    client.execute({ sql: `SELECT id, owner_id, review_count FROM places WHERE id = ?`, args: [placeId] }),
+    client.execute({ sql: `SELECT id, name, owner_id, review_count FROM places WHERE id = ?`, args: [placeId] }),
     client.execute({
       sql: `SELECT place_id FROM user_wishlist WHERE user_id = ? AND place_id = ?`,
       args: [userId, placeId],
@@ -1842,8 +2512,9 @@ export async function deletePlace(
   const wishRow = wishRes.rows[0];
   const isOwnerOfShared = Boolean(placeRow && String(placeRow.owner_id) === userId);
   const sharedReviewCount = Number(placeRow?.review_count || 0);
+  const canModerateShared = Boolean(placeRow && isAdmin);
 
-  if (!isOwnerOfShared && !wishRow) {
+  if (!isOwnerOfShared && !wishRow && !canModerateShared) {
     throw new HttpError(403, 'Yalnızca kendi eklediğiniz mekânı veya istek listenizdeki kaydı silebilirsiniz.');
   }
 
@@ -1855,9 +2526,15 @@ export async function deletePlace(
     });
   }
 
-  // Delete shared place if the caller owns it AND either it's not strictly a wishlist removal on a reviewed place
-  if (isOwnerOfShared && (!isWishlist || sharedReviewCount === 0)) {
+  // Delete shared place if the caller owns it (or is admin) AND either it's not strictly a personal wishlist removal on a reviewed place
+  const shouldDeleteShared =
+    Boolean(placeRow) &&
+    (isOwnerOfShared || canModerateShared) &&
+    (!isWishlist || sharedReviewCount === 0);
+
+  if (shouldDeleteShared) {
     statements.push(
+      { sql: `DELETE FROM user_wishlist WHERE place_id = ?`, args: [placeId] },
       { sql: `DELETE FROM review_likes WHERE place_id = ?`, args: [placeId] },
       { sql: `DELETE FROM place_favorites WHERE place_id = ?`, args: [placeId] },
       { sql: `DELETE FROM reviews WHERE place_id = ?`, args: [placeId] },
@@ -1867,6 +2544,20 @@ export async function deletePlace(
 
   if (statements.length > 0) {
     await client.batch(statements, 'write');
+  }
+
+  if (shouldDeleteShared && canModerateShared && !isOwnerOfShared) {
+    await recordAdminAuditLog(client, {
+      adminUid: userId,
+      adminName,
+      action: 'admin_delete_place',
+      targetType: 'place',
+      targetId: placeId,
+      details: {
+        placeName: String(placeRow?.name || ''),
+        originalOwnerId: String(placeRow?.owner_id || ''),
+      },
+    });
   }
 }
 
@@ -2008,7 +2699,9 @@ export async function addReviewToPlace(
 
 export async function updateReviewInPlace(
   userId: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  isAdmin = false,
+  adminName = 'Admin'
 ): Promise<{ review: ReviewDto; place: PlaceDto | null }> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
@@ -2023,7 +2716,9 @@ export async function updateReviewInPlace(
   if (!existing) {
     throw new HttpError(404, 'Güncellenecek yorum bulunamadı.');
   }
-  if (String(existing.owner_id) !== userId) {
+  const reviewOwnerId = String(existing.owner_id || '');
+  const reviewAuthorName = String(existing.author_name || 'Kullanıcı');
+  if (!isAdmin && reviewOwnerId !== userId) {
     throw new HttpError(403, 'Yalnızca kendi yorumunuzu düzenleyebilirsiniz.');
   }
 
@@ -2075,7 +2770,7 @@ export async function updateReviewInPlace(
     : '';
   const shouldRefreshCover =
     Boolean(currentCover) &&
-    currentCoverOwner === userId &&
+    currentCoverOwner === reviewOwnerId &&
     existingPhotos.includes(currentCover) &&
     !photos.includes(currentCover);
 
@@ -2111,17 +2806,33 @@ export async function updateReviewInPlace(
     const replacementPhoto = photos[0] || '';
     updateStmts.push({
       sql: `UPDATE places SET cover_image = ?, cover_image_owner_id = ? WHERE id = ?`,
-      args: [replacementPhoto, replacementPhoto ? userId : '', placeId],
+      args: [replacementPhoto, replacementPhoto ? reviewOwnerId : '', placeId],
     });
   }
   await client.batch(updateStmts, 'write');
+
+  if (isAdmin && reviewOwnerId !== userId) {
+    await recordAdminAuditLog(client, {
+      adminUid: userId,
+      adminName,
+      action: 'admin_edit_review',
+      targetType: 'review',
+      targetId: reviewId,
+      details: {
+        placeId,
+        originalOwnerId: reviewOwnerId,
+        originalAuthorName: reviewAuthorName,
+      },
+      createdAt: now,
+    });
+  }
 
   const place = await recomputePlaceAggregates(client, placeId, now);
   return {
     review: externalizeReviewDto({
       id: reviewId,
-      ownerId: userId,
-      authorName: String(existing.author_name || 'Kullanıcı'),
+      ownerId: reviewOwnerId,
+      authorName: reviewAuthorName,
       placeId,
       rating,
       ...(priceRating ? { priceRating } : {}),
@@ -2142,7 +2853,9 @@ export async function updateReviewInPlace(
 export async function deleteReviewFromPlace(
   userId: string,
   placeIdRaw: string,
-  reviewIdRaw: string
+  reviewIdRaw: string,
+  isAdmin = false,
+  adminName = 'Admin'
 ): Promise<{ place: PlaceDto | null }> {
   const client = await ensureTursoSchema();
   await ensureLegacyOwnerUidsConsolidated(client);
@@ -2151,7 +2864,7 @@ export async function deleteReviewFromPlace(
 
   const [existingRes, placeCoverRes] = await Promise.all([
     client.execute({
-      sql: `SELECT owner_id, photos_json FROM reviews WHERE id = ? AND place_id = ?`,
+      sql: `SELECT owner_id, author_name, photos_json FROM reviews WHERE id = ? AND place_id = ?`,
       args: [reviewId, placeId],
     }),
     client.execute({
@@ -2163,7 +2876,8 @@ export async function deleteReviewFromPlace(
   if (!existing) {
     throw new HttpError(404, 'Silinecek yorum bulunamadı.');
   }
-  if (String(existing.owner_id) !== userId) {
+  const reviewOwnerId = String(existing.owner_id || '');
+  if (!isAdmin && reviewOwnerId !== userId) {
     throw new HttpError(403, 'Yalnızca kendi yorumunuzu silebilirsiniz.');
   }
 
@@ -2175,7 +2889,7 @@ export async function deleteReviewFromPlace(
     : '';
   const shouldClearCover =
     Boolean(currentCover) &&
-    currentCoverOwner === userId &&
+    currentCoverOwner === reviewOwnerId &&
     deletedPhotos.includes(currentCover);
 
   const deleteStmts = [
@@ -2190,6 +2904,21 @@ export async function deleteReviewFromPlace(
   }
 
   await client.batch(deleteStmts, 'write');
+
+  if (isAdmin && reviewOwnerId !== userId) {
+    await recordAdminAuditLog(client, {
+      adminUid: userId,
+      adminName,
+      action: 'admin_delete_review',
+      targetType: 'review',
+      targetId: reviewId,
+      details: {
+        placeId,
+        originalOwnerId: reviewOwnerId,
+        originalAuthorName: String(existing.author_name || 'Kullanıcı'),
+      },
+    });
+  }
 
   const place = await recomputePlaceAggregates(client, placeId, Date.now());
   return { place };

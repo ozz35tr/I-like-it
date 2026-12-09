@@ -48,7 +48,7 @@ export async function handleBootstrap(req: UnifiedRequest, res: UnifiedResponse)
   try {
     const hasAuthHeader = Boolean(getBearerToken(req));
     const actor = await optionalVerifiedActor(req);
-    const data = await getBootstrapData(actor?.uid ?? null);
+    const data = await getBootstrapData(actor?.uid ?? null, actor?.isAdmin ?? false);
     const isPrivate = Boolean(actor || hasAuthHeader);
     sendCacheableJson(req, res, 200, data, {
       cacheControl: isPrivate
@@ -87,7 +87,7 @@ export async function handlePlaces(req: UnifiedRequest, res: UnifiedResponse): P
     if (req.method === 'GET') {
       const hasAuthHeader = Boolean(getBearerToken(req));
       const actor = await optionalVerifiedActor(req);
-      const data = await getBootstrapData(actor?.uid ?? null);
+      const data = await getBootstrapData(actor?.uid ?? null, actor?.isAdmin ?? false);
       const isPrivate = Boolean(actor || hasAuthHeader);
       sendCacheableJson(
         req,
@@ -115,7 +115,7 @@ export async function handlePlaces(req: UnifiedRequest, res: UnifiedResponse): P
 
     if (req.method === 'PATCH') {
       const body = await readJsonBody<Record<string, unknown>>(req);
-      const result = await updatePlace(actor.uid, body, actor.authorName);
+      const result = await updatePlace(actor.uid, body, actor.authorName, actor.isAdmin);
       sendJson(res, 200, { ok: true, ...(result || {}) });
       return;
     }
@@ -123,7 +123,7 @@ export async function handlePlaces(req: UnifiedRequest, res: UnifiedResponse): P
     if (req.method === 'DELETE') {
       const placeId = getQueryParam(req, 'id') || getQueryParam(req, 'placeId');
       const isWishlist = getQueryParam(req, 'isWishlist') === '1';
-      await deletePlace(actor.uid, placeId, isWishlist);
+      await deletePlace(actor.uid, placeId, isWishlist, actor.isAdmin, actor.authorName);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -160,7 +160,7 @@ export async function handleReviews(req: UnifiedRequest, res: UnifiedResponse): 
 
     if (req.method === 'PATCH') {
       const body = await readJsonBody<Record<string, unknown>>(req);
-      const result = await updateReviewInPlace(actor.uid, body);
+      const result = await updateReviewInPlace(actor.uid, body, actor.isAdmin, actor.authorName);
       sendJson(res, 200, result);
       return;
     }
@@ -168,7 +168,13 @@ export async function handleReviews(req: UnifiedRequest, res: UnifiedResponse): 
     if (req.method === 'DELETE') {
       const placeId = getQueryParam(req, 'placeId');
       const reviewId = getQueryParam(req, 'reviewId');
-      const result = await deleteReviewFromPlace(actor.uid, placeId, reviewId);
+      const result = await deleteReviewFromPlace(
+        actor.uid,
+        placeId,
+        reviewId,
+        actor.isAdmin,
+        actor.authorName
+      );
       sendJson(res, 200, result);
       return;
     }

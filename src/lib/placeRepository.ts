@@ -30,17 +30,21 @@ import {
   removeFromUserWishlist,
   subscribePlaceReviews,
   subscribePlaces,
+  subscribeIsAdmin,
   subscribeUserFavoritePlaceIds,
   subscribeUserWishlistPlaces,
   syncUserWishlistToShared,
   togglePlaceFavorite as toggleTursoPlaceFavorite,
+  mergePlacesAsAdmin,
   updatePlaceCoverImage,
   updatePlaceDetails as updateTursoPlaceDetails,
+  updatePlaceFullAsAdmin,
   updatePlaceMapsUrl,
   updatePlacePromoUrl,
   updatePlaceTagsAndLocation,
   updateReviewInPlace,
   type AddReviewInput,
+  type AdminUpdatePlaceInput,
   type CreatePlaceInput,
   type TogglePlaceFavoriteResult,
   type UpdatePromoUrlOptions,
@@ -49,11 +53,28 @@ import {
   type UpdateReviewInput,
 } from './tursoService';
 
-export { clearFirestoreReadCaches, migrateLegacyHamburgerCategories, syncUserWishlistToShared };
+export {
+  clearFirestoreReadCaches,
+  migrateLegacyHamburgerCategories,
+  syncUserWishlistToShared,
+  type AdminUpdatePlaceInput,
+};
 
 export interface CloudActor {
   uid: string;
   authorName: string;
+  isAdmin?: boolean;
+}
+
+export function subscribeUserIsAdmin(
+  userId: string | null | undefined,
+  onData: (isAdmin: boolean) => void
+): () => void {
+  if (!userId) {
+    onData(false);
+    return () => {};
+  }
+  return subscribeIsAdmin(userId, onData);
 }
 
 export function isLocalDeviceRecord(ownerId?: string | null): boolean {
@@ -324,6 +345,29 @@ export async function updatePlaceDetails(
     return updateTursoPlaceDetails(placeId, input, actor.uid, isWishlist);
   }
   return updateLocalPlaceDetails(placeId, input);
+}
+
+export async function adminUpdatePlace(
+  actor: CloudActor | null | undefined,
+  placeId: string,
+  input: AdminUpdatePlaceInput,
+  isWishlist?: boolean
+): Promise<PlaceItem | null> {
+  if (!actor || !actor.isAdmin) {
+    throw new Error('Bu işlem için yönetici yetkisi gerekiyor.');
+  }
+  return updatePlaceFullAsAdmin(placeId, input, isWishlist);
+}
+
+export async function adminMergePlaces(
+  actor: CloudActor | null | undefined,
+  sourcePlaceId: string,
+  targetPlaceId: string
+): Promise<PlaceItem | null> {
+  if (!actor || !actor.isAdmin) {
+    throw new Error('Bu işlem için yönetici yetkisi gerekiyor.');
+  }
+  return mergePlacesAsAdmin(sourcePlaceId, targetPlaceId);
 }
 
 export async function updateCoverImage(

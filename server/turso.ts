@@ -162,6 +162,17 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (user_id, place_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_user_wishlist_user_updated ON user_wishlist(user_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id TEXT PRIMARY KEY,
+    admin_uid TEXT NOT NULL,
+    admin_name TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_audit_created_at ON admin_audit_logs(created_at DESC)`,
 ];
 
 export async function ensureTursoSchema(): Promise<Client> {

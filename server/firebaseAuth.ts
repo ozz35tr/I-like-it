@@ -41,10 +41,45 @@ function resolveFirebaseProjectId(): string {
   return cachedProjectId;
 }
 
+const DEFAULT_INITIAL_ADMIN_EMAILS = ['ozantaysi@gmail.com'];
+
+function parseCsvEnv(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\s,;]+/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+function resolveIsAdminActor(uid: string, email: string, emailVerified: boolean): boolean {
+  const configuredUids = parseCsvEnv(process.env.ADMIN_UIDS);
+  const configuredEmails = parseCsvEnv(process.env.ADMIN_EMAILS).map((e) => e.toLowerCase());
+
+  if (configuredUids.includes(uid)) {
+    return true;
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!emailVerified || !normalizedEmail) {
+    return false;
+  }
+
+  if (configuredEmails.length > 0) {
+    return configuredEmails.includes(normalizedEmail);
+  }
+
+  if (configuredUids.length === 0) {
+    return DEFAULT_INITIAL_ADMIN_EMAILS.includes(normalizedEmail);
+  }
+
+  return false;
+}
+
 export interface VerifiedActor {
   uid: string;
   authorName: string;
   email: string;
+  isAdmin: boolean;
 }
 
 export function resolveSafeAuthorName(displayName?: string | null, email?: string | null): string {
@@ -80,11 +115,13 @@ export async function verifyFirebaseIdToken(token: string): Promise<VerifiedActo
 
     const email = typeof payload.email === 'string' ? payload.email.trim() : '';
     const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+    const isAdmin = resolveIsAdminActor(uid, email, emailVerified);
 
     return {
       uid,
       authorName: resolveSafeAuthorName(name, email),
       email,
+      isAdmin,
     };
   } catch (err) {
     if (err instanceof HttpError) throw err;
