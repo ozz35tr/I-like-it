@@ -66,7 +66,7 @@ export function extractLocationAreaFromAddress(address: string): string {
   return withoutCountry.slice(0, 80);
 }
 
-export function toTurkishSentenceCase(raw: string | null | undefined): string {
+export function toTurkishTitleCase(raw: string | null | undefined): string {
   const clean = (raw || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   const lower = clean.toLocaleLowerCase('tr');
@@ -78,8 +78,12 @@ export function toTurkishSentenceCase(raw: string | null | undefined): string {
       capitalizeNext = false;
     } else {
       out += ch;
-      if (ch === '.' || ch === '!' || ch === '?') {
+      if (ch === "'" || ch === '’') {
+        capitalizeNext = false;
+      } else if (!/[\p{L}\p{N}'’]/u.test(ch)) {
         capitalizeNext = true;
+      } else {
+        capitalizeNext = false;
       }
     }
   }

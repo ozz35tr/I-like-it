@@ -29,7 +29,7 @@ import {
   extractSharedMapsInput,
   maskAuthorName,
   resolveGoogleMapsLink,
-  toTurkishSentenceCase,
+  toTurkishTitleCase,
 } from '../lib/mapsLink';
 import { fetchPlaceAutoFill, type AutoFillPlaceCandidate, type AutoFillProvider } from '../lib/placeAutoFill';
 import {
@@ -118,10 +118,14 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [promoPasteHint, setPromoPasteHint] = useState<string | null>(null);
   const [resolvingSocial, setResolvingSocial] = useState(false);
   const promoInputRef = useRef<HTMLInputElement | null>(null);
+  const noteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const quickPasteInputRef = useRef<HTMLInputElement | null>(null);
+  const [quickPasteBoxOpen, setQuickPasteBoxOpen] = useState(false);
+  const [quickPasteInputValue, setQuickPasteInputValue] = useState('');
   const [quickClipboardHint, setQuickClipboardHint] = useState<string | null>(null);
 
   const [name, setName] = useState(() =>
-    toTurkishSentenceCase(initialPrefill?.nameHint || '').slice(0, STORAGE_LIMITS.NAME_MAX)
+    toTurkishTitleCase(initialPrefill?.nameHint || '').slice(0, STORAGE_LIMITS.NAME_MAX)
   );
   const [category, setCategory] = useState<PlaceCategory>('restaurant');
   const nameTouchedRef = useRef(false);
@@ -327,7 +331,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     const force = Boolean(options.forceCandidateOverwrite);
 
     const nextName = data.name
-      ? toTurkishSentenceCase(data.name).slice(0, STORAGE_LIMITS.NAME_MAX)
+      ? toTurkishTitleCase(data.name).slice(0, STORAGE_LIMITS.NAME_MAX)
       : '';
     if (
       nextName &&
@@ -606,7 +610,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     setCoords({ lat: null, lng: null });
 
     if (sharedLabel && !latestFormRef.current.name.trim() && !nameTouchedRef.current) {
-      const trimmedLabel = toTurkishSentenceCase(sharedLabel).slice(0, STORAGE_LIMITS.NAME_MAX);
+      const trimmedLabel = toTurkishTitleCase(sharedLabel).slice(0, STORAGE_LIMITS.NAME_MAX);
       autoFilledNameRef.current = trimmedLabel;
       setName(trimmedLabel);
     }
@@ -685,10 +689,14 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         }
         setPasteHint('Panoda kopyalanmış metin yok. Bağlantıyı doğrudan kutuya yapıştırabilirsiniz.');
       } catch {
-        setPasteHint('Doğrudan kutunun içine uzun basıp Yapıştır (veya Ctrl+V) yapabilirsiniz.');
+        setPasteHint(
+          'Tarayıcı tek tıkla pano erişimine izin vermedi. Kutu seçildi — Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır yapabilirsiniz.'
+        );
       }
     } else {
-      setPasteHint('Doğrudan kutunun içine uzun basıp Yapıştır (veya Ctrl+V) yapabilirsiniz.');
+      setPasteHint(
+        'Kutu seçildi — Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır ile yapıştırabilirsiniz.'
+      );
     }
 
     mapsInputRef.current?.focus();
@@ -714,10 +722,14 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         }
         setPromoPasteHint('Panoda kopyalanmış metin yok. Bağlantıyı doğrudan kutuya yapıştırabilirsiniz.');
       } catch {
-        setPromoPasteHint('Doğrudan kutunun içine uzun basıp Yapıştır (veya Ctrl+V) yapabilirsiniz.');
+        setPromoPasteHint(
+          'Tarayıcı tek tıkla pano erişimine izin vermedi. Kutu seçildi — Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır yapabilirsiniz.'
+        );
       }
     } else {
-      setPromoPasteHint('Doğrudan kutunun içine uzun basıp Yapıştır (veya Ctrl+V) yapabilirsiniz.');
+      setPromoPasteHint(
+        'Kutu seçildi — Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır ile yapıştırabilirsiniz.'
+      );
     }
 
     promoInputRef.current?.focus();
@@ -729,7 +741,10 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     setNotePasteHint(null);
 
     if (!navigator.clipboard?.readText) {
-      setNotePasteHint('Not kutusunun içine dokunup Yapıştır (veya Ctrl+V) yapabilirsiniz.');
+      setNotePasteHint(
+        'Kutu seçildi — Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır ile notunuzu yapıştırabilirsiniz.'
+      );
+      noteTextareaRef.current?.focus();
       return;
     }
 
@@ -748,8 +763,66 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
         (prev.trim() ? `${prev.trim()}\n${cleanNote}` : cleanNote).slice(0, STORAGE_LIMITS.COMMENT_MAX)
       );
     } catch {
-      setNotePasteHint('Pano erişimine izin verilmedi. Not kutusunun içine dokunup Yapıştır yapabilirsiniz.');
+      setNotePasteHint(
+        'Tarayıcı tek tıkla pano erişimine izin vermedi. Kutu seçildi — Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır yapabilirsiniz.'
+      );
+      noteTextareaRef.current?.focus();
     }
+  };
+
+  const applySmartQuickPasteText = (rawText: string): boolean => {
+    const clipText = rawText.trim();
+    if (!clipText) {
+      setQuickClipboardHint(
+        'Panoda kopyalanmış bir link bulunamadı. Instagram veya Google Haritalar’dan linki kopyalayıp tekrar deneyin.'
+      );
+      return false;
+    }
+
+    const parsed =
+      extractLinkPrefillFromClipboardText(clipText) ||
+      parseSharedPlacePayload({ text: clipText, source: 'clipboard' });
+
+    if (!parsed || (!parsed.promoInput && !parsed.mapsInput)) {
+      setQuickClipboardHint('Metinde geçerli bir Instagram veya Google Haritalar bağlantısı bulunamadı.');
+      return false;
+    }
+
+    if (parsed.promoInput) {
+      promoTouchedRef.current = true;
+      autoFilledPromoUrlRef.current = '';
+      setPromoInput(parsed.promoInput);
+      setPromoPasteHint(null);
+    }
+    if (parsed.mapsInput) {
+      mapsTouchedRef.current = true;
+      autoFilledMapsUrlRef.current = '';
+      setMapsInput(parsed.mapsInput);
+      setPasteHint(null);
+    }
+    if (parsed.nameHint && !latestFormRef.current.name.trim()) {
+      setName(toTurkishTitleCase(parsed.nameHint).slice(0, STORAGE_LIMITS.NAME_MAX));
+    }
+    if (actor) {
+      setVisitStatus('wishlist');
+      if (parsed.noteHint && !latestFormRef.current.comment.trim()) {
+        setComment(parsed.noteHint.slice(0, STORAGE_LIMITS.COMMENT_MAX));
+      }
+    }
+    setQuickClipboardHint(null);
+    setQuickPasteBoxOpen(false);
+    setQuickPasteInputValue('');
+    return true;
+  };
+
+  const openInlineQuickPasteFallback = (hint: string) => {
+    setQuickClipboardHint(hint);
+    setQuickPasteBoxOpen(true);
+    setQuickPasteInputValue('');
+    window.setTimeout(() => {
+      quickPasteInputRef.current?.focus();
+      quickPasteInputRef.current?.select();
+    }, 0);
   };
 
   const handleSmartQuickPasteFromClipboard = async () => {
@@ -757,51 +830,59 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
     setQuickClipboardHint(null);
 
     if (!navigator.clipboard?.readText) {
-      setQuickClipboardHint('Tarayıcınız tek dokunuşta pano okumayı desteklemiyor. Aşağıdaki Harita veya Sosyal Medya kutusuna yapıştırabilirsiniz.');
+      openInlineQuickPasteFallback(
+        'Tek dokunuşla pano okuma bu tarayıcıda kısıtlı. Aşağıdaki kutuya Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır ile bırakabilirsiniz:'
+      );
       return;
     }
 
     try {
       const clipText = (await navigator.clipboard.readText()).trim();
-      if (!clipText) {
-        setQuickClipboardHint('Panoda kopyalanmış bir link bulunamadı. Instagram veya Google Haritalar’dan linki kopyalayıp tekrar deneyin.');
-        return;
-      }
-
-      const parsed =
-        extractLinkPrefillFromClipboardText(clipText) ||
-        parseSharedPlacePayload({ text: clipText, source: 'clipboard' });
-
-      if (!parsed || (!parsed.promoInput && !parsed.mapsInput)) {
-        setQuickClipboardHint('Panodaki metinde geçerli bir Instagram veya Google Haritalar bağlantısı bulunamadı.');
-        return;
-      }
-
-      if (parsed.promoInput) {
-        promoTouchedRef.current = true;
-        autoFilledPromoUrlRef.current = '';
-        setPromoInput(parsed.promoInput);
-        setPromoPasteHint(null);
-      }
-      if (parsed.mapsInput) {
-        mapsTouchedRef.current = true;
-        autoFilledMapsUrlRef.current = '';
-        setMapsInput(parsed.mapsInput);
-        setPasteHint(null);
-      }
-      if (parsed.nameHint && !name.trim()) {
-        setName(toTurkishSentenceCase(parsed.nameHint).slice(0, STORAGE_LIMITS.NAME_MAX));
-      }
-      if (actor) {
-        setVisitStatus('wishlist');
-        if (parsed.noteHint && !comment.trim()) {
-          setComment(parsed.noteHint.slice(0, STORAGE_LIMITS.COMMENT_MAX));
-        }
-      }
+      applySmartQuickPasteText(clipText);
     } catch {
-      setQuickClipboardHint('Pano erişimine izin verilmedi. Aşağıdaki Sosyal Medya veya Harita kutusuna dokunup Yapıştır yapabilirsiniz.');
+      openInlineQuickPasteFallback(
+        'Tarayıcınız tek tıkla pano erişimini kısıtladı. Aşağıdaki kutuya Ctrl+V (Mac’te Cmd+V) veya sağ tık → Yapıştır yapabilirsiniz:'
+      );
     }
   };
+
+  useEffect(() => {
+    const showQuickSection =
+      !initialPrefill && !mapsInput && !promoInput && !name;
+    if (!showQuickSection) return;
+
+    const onDocPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+
+      const items = e.clipboardData?.items;
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            return;
+          }
+        }
+      }
+
+      const pastedText = e.clipboardData?.getData('text') || '';
+      if (!pastedText.trim()) return;
+      if (applySmartQuickPasteText(pastedText)) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('paste', onDocPaste);
+    return () => document.removeEventListener('paste', onDocPaste);
+  }, [initialPrefill, mapsInput, promoInput, name, actor]);
 
   useEffect(() => {
     if (!trimmedPromoInput || !parsedPromo.url) {
@@ -954,7 +1035,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const trimmedName = toTurkishSentenceCase(name).slice(0, STORAGE_LIMITS.NAME_MAX);
+    const trimmedName = toTurkishTitleCase(name).slice(0, STORAGE_LIMITS.NAME_MAX);
     const trimmedComment = comment.trim();
     const trimmedMapsInput = mapsInput.trim();
     const extracted = trimmedMapsInput ? extractSharedMapsInput(trimmedMapsInput) : { url: null };
@@ -1122,7 +1203,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             <div className="rounded-xl bg-[var(--app-surface-subtle)] border border-dashed border-[var(--app-border-strong)] px-3.5 py-2.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-600 dark:text-zinc-300 leading-snug">
-                  Instagram veya Google Haritalar’dan link kopyaladıysanız tek dokunuşla aktarın:
+                  Instagram veya Google Haritalar’dan link kopyaladıysanız tek dokunuşla (veya <strong>Ctrl+V</strong> ile) aktarın:
                 </span>
                 <button
                   type="button"
@@ -1137,6 +1218,38 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 <p className="text-[11px] text-slate-600 dark:text-zinc-300 leading-relaxed">
                   {quickClipboardHint}
                 </p>
+              )}
+              {quickPasteBoxOpen && (
+                <input
+                  ref={quickPasteInputRef}
+                  type="text"
+                  value={quickPasteInputValue}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQuickPasteInputValue(val);
+                    if (val.trim() && extractLinkPrefillFromClipboardText(val)) {
+                      applySmartQuickPasteText(val);
+                    }
+                  }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text') || '';
+                    if (pasted.trim()) {
+                      e.preventDefault();
+                      setQuickPasteInputValue(pasted);
+                      applySmartQuickPasteText(pasted);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (quickPasteInputValue.trim()) {
+                        applySmartQuickPasteText(quickPasteInputValue);
+                      }
+                    }
+                  }}
+                  placeholder="Bağlantıyı buraya Ctrl+V / Cmd+V ile yapıştırın..."
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-pink-400/70 dark:border-pink-400/50 bg-[var(--app-surface)] text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-pink-500"
+                />
               )}
             </div>
           )}
@@ -1210,7 +1323,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                     onBlur={() => {
                       if (!autoFilling && name.trim()) {
                         setName((prev) =>
-                          toTurkishSentenceCase(prev).slice(0, STORAGE_LIMITS.NAME_MAX)
+                          toTurkishTitleCase(prev).slice(0, STORAGE_LIMITS.NAME_MAX)
                         );
                       }
                     }}
@@ -2131,6 +2244,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               </div>
             </div>
             <textarea
+              ref={noteTextareaRef}
               id="place-comment"
               required={effectiveVisitStatus === 'visited'}
               rows={effectiveVisitStatus === 'visited' ? 3 : 2}

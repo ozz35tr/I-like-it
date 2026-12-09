@@ -99,7 +99,7 @@ export const CATEGORY_LABELS: Record<BuiltInPlaceCategory, string> = {
   bar: 'Bar',
   bakery: 'Tatlı & Fırın',
   bistro: 'Bistro',
-  hamburger: 'Hamburger Rest.',
+  hamburger: 'Hamburger Rst.',
   kasap: 'Kasap',
   sarkuteri: 'Şarküteri',
   isletme: 'İşletme',
@@ -116,7 +116,9 @@ export function getCategoryLabel(category: string | null | undefined): string {
     lower === 'hamburger restoranı' ||
     lower === 'hamburger restorani' ||
     lower === 'hamburger rest.' ||
-    lower === 'hamburger rest'
+    lower === 'hamburger rest' ||
+    lower === 'hamburger rst.' ||
+    lower === 'hamburger rst'
   ) {
     return CATEGORY_LABELS.hamburger;
   }

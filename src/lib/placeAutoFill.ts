@@ -1,4 +1,5 @@
 import type { PlaceCategory } from '../types/place';
+import { toTurkishTitleCase } from './mapsLink';
 
 export interface AutoFillPlaceInput {
   name?: string;
@@ -56,7 +57,9 @@ function normalizeCandidate(raw: Record<string, unknown>): AutoFillPlaceCandidat
     lowerCategory === 'hamburger' ||
     lowerCategory === 'hamburger restoranı' ||
     lowerCategory === 'hamburger rest.' ||
-    lowerCategory === 'hamburger rest'
+    lowerCategory === 'hamburger rest' ||
+    lowerCategory === 'hamburger rst.' ||
+    lowerCategory === 'hamburger rst'
       ? 'hamburger'
       : VALID_CATEGORIES.has(lowerCategory)
         ? (lowerCategory as PlaceCategory)
@@ -70,7 +73,7 @@ function normalizeCandidate(raw: Record<string, unknown>): AutoFillPlaceCandidat
 
   return {
     placeId: typeof raw.placeId === 'string' ? raw.placeId.trim() : undefined,
-    name: typeof raw.name === 'string' ? raw.name.trim() : '',
+    name: typeof raw.name === 'string' ? toTurkishTitleCase(raw.name) : '',
     category,
     categoryLabel: typeof raw.categoryLabel === 'string' ? raw.categoryLabel.trim() : undefined,
     address: typeof raw.address === 'string' ? raw.address.trim() : undefined,

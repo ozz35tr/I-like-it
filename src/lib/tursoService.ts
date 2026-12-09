@@ -147,7 +147,11 @@ export function normalizeCategory(raw: unknown): PlaceCategory {
   if (
     lower === 'hamburger' ||
     lower === 'hamburger restoranı' ||
-    lower === 'hamburger restorani'
+    lower === 'hamburger restorani' ||
+    lower === 'hamburger rest.' ||
+    lower === 'hamburger rest' ||
+    lower === 'hamburger rst.' ||
+    lower === 'hamburger rst'
   ) {
     return 'hamburger';
   }

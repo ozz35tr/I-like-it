@@ -4,7 +4,7 @@ import {
   extractSharedMapsInput,
   getPromoPlatformKind,
   isAllowedGoogleMapsHost,
-  toTurkishSentenceCase,
+  toTurkishTitleCase,
 } from './mapsLink';
 import { STORAGE_LIMITS } from '../types/place';
 
@@ -55,7 +55,7 @@ function cleanNameHint(raw: string): string {
   if (!withoutUrls || withoutUrls.length < 2 || isGenericShareBoilerplate(withoutUrls)) {
     return '';
   }
-  return toTurkishSentenceCase(withoutUrls).slice(0, STORAGE_LIMITS.NAME_MAX);
+  return toTurkishTitleCase(withoutUrls).slice(0, STORAGE_LIMITS.NAME_MAX);
 }
 
 export function extractCleanNoteFromClipboardText(rawText: string): string {

@@ -154,7 +154,7 @@ export const PhotoUploader: React.FC<PhotoUploaderProps> = ({
       await processImageFiles(imageFiles);
     } catch {
       setPasteHint(
-        'Pano erişimine izin verilmedi. Fotoğrafı doğrudan Ctrl+V (veya Mac’te Cmd+V) ile yapıştırabilirsiniz.'
+        'Tek tıkla pano erişimi bu tarayıcıda kısıtlı. Fotoğrafı doğrudan Ctrl+V (Mac’te Cmd+V) ile yapıştırabilirsiniz.'
       );
       containerRef.current?.focus();
     } finally {
